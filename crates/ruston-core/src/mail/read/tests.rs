@@ -660,6 +660,59 @@ fn a_pgp_mime_body_names_its_attachments_by_position() {
     assert_eq!(part(3), None);
 }
 
+#[test]
+fn a_text_file_inside_a_pgp_mime_body_keeps_its_bytes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    // "café;1" as a spreadsheet on Windows writes a CSV: one byte for "é".
+    let file: &[u8] = b"caf\xe9;1\r\nna\xefve;2\r\n";
+    let body = |content_type: &str, encoding: &str, encoded: &[u8]| {
+        let mut mime = format!(
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nSee the file.\r\n\
+             --b\r\nContent-Type: {content_type}\r\n\
+             Content-Disposition: attachment\r\n\
+             Content-Transfer-Encoding: {encoding}\r\n\r\n"
+        )
+        .into_bytes();
+        mime.extend_from_slice(encoded);
+        mime.extend_from_slice(b"\r\n--b--\r\n");
+        mime
+    };
+    let base64 = STANDARD.encode(file);
+    for (content_type, encoding, encoded) in [
+        ("text/csv; name=data.csv", "base64", base64.as_bytes()),
+        (
+            "text/csv; charset=windows-1252; name=data.csv",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "text/html; charset=utf-16le; name=page.html",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "application/octet-stream; name=data.csv",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "text/csv; name=data.csv",
+            "quoted-printable",
+            b"caf=E9;1\r\nna=EFve;2\r\n",
+        ),
+        ("text/csv; name=data.csv", "8bit", file),
+    ] {
+        let mime = body(content_type, encoding, encoded);
+        let case = format!("{content_type}, {encoding}");
+        let (_, bytes) = mime_attachment(&mime, 1).unwrap();
+        assert_eq!(bytes, file, "{case}");
+        assert_eq!(mime_attachment_parts(&mime), [file], "{case}");
+        let (_, _, listed) = extract_mime(&mime);
+        assert_eq!(listed[0].size, file.len() as u64, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn a_pgp_mime_part_reads_in_its_own_charset() {
     use proton_crypto::crypto::{
