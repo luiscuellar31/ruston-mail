@@ -387,7 +387,9 @@ with the message's other attachments; in the CLI their IDs are `mime-1`,
 `mime-2` and so on, by their place in the message. They have no signature of
 their own: the body's covers them. Ruston refuses to save one only when the
 body's signature is invalid, and saves it otherwise, as it shows such a body:
-unsigned, or unverified because the sender's keys are not available.
+unsigned, or unverified because the sender's keys are not available. A
+forward sends them as attachments of its own, pictures shown in the body
+among them.
 
 New local attachments are limited to 32 MiB per file and 128 MiB combined in
 both the desktop and CLI. These are Ruston's safety limits; Proton may impose

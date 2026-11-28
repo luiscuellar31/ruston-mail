@@ -8,6 +8,7 @@ mod recipients;
 mod reply;
 
 pub(super) use attachments::upload_attachments;
+use attachments::{HeldFile, upload_held_and_attachments};
 pub use attachments::{
     MAX_OUTGOING_ATTACHMENT_BYTES, MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES, validate_attachments,
 };
@@ -167,6 +168,7 @@ impl Client {
                 .filter(|a| !opts.leave_out.contains(&a.id))
                 .filter_map(|a| Some((a.id.clone(), a.key_packets.clone()?)))
                 .collect(),
+            inside: self.files_inside(&parent, &opts.leave_out).await,
         };
         let answering = Answering {
             parent_id: &parent_id,
@@ -174,6 +176,36 @@ impl Client {
             carried: Some(carried),
         };
         self.send_with_parent(&answer, Some(answering), None).await
+    }
+
+    /// The files inside a PGP/MIME `parent`, as reading it lists them, except
+    /// those `leave_out` names. Like the quote, they go only when the
+    /// original can be opened.
+    async fn files_inside(&self, parent: &Message, leave_out: &[String]) -> Vec<HeldFile> {
+        if !parent.mime_type.starts_with("multipart/") {
+            return Vec::new();
+        }
+        let Ok((opened, parts)) = self
+            .open_message_and_parts(parent.clone(), Vec::new())
+            .await
+        else {
+            return Vec::new();
+        };
+        // What Proton lists comes first, and then what the body holds.
+        opened
+            .attachments
+            .into_iter()
+            .skip(parent.attachments.len())
+            .zip(parts)
+            .filter(|(listed, _)| !leave_out.contains(&listed.id))
+            .map(|(listed, bytes)| HeldFile {
+                name: listed.name,
+                mime_type: listed
+                    .mime_type
+                    .unwrap_or_else(|| "application/octet-stream".into()),
+                bytes: Zeroizing::new(bytes),
+            })
+            .collect()
     }
 
     /// The message `reference` names, and its ID, to answer it.
@@ -250,13 +282,16 @@ impl Client {
         // 2. create draft (self-encrypted body).
         tracing::debug!(target: "ruston_core::send", "send step 2: creating encrypted draft (POST /mail/v4/messages)");
         let mut draft = draft_message_json(addr, opts)?;
-        if let Some(answering) = &answering {
+        let mut inside = Vec::new();
+        if let Some(answering) = answering {
             draft["ParentID"] = json!(answering.parent_id);
             draft["Action"] = json!(answering.action);
-            if let Some(carried) = &answering.carried
-                && !carried.key_packets.is_empty()
-            {
-                draft["AttachmentKeyPackets"] = carried.rekeyed(&provider, self.keys(), addr)?;
+            if let Some(carried) = answering.carried {
+                if !carried.key_packets.is_empty() {
+                    draft["AttachmentKeyPackets"] =
+                        carried.rekeyed(&provider, self.keys(), addr)?;
+                }
+                inside = carried.inside;
             }
         }
 
@@ -266,7 +301,7 @@ impl Client {
 
         // Clean up only when the failure proves the message was not sent.
         match self
-            .finish_send(&provider, addr, &created, &recipients, opts, eo)
+            .finish_send(addr, &created, &recipients, opts, inside, eo)
             .await
         {
             Ok(()) => {
@@ -280,18 +315,20 @@ impl Client {
         }
     }
 
-    async fn finish_send<P: proton_crypto::crypto::PGPProviderSync>(
+    async fn finish_send(
         &self,
-        provider: &P,
         addr: &AddressKeys,
         draft: &Message,
         recipients: &[(String, api::keys::RecipientKeys)],
         opts: &SendOptions,
+        inside: Vec<HeldFile>,
         eo: Option<EncryptedOutside<'_>>,
     ) -> Result<()> {
+        let provider = &crypto::provider();
         let message_id = draft.meta.id.as_str();
         // 3. attachments: those the draft already carries (a forward's copies
-        // of the original's) are keyed for recipients like new uploads.
+        // of the original's) are keyed for recipients like new uploads, and
+        // so are the files from inside a PGP/MIME original.
         let mut attachment_keys: Vec<AttachmentKey> = Vec::new();
         for attachment in &draft.attachments {
             let key_packets = attachment.key_packets.as_deref().ok_or_else(|| {
@@ -309,7 +346,9 @@ impl Client {
                     .is_some_and(|s| !s.is_empty()),
             });
         }
-        let uploaded = upload_attachments(self.http(), addr, message_id, &opts.attachments).await?;
+        let uploaded =
+            upload_held_and_attachments(self.http(), addr, message_id, inside, &opts.attachments)
+                .await?;
         attachment_keys.extend(uploaded);
 
         if !attachment_keys.is_empty() {

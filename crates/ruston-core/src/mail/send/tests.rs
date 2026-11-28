@@ -548,6 +548,100 @@ async fn forwarded_attachments_are_keyed_for_every_recipient() {
 }
 
 #[tokio::test]
+async fn a_forward_carries_the_files_inside_a_pgp_mime_original() {
+    use proton_crypto::crypto::{
+        DataEncoding, Encryptor, EncryptorSync, PGPMessage, PGPProviderSync,
+    };
+
+    let server = MockServer::start().await;
+    let (me, my_public) = test_address("me@proton.me", "address-1");
+    let provider = crypto::provider();
+    let my_public = provider
+        .public_key_import(my_public.as_bytes(), DataEncoding::Armor)
+        .unwrap();
+    // Proton sees one encrypted body, and lists none of the files in it.
+    let mime = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/plain\r\n\r\nSee the files.\r\n\
+        --b\r\nContent-Type: application/pdf; name=report.pdf\r\n\
+        Content-Disposition: attachment; filename=report.pdf\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+        --b\r\nContent-Type: text/csv; name=left.csv\r\n\
+        Content-Disposition: attachment; filename=left.csv\r\n\r\na;b\r\n\
+        --b\r\nContent-Type: text/csv; name=kept.csv\r\n\
+        Content-Disposition: attachment; filename=kept.csv\r\n\r\nc;d\r\n--b--\r\n";
+    let armored = provider
+        .new_encryptor()
+        .with_encryption_key(&my_public)
+        .encrypt(mime)
+        .unwrap()
+        .armor()
+        .unwrap();
+    let parent_id = format!("{}==", "p".repeat(60));
+    Mock::given(method("GET"))
+        .and(path(format!("/mail/v4/messages/{parent_id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000,
+            "Message": {
+                "ID": parent_id, "AddressID": "address-1", "Subject": "Report",
+                "Sender": {"Address": "friend@example.org"},
+                "MIMEType": "multipart/mixed",
+                "Body": String::from_utf8(armored).unwrap()
+            }
+        })))
+        .mount(&server)
+        .await;
+    mount_draft(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/mail/v4/attachments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000, "Attachment": {"ID": "uploaded"}
+        })))
+        .mount(&server)
+        .await;
+    mount_send(&server).await;
+
+    let client = test_support::client(&server, vec![me]);
+    let opts = SendOptions {
+        to: vec!["plain@example.com".into()],
+        body: "FYI".into(),
+        leave_out: vec!["mime-2".into()],
+        ..SendOptions::default()
+    };
+    client.forward(&parent_id, &opts).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let uploads: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/mail/v4/attachments")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    let names = ["report.pdf", "left.csv", "kept.csv"];
+    let uploaded: Vec<Vec<&str>> = uploads
+        .iter()
+        .map(|upload| {
+            names
+                .into_iter()
+                .filter(|name| upload.contains(name))
+                .collect()
+        })
+        .collect();
+    assert_eq!(uploaded, [["report.pdf"], ["kept.csv"]]);
+    assert!(uploads[0].contains("application/pdf"));
+    assert!(uploads[0].contains("draft-1"));
+    // Each goes out keyed, like a file attached from disk.
+    let sent = sent_body(&server).await;
+    let keys = &sent["Packages"][0]["AttachmentKeys"];
+    assert!(keys["uploaded"]["Key"].is_string(), "{sent}");
+}
+
+#[tokio::test]
 async fn a_forward_leaves_out_the_attachments_it_is_told_to() {
     let server = MockServer::start().await;
     let (me, _) = test_address("me@proton.me", "address-1");

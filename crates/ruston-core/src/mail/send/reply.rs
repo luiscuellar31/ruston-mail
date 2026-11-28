@@ -1,6 +1,7 @@
 //! Answering a message: whom a reply goes to, the subjects of replies and
 //! forwards, the quote under them and the attachments a forward carries.
 
+use super::attachments::HeldFile;
 use crate::crypto;
 use crate::crypto::keys::{AddressKeys, KeyStore};
 use crate::error::Result;
@@ -93,10 +94,13 @@ pub(super) struct Answering<'a> {
 }
 
 /// Attachments a forward carries from the original: each one's ID and key
-/// packets, which the keys of the address the original reached open.
+/// packets, which the keys of the address the original reached open, and
+/// the files inside a PGP/MIME original, which Proton cannot see and so
+/// cannot copy into the draft: they are uploaded to it anew.
 pub(super) struct Carried {
     pub(super) address_id: String,
     pub(super) key_packets: Vec<(String, String)>,
+    pub(super) inside: Vec<HeldFile>,
 }
 
 impl Carried {

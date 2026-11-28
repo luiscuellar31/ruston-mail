@@ -1287,7 +1287,10 @@ instead of an unknown outcome.
   decrypting it, which the composer's quote choice and the CLI's `--no-quote`
   ask for. A forward re-keys the original's attachments for the draft, except
   those `SendOptions::leave_out` names by ID, which the composer's Remove and
-  the CLI's `--leave-out` fill. One function,
+  the CLI's `--leave-out` fill. The files inside a PGP/MIME original are not
+  Proton's to copy: the forward opens the body once more for them and uploads
+  each to the draft as a new attachment, within the limits of new files and
+  with the same exceptions. One function,
   `reply_recipients`, decides where an answer goes when `Client::reply` is
   given no recipients; mail the account sent, without also receiving it, is
   answered to its recipients rather than to the account itself. Given any
