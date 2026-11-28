@@ -1370,7 +1370,9 @@ instead of an unknown outcome.
   links rename it once the name is checked free. A message whose file already
   exists counts as exported, so a rerun resumes. `export_folder_report` lists
   the messages it skipped because they, or their attachments, could not be
-  opened; a failed request or write stops the export. It goes through each
+  opened, or because Proton refused a request for what it asked (a 4xx other
+  than 401, 403 and 429); any other failed request, or a failed write, stops
+  the export. It goes through each
   message once while the folder changes: one that mail arriving meanwhile
   pushes onto the next page is passed over there, and a total that shrinks
   lists the pages already gone through again, where deleted or moved mail
