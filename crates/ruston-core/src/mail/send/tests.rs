@@ -1192,6 +1192,52 @@ fn replies_go_to_reply_to_or_the_sender_and_reply_all_skips_own_addresses() {
 }
 
 #[test]
+fn reply_all_names_nobody_in_both_to_and_cc() {
+    let own = vec!["me@proton.me".to_owned()];
+    // A mailing list's message, which asks for replies to the list.
+    let listed = MessageMetadata {
+        sender: Recipient::new("member@example.org"),
+        to_list: vec![Recipient::new("List@Groups.example")],
+        cc_list: vec![
+            Recipient::new("me@proton.me"),
+            Recipient::new("other@example.org"),
+        ],
+        ..Default::default()
+    };
+    let answer = reply_recipients(&listed, &[Recipient::new("list@groups.example")], &own);
+    assert_eq!(answer.to, ["list@groups.example"]);
+    assert_eq!(answer.cc, ["other@example.org"]);
+
+    // A sender who also wrote to themself.
+    let copied = MessageMetadata {
+        sender: Recipient::new("alex@corp.example"),
+        to_list: vec![
+            Recipient::new("alex@corp.example"),
+            Recipient::new("me@proton.me"),
+        ],
+        ..Default::default()
+    };
+    let answer = reply_recipients(&copied, &[], &own);
+    assert_eq!(answer.to, ["alex@corp.example"]);
+    assert!(answer.cc.is_empty());
+
+    // Mail the account sent, with one person in both of its fields.
+    let sent = MessageMetadata {
+        sender: Recipient::new("me@proton.me"),
+        to_list: vec![Recipient::new("bob@corp.example")],
+        cc_list: vec![
+            Recipient::new("Bob@corp.example"),
+            Recipient::new("carol@corp.example"),
+        ],
+        flags: crate::model::enums::message_flag::SENT,
+        ..Default::default()
+    };
+    let answer = reply_recipients(&sent, &[], &own);
+    assert_eq!(answer.to, ["bob@corp.example"]);
+    assert_eq!(answer.cc, ["carol@corp.example"]);
+}
+
+#[test]
 fn a_reply_to_your_own_sent_message_goes_to_its_recipients() {
     use crate::model::enums::message_flag::{RECEIVED, SENT};
 
