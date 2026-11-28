@@ -165,7 +165,14 @@ fn looks_like_id(reference: &str) -> bool {
 /// of several parts, such as text, an image and more text, is all of them.
 /// It is parsed from its bytes, so each part is decoded in its own charset.
 /// The attachments inside it come along, as [`mime_attachments`] names them.
+///
+/// A body with no HTML part is text, and stays as it was written. The parser
+/// also lists a text part in the HTML version where no HTML part stands in
+/// for it, and would hand it over as HTML with `&` as it was: a link's
+/// `&section=2` would then read `§ion=2`.
 fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
+    use mail_parser::PartType;
+
     let Some(msg) = mail_parser::MessageParser::default().parse(raw) else {
         return (
             String::from_utf8_lossy(raw).into_owned(),
@@ -174,10 +181,22 @@ fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
         );
     };
     let attachments = mime_attachments(&msg);
-    let html: Vec<_> = (0..msg.html_body_count())
-        .filter_map(|part| msg.body_html(part))
-        .collect();
-    if !html.is_empty() {
+    let parts: Vec<_> = msg.html_bodies().collect();
+    if parts
+        .iter()
+        .any(|part| matches!(part.body, PartType::Html(_)))
+    {
+        let html: Vec<_> = parts
+            .iter()
+            .filter_map(|part| match &part.body {
+                PartType::Html(html) => Some(html.to_string()),
+                // Text beside an HTML part, as before or after an image.
+                PartType::Text(text) => Some(
+                    crate::html::escape_text(&text.replace("\r\n", "\n")).replace('\n', "<br>"),
+                ),
+                _ => None,
+            })
+            .collect();
         return (
             html.join("\n"),
             MimeType::Html.as_str().to_string(),

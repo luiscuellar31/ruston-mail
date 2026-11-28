@@ -574,6 +574,45 @@ fn every_part_of_a_mixed_body_shows_and_an_alternative_shows_once() {
 }
 
 #[test]
+fn a_pgp_mime_body_of_text_alone_reads_as_it_was_written() {
+    // What a GnuPG or Thunderbird user sends: text, in a body of one part.
+    let text = "Reset: https://example.org/reset?user=1&section=2&timestamp=3&region=eu\r\n\
+                Write &lt; for less-than; AT&amp;T said so.\r\n\
+                def f():\r\n    return 1   # aligned";
+    let mime = format!(
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+         --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{text}\r\n--b--\r\n"
+    );
+    let message = Message {
+        mime_type: "multipart/mixed".into(),
+        ..Message::default()
+    };
+    let full = read_body(
+        message,
+        zeroize::Zeroizing::new(mime.into_bytes()),
+        Verdict::Unsigned,
+    );
+    assert_eq!(full.mime_type, "text/plain");
+    assert_eq!(full.body, text);
+
+    // Beside an HTML part, a text part is HTML that reads the same.
+    let mixed = "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+            --b\r\nContent-Type: text/html\r\n\r\n<p>Rich part</p>\r\n\
+            --b\r\nContent-Type: text/plain\r\n\r\n\
+            a?b=1&section=2 <not a tag>\r\nnext line\r\n--b--\r\n";
+    let (body, mime_type, _) = extract_mime(mixed.as_bytes());
+    assert_eq!(mime_type, "text/html");
+    assert_eq!(
+        body,
+        "<p>Rich part</p>\na?b=1&amp;section=2 &lt;not a tag&gt;<br>next line"
+    );
+    assert_eq!(
+        crate::html::to_text(&crate::html::sanitize(&body)),
+        "Rich part\n\na?b=1&section=2 <not a tag>\nnext line"
+    );
+}
+
+#[test]
 fn a_pgp_mime_body_names_its_attachments_by_position() {
     let mixed = "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
     --b\r\nContent-Type: text/plain\r\n\r\nSee the report.\r\n\
