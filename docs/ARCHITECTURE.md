@@ -773,7 +773,8 @@ does not fit. The pictures of the open conversation live in `App`, at most
 go of those `App` no longer has. The terminal shows none. The reader
 leaves it out, or draws it in grey with **Show text the sender hid**
 (`Reading::show_hidden_text`); the CLI, plain text and the search index always
-leave it out. It appends visible text in runs instead
+leave it out. A preformatted block has no runs to set text apart, so what the
+sender hid within one is left out even then; one hidden whole is a hidden block. It appends visible text in runs instead
 of comparing styles and link targets for every character. Styled spans share
 each normalized target as `Arc<str>`, keeping the body safe to send between
 workers and the UI. When equal adjacent anchors merge, the stored span adopts

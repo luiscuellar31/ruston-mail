@@ -456,6 +456,32 @@ fn text_the_sender_hid_is_read_and_set_apart() {
 }
 
 #[test]
+fn text_the_sender_hid_within_preformatted_text_is_left_out() {
+    let body = parse(&crate::html::sanitize(
+        "<pre>Total: 10<span style=\"display:none\">00</span> EUR\n\
+         a<span hidden>x<br>y</span>b<br style=\"display:none\">c</pre>\
+         <div style=\"display:none\"><pre>all of it</pre></div>",
+    ));
+    assert_eq!(body.plain_text(), "Total: 10 EUR\nabc\n");
+    // A block hidden whole keeps its text, for a reader that shows it.
+    let hidden: Vec<(&str, bool)> = body
+        .blocks
+        .iter()
+        .map(|block| match &block.kind {
+            BlockKind::Preformatted(text) => (text.as_str(), block.hidden),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(hidden, [("Total: 10 EUR\nabc", false), ("all of it", true)]);
+    assert_eq!(
+        crate::html::to_text(&crate::html::sanitize(
+            "<pre>10<span hidden>00</span></pre>"
+        )),
+        "10"
+    );
+}
+
+#[test]
 fn the_senders_style_sets_bold_italic_and_struck_text_apart_from_tags() {
     let spans = spans(&crate::html::sanitize(
         "<p><span style=\"font-weight:700\">a</span> <span style=\"font-style:oblique 10deg\">b</span> \
