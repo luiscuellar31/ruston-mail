@@ -1716,6 +1716,19 @@ impl Mailbox {
         }
     }
 
+    /// The open conversation's row, when the list shows unread or read mail
+    /// alone and the row is no longer what it shows.
+    fn open_row_out_of_filter(&self) -> Option<ConversationSummary> {
+        let open = self.selected_conversation()?;
+        let row = self.conversations.iter().find(|row| row.id == open)?;
+        let fits = match self.filter {
+            ListFilter::Unread => row.unread,
+            ListFilter::Read => !row.unread,
+            ListFilter::All | ListFilter::WithFiles => true,
+        };
+        (!fits).then(|| row.clone())
+    }
+
     /// Whether an explicit read or unread of `row_id` is on its way or waits.
     fn read_change_queued(&self, row_id: &str) -> bool {
         self.queued_actions()
@@ -2788,6 +2801,7 @@ impl Mailbox {
                 .filter(|row| unseen.iter().any(|request| request.row_id == row.id))
                 .cloned()
                 .collect();
+            let open_out_of_filter = self.open_row_out_of_filter();
             self.conversations =
                 self.refreshed_rows(page.conversations, received >= self.page_size as usize);
             self.row_ids = collect_ids(&self.conversations);
@@ -2797,6 +2811,14 @@ impl Mailbox {
             self.recompute_visible();
             self.next_page = self.next_page.max(1);
             self.groups.retain_rows(&self.row_ids);
+            // Read under Unread, or made unread under Read, the conversation
+            // open stays listed while it is, though Proton lists it there no
+            // more: the reader's toolbar and the keys act on its row.
+            if let Some(row) = open_out_of_filter
+                && !self.row_ids.contains(&row.id)
+            {
+                self.list_by_date(row);
+            }
             self.show_again(&unseen, &before);
         }
         if !append

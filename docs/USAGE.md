@@ -144,7 +144,8 @@ while the list shows anything but all of them, newest first; choose those
 again and that list is back at once as it was. A conversation you read while
 only unread ones are listed stays where it is until the list is loaded again,
 by **Refresh** or an automatic check, so the rows do not move while you read;
-so does one you mark unread among the read ones. Another folder opens with
+so does one you mark unread among the read ones. The one open in the reader
+stays past that, with its buttons, until you open another. Another folder opens with
 all its conversations, newest first.
 
 When Proton cannot be reached, a search can look on this device instead: turn

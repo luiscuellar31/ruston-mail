@@ -282,7 +282,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   `ListOrder::rank` of their dates, higher for the row that goes first, so
   one code path serves both orders. A row read under the unread filter, or
   made unread under the read one, stays until the list loads again, but counts
-  as gone from Proton's pages the same way. Another folder opens unfiltered,
+  as gone from Proton's pages the same way; the one open in the reader is
+  listed again after each first page while it is open, so the reader's
+  toolbar and the keys, which act on the open row, still find it. Another folder opens unfiltered,
   newest first. The demo, which lists from a snapshot after each change, keeps
   the rows already listed the same way.
   Page responses preserve the open reader, including expansion and quote state.

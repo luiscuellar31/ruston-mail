@@ -488,6 +488,42 @@ fn mail_read_under_the_unread_filter_stays_and_later_pages_follow_proton() {
 }
 
 #[test]
+fn the_conversation_open_keeps_its_row_through_a_refresh_that_no_longer_lists_it() {
+    let unread = |id: &str, time: i64| ConversationSummary {
+        unread: true,
+        ..dated(id, time)
+    };
+    let (mut mailbox, first) = open();
+    mailbox.finish_page(first.id, page_of(vec![unread("a", 20), unread("b", 10)], 2));
+    let only_unread = mailbox.show_only(ListFilter::Unread, 3).unwrap();
+    mailbox.finish_page(
+        only_unread.id,
+        page_of(vec![unread("a", 20), unread("b", 10)], 2),
+    );
+    // Opened, it is marked read, as Settings have it by default.
+    load_detail(&mut mailbox, "a", detail("a", &["a1"]), 4);
+    let read = mailbox.start_mark_read(5).unwrap();
+    assert!(mailbox.finish_mark_read(&read, Ok(())).read_confirmed);
+
+    // The refresh that comes within a minute lists it no more.
+    let refresh = mailbox.refresh(6).unwrap();
+    mailbox.finish_page(refresh.id, page_of(vec![unread("b", 10)], 1));
+    assert_eq!(mailbox.selected_conversation(), Some("a"));
+    assert_eq!(mailbox.rows_acted_on(), ["a"]);
+    assert_eq!(ids(&mailbox), ["a", "b"]);
+    // Nor through the next one.
+    let refresh = mailbox.refresh(7).unwrap();
+    mailbox.finish_page(refresh.id, page_of(vec![unread("b", 10)], 1));
+    assert_eq!(ids(&mailbox), ["a", "b"]);
+
+    // Once another is open, the next refresh lists what Proton does.
+    load_detail(&mut mailbox, "b", detail("b", &["b1"]), 8);
+    let refresh = mailbox.refresh(9).unwrap();
+    mailbox.finish_page(refresh.id, page_of(vec![unread("b", 10)], 1));
+    assert_eq!(ids(&mailbox), ["b"]);
+}
+
+#[test]
 fn mail_made_unread_under_the_read_filter_stays_and_later_pages_follow_proton() {
     // The first page of what `filter` shows, then `p3` made unread or read
     // in turn: the page asked for next.
