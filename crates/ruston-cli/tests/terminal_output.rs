@@ -585,3 +585,28 @@ fn the_terminal_interface_needs_a_terminal() {
     let error = assert_safe(&output.stderr);
     assert!(error.contains("needs a terminal"), "{error}");
 }
+
+#[test]
+fn watch_reports_each_round_in_json_as_sync_does() {
+    let output = run_ok(&["--demo", "--json", "watch", "--interval", "5"]);
+    let round: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut keys: Vec<&str> = round
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "created",
+            "deleted",
+            "demo",
+            "event_id",
+            "initialized",
+            "rebuilt",
+            "updated"
+        ]
+    );
+}

@@ -978,7 +978,8 @@ that acts on messages, conversations, drafts, labels or filters reports
 `{"status": "ok", "action": …, "count": …, "ids": […]}`, where `action` is the
 command's own name, such as `move`, `delete` or `enable`. Lists come as an
 object too, the list under its name (`{"labels": […]}`, `{"counts": […]}`), and
-the demo's JSON adds `"demo": true`.
+the demo's JSON adds `"demo": true`. `watch --json` writes an object for each
+round, with the fields `sync --json` reports, as the round ends.
 
 Each CLI HTTP attempt has a 60-second deadline; attachment transfers have 180
 seconds. Commands with multiple requests can take longer, and so can a request

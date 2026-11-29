@@ -19,7 +19,7 @@ use ruston_core::mail::read::search_window;
 use ruston_core::model::enums::{filter, label_ids, label_type};
 use ruston_core::{
     Attachment, ContactEmail, Conversation, Error, Filter, Label, MessageMetadata, Result,
-    SearchOpts,
+    SearchOpts, SyncReport,
 };
 use serde_json::json;
 use std::fs;
@@ -708,13 +708,17 @@ pub(super) fn index(ctx: &Ctx, indexed: usize) -> Result<()> {
 }
 
 /// `watch`, with no events to wait for.
-pub(super) fn watch(ctx: &Ctx, interval: u64, folder: Option<String>) -> Result<()> {
+pub(super) fn watch(ctx: &Ctx, interval: u64) -> Result<()> {
     if ctx.json {
-        render::json_out(&json!({
-            "status": "ok",
-            "watch": "demo_tick",
-            "interval": interval,
-            "folder": folder
+        // One round with nothing new, as a real watch reports each.
+        render::json_out(&render::sync_report_json(&SyncReport {
+            created: 0,
+            updated: 0,
+            flags_updated: 0,
+            deleted: 0,
+            event_id: "demo-event".to_owned(),
+            initialized: false,
+            rebuilt: None,
         }));
     } else {
         terminal::println!(

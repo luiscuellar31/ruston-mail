@@ -10,7 +10,7 @@ use crate::cli::{EmptyFolder, ReadFormat};
 use ruston_core::model::enums::label_ids;
 use ruston_core::{
     AddressInfo, Attachment, Contact, ContactEmail, Conversation, ConversationMessage, Filter,
-    FullMessage, Label, LabelCount, MessageMetadata, Recipient, Verdict,
+    FullMessage, Label, LabelCount, MessageMetadata, Recipient, SyncReport, Verdict,
 };
 use serde_json::json;
 
@@ -101,6 +101,19 @@ pub fn filter_created(json: bool, f: &Filter) {
 
 fn filter_json(f: &Filter) -> serde_json::Value {
     json!({ "ID": f.id, "Name": f.name, "Status": f.status, "Version": f.version })
+}
+
+/// What a sync changed, as `sync --json` reports it and `watch --json` each
+/// of its rounds, the demo's included.
+pub fn sync_report_json(report: &SyncReport) -> serde_json::Value {
+    json!({
+        "initialized": report.initialized,
+        "created": report.created,
+        "updated": report.updated,
+        "deleted": report.deleted,
+        "event_id": report.event_id,
+        "rebuilt": report.rebuilt,
+    })
 }
 
 /// Set for the offline demo, whose JSON says `"demo": true`, so a script
