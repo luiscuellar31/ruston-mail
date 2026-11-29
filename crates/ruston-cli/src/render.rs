@@ -2,7 +2,7 @@
 
 mod html;
 
-use crate::terminal::{self, BodyFormat};
+use crate::terminal::{self, BodyFormat, screen_line};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -145,11 +145,13 @@ pub fn json_out<T: serde::Serialize + ?Sized>(value: &T) {
     }
 }
 
+/// A person as the text output names them, on one line: a line break in a
+/// name a sender chose would otherwise start a line of its own.
 pub(crate) fn fmt_addr(r: &Recipient) -> String {
     if r.name.is_empty() || r.name == r.address {
-        r.address.clone()
+        screen_line(&r.address)
     } else {
-        format!("{} <{}>", r.name, r.address)
+        screen_line(&format!("{} <{}>", r.name, r.address))
     }
 }
 
@@ -250,7 +252,7 @@ pub fn messages_list(json: bool, total: u32, msgs: &[MessageMetadata]) {
     for m in msgs {
         let mark = if m.is_unread() { "*" } else { " " };
         terminal::println!();
-        terminal::println!("{mark} {}", subject_or_empty(&m.subject));
+        terminal::println!("{mark} {}", screen_line(subject_or_empty(&m.subject)));
         terminal::println!("    from: {}", fmt_addr(&m.sender));
         terminal::println!("    date: {}", fmt_time(m.time));
         if m.num_attachments > 0 {
@@ -269,7 +271,7 @@ pub fn conversations_list(json: bool, total: u32, convs: &[Conversation]) {
     for c in convs {
         let mark = if c.has_unread() { "*" } else { " " };
         terminal::println!();
-        terminal::println!("{mark} {}", subject_or_empty(&c.subject));
+        terminal::println!("{mark} {}", screen_line(subject_or_empty(&c.subject)));
         terminal::println!("    from:     {}", fmt_addrs(&c.senders));
         terminal::println!("    messages: {} ({} unread)", c.num_messages, c.num_unread);
         if c.num_attachments > 0 {
@@ -290,7 +292,7 @@ pub(crate) fn verdict_name(verdict: Verdict) -> &'static str {
 }
 
 fn print_message_header(m: &MessageMetadata, verdict: &str, mime_type: &str) {
-    terminal::println!("Subject: {}", subject_or_empty(&m.subject));
+    terminal::println!("Subject: {}", screen_line(subject_or_empty(&m.subject)));
     terminal::println!("From:    {}", fmt_addr(&m.sender));
     terminal::println!("To:      {}", fmt_addrs(&m.to_list));
     if !m.cc_list.is_empty() {
@@ -427,7 +429,10 @@ pub fn conversation_read(json: bool, conv: &Conversation, msgs: &[ConversationMe
         json_out(&Thread::new(conv, msgs));
         return;
     }
-    terminal::println!("Conversation: {}", subject_or_empty(&conv.subject));
+    terminal::println!(
+        "Conversation: {}",
+        screen_line(subject_or_empty(&conv.subject))
+    );
     terminal::println!(
         "Messages: {} ({} unread)",
         conv.num_messages,
@@ -497,7 +502,8 @@ pub fn attachments_list(json: bool, atts: &[Attachment]) {
     for a in atts {
         let mime = a.mime_type.as_deref().unwrap_or("application/octet-stream");
         let disp = a.disposition.as_deref().unwrap_or("attachment");
-        terminal::println!("  {} {}  ({} bytes, {mime}, {disp})", a.id, a.name, a.size);
+        let name = screen_line(&a.name);
+        terminal::println!("  {} {name}  ({} bytes, {mime}, {disp})", a.id, a.size);
     }
 }
 
@@ -585,6 +591,19 @@ pub fn draft_saved(json: bool, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_is_named_on_one_line() {
+        let sender = Recipient {
+            name: "Alex\nid:   other".into(),
+            ..Recipient::new("alex@example.test")
+        };
+        assert_eq!(fmt_addr(&sender), "Alex id:   other <alex@example.test>");
+        assert_eq!(
+            fmt_addrs(&[sender, Recipient::new("bo@example.test")]),
+            "Alex id:   other <alex@example.test>, bo@example.test"
+        );
+    }
 
     #[test]
     fn a_verdict_is_named_as_json_writes_it() {

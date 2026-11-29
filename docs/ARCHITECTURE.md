@@ -1236,8 +1236,12 @@ instead of an unknown outcome.
   errors, and diagnostics use its shared control filter. It processes formatted
   text in one pass, removing C0/C1 controls and DEL except line feeds and tabs,
   and the invisible direction and zero-width marks that core's
-  `text::is_invisible_mark` names. Human-readable output is filtered even when
-  redirected. JSON escapes these characters without changing the decoded
+  `text::is_invisible_mark` names. Line feeds stay for the layout; a field
+  that is one line in a listing, as a subject, a person's name, an
+  attachment's name or an entry of what a permanent delete is about to
+  remove, goes through `screen_line`, so a line break a sender put in it
+  cannot start a line that passes for another. Human-readable output is
+  filtered even when redirected. JSON escapes these characters without changing the decoded
   values, and goes out while it serializes, so a large thread is not held a
   second time as text. Explicit `raw` and `html` bodies retain
   their contents when redirected, but are filtered on a terminal. File exports,

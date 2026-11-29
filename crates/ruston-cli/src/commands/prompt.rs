@@ -77,8 +77,10 @@ fn ask_deletion(
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> io::Result<bool> {
+    // Each on one line, whatever a subject or a name holds, so none can
+    // pass for another entry.
     for line in listed {
-        terminal::writeln!(output, "  {line}")?;
+        terminal::writeln!(output, "  {}", terminal::screen_line(line))?;
     }
     let question = format!("Permanently delete {what}? This cannot be undone.");
     let agreed = confirm(&question, input, output)?;
@@ -124,6 +126,16 @@ mod tests {
             "Permanently delete 1 message(s)? This cannot be undone. [y/N]: \
              Nothing was deleted.\n"
         ));
+        // A line break in a subject cannot list one more message.
+        let doomed = ["\"Invoice\n  \"Receipt\" from shop@example.test (id 2)\" from evil@example.test (id 1)".to_owned()];
+        let mut output = Vec::new();
+        ask_deletion(&doomed, "1 message(s)", &mut Cursor::new("\n"), &mut output).unwrap();
+        let shown = String::from_utf8(output).unwrap();
+        assert_eq!(
+            shown.lines().filter(|line| line.starts_with("  ")).count(),
+            1,
+            "{shown}"
+        );
         let mut output = Vec::new();
         assert!(
             ask_deletion(
