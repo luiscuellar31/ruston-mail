@@ -149,6 +149,7 @@ async fn run_loop(
 ) -> Result<()> {
     let (sender, mut answers) = mpsc::unbounded_channel();
     let mut events = EventStream::new().filter(|event| std::future::ready(!moves(event)));
+    let mut ending = EndSignals::listen()?;
     let mut tasks = Tasks::default();
     for effect in app.start() {
         tasks.run(effect, mailbox, &sender);
@@ -173,6 +174,7 @@ async fn run_loop(
                 None => break,
             },
             Some(answer) = answers.recv() => Some(answer),
+            () = ending.next() => break,
         };
         if let Some(message) = message {
             changed = true;
@@ -183,10 +185,57 @@ async fn run_loop(
     }
     if tasks.busy() {
         app.notice = Some("Finishing what is on its way…".to_owned());
-        terminal.draw(|frame| view::draw(frame, app, theme))?;
+        // A terminal that has closed draws nothing; what is on its way still
+        // finishes.
+        let _ = terminal.draw(|frame| view::draw(frame, app, theme));
     }
     tasks.finish(mailbox, QUIT_WAIT).await;
     Ok(())
+}
+
+/// The signals that ask a program to end, as `kill` or `timeout` send them
+/// or a terminal that closes does, but Ctrl+C, which the interface reads as
+/// a key. The interface ends on them as when it is quit: what is on its way
+/// finishes and the terminal is put back, where their default would leave
+/// it in raw mode, on the alternate screen and reporting the mouse.
+#[cfg(unix)]
+struct EndSignals {
+    terminate: tokio::signal::unix::Signal,
+    hang_up: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl EndSignals {
+    fn listen() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            terminate: signal(SignalKind::terminate())?,
+            hang_up: signal(SignalKind::hangup())?,
+        })
+    }
+
+    /// Waits for either of them.
+    async fn next(&mut self) {
+        tokio::select! {
+            _ = self.terminate.recv() => {}
+            _ = self.hang_up.recv() => {}
+        }
+    }
+}
+
+/// Windows ends a console program on its own events, not on these signals.
+#[cfg(not(unix))]
+struct EndSignals;
+
+#[cfg(not(unix))]
+impl EndSignals {
+    fn listen() -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn next(&mut self) {
+        std::future::pending().await
+    }
 }
 
 /// Whether `event` is the mouse moving, with a button held or none.

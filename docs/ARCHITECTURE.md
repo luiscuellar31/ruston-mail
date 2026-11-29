@@ -1028,7 +1028,9 @@ instead of an unknown outcome.
   conversations. It owns
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, or
-  while Ctrl+Z suspends it where the shell has job control, and an async
+  while Ctrl+Z suspends it where the shell has job control; on Unix,
+  SIGTERM and SIGHUP end it as quitting does, rather than as their default,
+  which would leave all of that on, and an async
   loop over crossterm's event stream, less the mouse moving, which asks for
   nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
