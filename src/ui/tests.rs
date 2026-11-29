@@ -1858,3 +1858,87 @@ fn typing_on_after_enter_in_a_field_types_there_and_moves_no_mail() {
     assert_eq!(compose.field(crate::app::ComposeField::To), "an");
     assert!(!compose.asked_again());
 }
+
+#[test]
+fn the_search_fields_undo_reaches_no_later_session() {
+    let context = egui::Context::default();
+    let mut desktop = DesktopApp::with_context(&context, true, Settings::default());
+    let page = || {
+        crate::mail::demo::DemoMailbox::new().list_conversations(
+            &Folder::INBOX,
+            0,
+            crate::mail::demo::PAGE_SIZE,
+            crate::mail::demo::now(),
+        )
+    };
+    desktop.dispatch(Message::ConversationsLoaded(1, page()), &context);
+    // Undo keeps what was typed within a moment as one step, so each pass
+    // comes at its own time.
+    let mut time = 1.0;
+    let mut pass = |desktop: &mut DesktopApp, modifiers: egui::Modifiers, events| {
+        time += 0.1;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1100.0, 700.0),
+            )),
+            time: Some(time),
+            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(events)
+                .collect(),
+            ..Default::default()
+        };
+        context
+            .run_ui(raw, |ui| {
+                let context = ui.ctx().clone();
+                desktop.drain_runtime(&context);
+                desktop.keyboard_shortcuts(&context);
+                let pass = desktop.draw_screen(ui, &context);
+                for message in pass.messages {
+                    desktop.dispatch(message, &context);
+                }
+            })
+            .drop_without_applying_deltas();
+    };
+    let none = egui::Modifiers::NONE;
+    let command = egui::Modifiers {
+        mac_cmd: cfg!(target_os = "macos"),
+        ctrl: cfg!(not(target_os = "macos")),
+        command: true,
+        ..Default::default()
+    };
+    let undo = egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: command,
+    };
+
+    // The first account searches for something.
+    pass(&mut desktop, none, Vec::new());
+    pass(&mut desktop, none, vec![typed("/")]);
+    pass(&mut desktop, none, Vec::new());
+    for letter in ["s", "e", "c", "r", "e", "t"] {
+        pass(&mut desktop, none, vec![typed(letter)]);
+    }
+    assert_eq!(desktop.app.mailbox().unwrap().search_query(), "secret");
+    for _ in 0..20 {
+        pass(&mut desktop, none, Vec::new());
+    }
+
+    // It signs out, and another account signs in in the same window.
+    desktop.dispatch(Message::Logout, &context);
+    pass(&mut desktop, none, Vec::new());
+    desktop.app = App::signed_in_as("user-2", "second@example.com");
+    desktop.dispatch(Message::ConversationsLoaded(1, page()), &context);
+    pass(&mut desktop, none, Vec::new());
+    pass(&mut desktop, none, vec![typed("/")]);
+    pass(&mut desktop, none, Vec::new());
+    assert!(context.text_edit_focused());
+
+    // Undo in its empty search field gives back nothing.
+    pass(&mut desktop, command, vec![undo]);
+    pass(&mut desktop, none, Vec::new());
+    assert_eq!(desktop.app.mailbox().unwrap().search_query(), "");
+}

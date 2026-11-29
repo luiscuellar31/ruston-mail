@@ -219,6 +219,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   while no text field has the keyboard and no menu is open. A single-line
   field, the search's or one of the composer's, takes the keyboard back on
   the Enter that egui gives it up on, so letters typed after it stay text.
+  The search field is one editor for every session, so the shell drops its
+  memory, whose undo history holds what was searched for, whenever no
+  mailbox is open; each draft's fields are editors of its own.
 - [`src/app/`](../src/app/) owns application state and decisions. `App::update`
   consumes messages and returns `Effects`; [`effect.rs`](../src/app/effect.rs)
   defines the work requested by the state machine. Its dispatch only names

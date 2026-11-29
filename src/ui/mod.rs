@@ -356,6 +356,7 @@ impl DesktopApp {
         if self.app.mailbox().is_none() {
             self.ui.conversation_scroll = None;
             self.ui.compact_view = mailbox::CompactView::default();
+            mailbox::forget_search(context);
         }
         if submitted_or_cancelled
             || !matches!(

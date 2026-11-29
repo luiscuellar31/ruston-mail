@@ -1255,7 +1255,7 @@ fn conversation_pane(
         ));
         let response = ui.add(
             widgets::text_field(ui, &mut query)
-                .id(egui::Id::new("mail-search"))
+                .id(egui::Id::new(SEARCH_FIELD))
                 .hint_text("Search mail…")
                 .frame(frame)
                 .desired_width(f32::INFINITY),
@@ -2419,6 +2419,17 @@ fn format_time(timestamp: i64, now: &ZonedDateTime) -> String {
         "%Y-%m-%d"
     };
     time.strftime(format).to_string()
+}
+
+/// The search field's editor: one for every session in the window.
+const SEARCH_FIELD: &str = "mail-search";
+
+/// Drops the search field's editor memory, whose undo history holds what was
+/// searched for, so that it reaches no session after the one that closed.
+pub(super) fn forget_search(context: &egui::Context) {
+    context.data_mut(|data| {
+        data.remove::<egui::text_edit::TextEditState>(egui::Id::new(SEARCH_FIELD));
+    });
 }
 
 #[cfg(test)]
