@@ -468,7 +468,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   mailbox replaces them.
 - [`src/settings.rs`](../src/settings.rs) stores desktop preferences, a demo
   process in a file of its own, and moves a file it cannot read aside before
-  saving defaults in its place. `App` writes settled settings off the
+  saving defaults in its place. A first run, with no file yet, starts from
+  `Settings::first_run`: on macOS and Windows it follows the system's light or
+  dark mode and takes the system's font; `Settings::default()`, which the rest
+  of the code and the tests build on, keeps Dark and the bundled fonts, and a
+  field a saved file lacks reads as off. `App` writes settled settings off the
   interface's thread, one write at a time, and counts a write only once it
   succeeds: one that fails is tried again with the next change and on
   quitting, not on every frame. The write on quitting waits for one still

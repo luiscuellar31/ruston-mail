@@ -362,6 +362,27 @@ fn empty_folder(name: &str) -> PathBuf {
 }
 
 #[test]
+fn a_new_install_looks_as_the_system_does_where_it_can() {
+    let folder = empty_folder("first-run");
+    let settings = read(&folder.join(FILE), SettingsFile::Main);
+    let follows = cfg!(any(target_os = "macos", target_os = "windows"));
+    assert_eq!(settings.follow_system_appearance, follows);
+    assert_eq!(settings.system_font, follows);
+    // The scheme kept for where the system tells none, and the rest, are
+    // the defaults.
+    assert_eq!(
+        Settings {
+            follow_system_appearance: false,
+            system_font: false,
+            file: None,
+            ..settings
+        },
+        Settings::default()
+    );
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn settings_written_by_an_older_version_still_load() {
     let folder = empty_folder("released");
     let path = folder.join(FILE);
@@ -418,7 +439,11 @@ fn a_damaged_file_is_kept_aside_before_defaults_replace_it() {
         ..Settings::default()
     };
     // A first run has nothing to keep.
-    assert_eq!(read(&path, SettingsFile::Main), writable_defaults);
+    let first_run = Settings {
+        file: Some(SettingsFile::Main),
+        ..Settings::first_run()
+    };
+    assert_eq!(read(&path, SettingsFile::Main), first_run);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
 
     // A hand edit that lost a comma.

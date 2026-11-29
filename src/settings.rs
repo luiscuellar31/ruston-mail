@@ -100,10 +100,13 @@ pub struct Settings {
     /// Follow the system's light or dark mode instead. `appearance` stays the
     /// last scheme chosen, used where the system tells none. A field of its
     /// own, not a third `Appearance`: an older version would not read that
-    /// and would put every setting back to its default.
+    /// and would put every setting back to its default. A new install on
+    /// macOS or Windows starts with it; settings saved before do not.
     #[serde(default)]
     pub follow_system_appearance: bool,
-    /// Opt-in native UI face; bundled fonts remain the default and fallback.
+    /// The system's interface font, with the bundled fonts as the fallback.
+    /// A new install on macOS or Windows starts with it; settings saved
+    /// before keep the bundled fonts they had.
     #[serde(default)]
     pub system_font: bool,
     /// How much to scale the interface by. Every length is a multiple of it,
@@ -332,6 +335,18 @@ impl Settings {
         write_atomically(&path, text.as_bytes()).is_ok()
     }
 
+    /// What a new install starts with: the defaults, and where the system
+    /// tells its light or dark mode, as macOS and Windows do, that mode and
+    /// the system's interface font, as native apps look. Linux keeps the
+    /// bundled look until it can follow the system too.
+    fn first_run() -> Self {
+        Self {
+            follow_system_appearance: FOLLOWS_THE_SYSTEM,
+            system_font: FOLLOWS_THE_SYSTEM,
+            ..Self::default()
+        }
+    }
+
     /// In-memory settings that open a given folder without becoming writable.
     #[cfg(test)]
     pub fn opening(folder: Folder) -> Self {
@@ -384,6 +399,10 @@ impl Settings {
 fn enabled() -> bool {
     true
 }
+
+/// Whether a new install follows the system's appearance and font: where
+/// the windowing library tells the system's light or dark mode.
+const FOLLOWS_THE_SYSTEM: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 fn default_single_key_shortcuts() -> bool {
     true
@@ -443,7 +462,7 @@ fn read(path: &Path, file: SettingsFile) -> Settings {
         Ok(bytes) => serde_json::from_slice::<Settings>(&bytes).ok(),
         // Even defaults are worth storing once the app is running: it is
         // the first run that has nothing on disk yet.
-        Err(error) if error.kind() == ErrorKind::NotFound => Some(Settings::default()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(Settings::first_run()),
         Err(_) => None,
     };
     let usable = found.is_some();

@@ -552,15 +552,16 @@ Settings control:
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
 - The folder shown at startup.
-- Dark or light appearance, or on macOS and Windows the system's. Dark remains
-  the default.
+- Dark or light appearance, or on macOS and Windows the system's, which a new
+  install there starts with. On Linux, Dark is the default.
 - Interface scale.
 - Text size, apart from the interface scale: from 90% to 150%, 100% by
   default. Rows and buttons grow or shrink with the text; icons, spacing and
   panes keep their size.
 - How long notices at the foot of the window, such as **Message sent**, stay:
   from 3 to 10 seconds, 5 by default.
-- Optional system interface font, with Ruston's fonts retained as fallback.
+- The system's interface font, which a new install on macOS and Windows starts
+  with, or Ruston's own, which stay the fallback either way.
 - A button to reset the window and pane sizes to their defaults immediately.
 - Whether Ruston Mail asks GitHub for its latest release (About).
 - On macOS, whether the Dock icon shows the unread inbox count; on Windows,
@@ -580,10 +581,12 @@ sign-in screen also has a theme button in its header, which switches to the
 other scheme from the one on screen, and a control beside each password field
 to show or hide what you type.
 
-**Use system interface font** under Settings → Appearance is optional and
-changes no text size. The default keeps Ruston's
-existing look. macOS tries San Francisco, Windows Segoe UI, and Linux the
-configured Fontconfig sans-serif family; unavailable fonts fall back to Ruston's.
+**Use system interface font** under Settings → Appearance changes no text size.
+A new install on macOS or Windows starts with it, and with the System theme, so
+the app looks as native apps do there; settings saved by an earlier version keep
+what they had, and Linux keeps Ruston's own look and Dark. macOS tries San
+Francisco, Windows Segoe UI, and Linux the configured Fontconfig sans-serif
+family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
 load in the background after the window opens, so text in other scripts can
 show placeholder boxes for a moment at startup.
