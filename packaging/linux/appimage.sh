@@ -79,6 +79,19 @@ for cmd in desktop-file-validate ldconfig readelf; do
     command -v "$cmd" > /dev/null 2>&1 || die "Missing required command: $cmd"
 done
 
+# Packing, after the whole build, runs inside DIST_DIR, where a relative
+# path given for one of these would lead nowhere: they are taken from where
+# the script runs, now. A tool given by name alone is looked up on PATH.
+absolute() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+DIST_DIR="$(absolute "$DIST_DIR")"
+APPIMAGE_RUNTIME="$(absolute "$APPIMAGE_RUNTIME")"
+[[ "$APPIMAGETOOL" != */* ]] || APPIMAGETOOL="$(absolute "$APPIMAGETOOL")"
+
 VERSION="$("$REPO_ROOT/packaging/workspace-version.sh")"
 ARCH="$(uname -m)"
 case "$ARCH" in
