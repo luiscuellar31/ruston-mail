@@ -32,6 +32,12 @@ ignore = [
     # Neither pgp 0.21 nor proton-crypto 0.14 has moved yet. Remove this once
     # proton-crypto brings crypto-bigint 0.7.6 or later.
     "RUSTSEC-2026-0387",
+    # curve25519-dalek's AVX-512 backend can get a scalar multiplication
+    # wrong; only 5.1 fixes it. 4.1 builds that backend on a nightly rustc
+    # only, and rust-toolchain.toml builds this repository on stable. pgp 0.21
+    # reaches 4.1 itself and through ed25519-dalek 2 and x25519-dalek 2.
+    # Remove this once pgp moves to curve25519-dalek 5.1 or later.
+    "RUSTSEC-2026-0620",
 ]
 
 [licenses]
