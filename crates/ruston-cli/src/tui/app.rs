@@ -1194,7 +1194,7 @@ impl App {
     /// Marks the selected conversation, for an action on all marked, or
     /// takes its mark away, and moves down a row, as marking several goes.
     fn mark(&mut self) {
-        if self.focus != Pane::Conversations {
+        if !self.may_mark() {
             return;
         }
         let Some(conversation) = self.conversations.get(self.selected_conversation) else {
@@ -1210,7 +1210,7 @@ impl App {
     /// Marks every conversation listed, for an action on all of them, or
     /// takes the marks away when all of them are marked already.
     fn mark_all(&mut self) {
-        if self.focus != Pane::Conversations {
+        if !self.may_mark() {
             return;
         }
         let all = self
@@ -1225,6 +1225,20 @@ impl App {
                 .map(|conversation| conversation.id.clone())
                 .collect()
         };
+    }
+
+    /// Whether the list's rows can be marked: the keys are on them, and
+    /// they are the listed place's. Until its first page comes, they are
+    /// another place's, and marks on them would outlive them.
+    fn may_mark(&mut self) -> bool {
+        if self.focus != Pane::Conversations {
+            return false;
+        }
+        if self.next_page == 0 {
+            self.notice = Some("Wait for the list to load.".to_owned());
+            return false;
+        }
+        true
     }
 
     /// Lists the folder with label ID `id`, named `name`, as Enter on it

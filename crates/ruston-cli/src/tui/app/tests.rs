@@ -1231,6 +1231,31 @@ fn space_marks_conversations_and_an_action_acts_on_all_marked() {
 }
 
 #[test]
+fn the_rows_shown_while_another_list_loads_cannot_be_marked() {
+    let mut app = loaded();
+    // Work is asked for; the Inbox's rows stay until its answer comes.
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
+    // Marks on them would stay on rows Work's list does not have.
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.marked.is_empty());
+    assert_eq!(app.notice.as_deref(), Some("Wait for the list to load."));
+    ctrl(&mut app, KeyCode::Char('a'));
+    assert!(app.marked.is_empty());
+    app.update(Message::ConversationsLoaded {
+        request: 2,
+        page: 0,
+        result: Ok((2, vec![conversation("w1"), conversation("w2")])),
+    });
+    // Its own rows mark, and an action acts on them.
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(marked(&app), ["w1"]);
+    assert!(
+        matches!(&press(&mut app, KeyCode::Char('a'))[..], [Effect::Change { ids, .. }] if ids == &["w1".to_owned()])
+    );
+}
+
+#[test]
 fn labels_go_on_and_off_by_name_and_spam_goes_both_ways() {
     let mut app = loaded();
     app.places = vec![

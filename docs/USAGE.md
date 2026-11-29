@@ -818,7 +818,8 @@ another change is made, or another folder or a search is listed. Under a
 label, Starred, All mail or a search's results, where the folder each
 conversation came from is not known, no move is taken back. Space or `x` marks the selected
 conversation and moves down, and Ctrl+A marks them all: with some marked, an
-action from the list acts on all of them, and Esc takes the marks away. In
+action from the list acts on all of them, and Esc takes the marks away. While
+a list loads, the rows shown before it take no marks and no actions. In
 Trash or Spam, Ctrl+Backspace or `:delete` deletes the conversation forever,
 and `:empty` everything in the folder, only once you answer `y` to the
 question that names it; any other key keeps the mail.
