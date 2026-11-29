@@ -1770,3 +1770,91 @@ fn reset_layout_requests_the_default_window_size_at_current_zoom() {
     output.drop_without_applying_deltas();
     assert!(requested);
 }
+
+/// Runs one pass on `context` as the window runs it: the runtime's answers
+/// and the keys first, then the screen, then what the screen asked for.
+fn run_pass(desktop: &mut DesktopApp, context: &egui::Context, events: Vec<egui::Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1100.0, 700.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    context
+        .run_ui(raw, |ui| {
+            let context = ui.ctx().clone();
+            desktop.drain_runtime(&context);
+            desktop.keyboard_shortcuts(&context);
+            let pass = desktop.draw_screen(ui, &context);
+            for message in pass.messages {
+                desktop.dispatch(message, &context);
+            }
+        })
+        .drop_without_applying_deltas();
+}
+
+fn typed(text: &str) -> egui::Event {
+    egui::Event::Text(text.to_owned())
+}
+
+fn pressed(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn typing_on_after_enter_in_a_field_types_there_and_moves_no_mail() {
+    let context = egui::Context::default();
+    let mut desktop = DesktopApp::with_context(&context, true, Settings::default());
+    let page = crate::mail::demo::DemoMailbox::new().list_conversations(
+        &Folder::INBOX,
+        0,
+        crate::mail::demo::PAGE_SIZE,
+        crate::mail::demo::now(),
+    );
+    desktop.dispatch(Message::ConversationsLoaded(1, page), &context);
+    run_pass(&mut desktop, &context, Vec::new());
+    // "/" puts the keys in the search field.
+    run_pass(&mut desktop, &context, vec![typed("/")]);
+    run_pass(&mut desktop, &context, Vec::new());
+    for letter in ["t", "h", "e"] {
+        run_pass(&mut desktop, &context, vec![typed(letter)]);
+    }
+    assert_eq!(desktop.app.mailbox().unwrap().search_query(), "the");
+
+    // Enter searches all mail, and the field keeps the keys: "just" goes on
+    // the search rather than opening, marking, and moving to Spam and Trash.
+    run_pass(&mut desktop, &context, vec![pressed(egui::Key::Enter)]);
+    for letter in ["j", "u", "s", "t"] {
+        run_pass(&mut desktop, &context, vec![typed(letter)]);
+    }
+    assert!(context.text_edit_focused());
+    let mailbox = desktop.app.mailbox().unwrap();
+    assert_eq!(mailbox.search_query(), "thejust");
+    assert_eq!(mailbox.selected_conversation(), None);
+    assert!(mailbox.undo().is_none());
+    // Tab gives the keys back to the window.
+    run_pass(&mut desktop, &context, vec![pressed(egui::Key::Tab)]);
+    run_pass(&mut desktop, &context, vec![typed("j")]);
+    assert!(!context.text_edit_focused());
+    let opened = desktop.app.mailbox().unwrap().selected_conversation();
+    assert!(opened.is_some());
+
+    // So does a single-line field of the composer.
+    desktop.dispatch(Message::OpenCompose, &context);
+    run_pass(&mut desktop, &context, Vec::new());
+    run_pass(&mut desktop, &context, Vec::new());
+    run_pass(&mut desktop, &context, vec![typed("a")]);
+    run_pass(&mut desktop, &context, vec![pressed(egui::Key::Enter)]);
+    run_pass(&mut desktop, &context, vec![typed("n")]);
+    let compose = desktop.app.compose().unwrap();
+    assert_eq!(compose.field(crate::app::ComposeField::To), "an");
+    assert!(!compose.asked_again());
+}

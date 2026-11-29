@@ -1270,8 +1270,11 @@ fn conversation_pane(
         if response.changed() {
             messages.push(Message::SearchChanged(query.clone()));
         }
-        // A single-line field gives up focus on the Enter that submits it.
+        // A single-line field gives up focus on the Enter that submits it. It
+        // takes it back, as a search box does, so that typing on to narrow
+        // the search types in it rather than pressing the single keys.
         if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            response.request_focus();
             messages.push(Message::SearchSubmitted);
         }
     });

@@ -560,6 +560,11 @@ fn line(
     if response.changed() {
         messages.push(Message::ComposeChanged(field, value));
     }
+    // A single-line field gives up focus on Enter, which would leave the
+    // next letters to the mailbox's single keys: it keeps it.
+    if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        response.request_focus();
+    }
     response
 }
 

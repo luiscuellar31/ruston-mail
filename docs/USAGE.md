@@ -640,7 +640,9 @@ selected conversation or on all those chosen. Ruston Mail does not take Proton's
 `Backspace` moves to Trash here, where Proton deletes for good.
 
 Shortcuts do not run while a text field is using the same key, and the single
-keys wait while a menu is open. When `Tab` has
+keys wait while a menu is open. After `Enter` in the search field, or in a
+single-line field of the composer, the field keeps the keyboard, so what you
+type next goes on in it; `Tab` or a click elsewhere gives the keys back. When `Tab` has
 put focus on a button or a row, which shows a violet ring, the arrows move that
 focus and `Enter` presses it; `j` and `k` still move through the list. On
 Windows, `Ctrl` + `Alt` with a key runs no `Ctrl` shortcut, since Windows types

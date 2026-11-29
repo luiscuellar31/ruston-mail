@@ -216,7 +216,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   key means: the arrows and the Command or Ctrl keys, and Proton Mail's single
   keys, which the terminal interface takes too. A single key is read from the
   text typed, so a symbol is the same key on every keyboard layout, and only
-  while no text field has the keyboard and no menu is open.
+  while no text field has the keyboard and no menu is open. A single-line
+  field, the search's or one of the composer's, takes the keyboard back on
+  the Enter that egui gives it up on, so letters typed after it stay text.
 - [`src/app/`](../src/app/) owns application state and decisions. `App::update`
   consumes messages and returns `Effects`; [`effect.rs`](../src/app/effect.rs)
   defines the work requested by the state machine. Its dispatch only names
