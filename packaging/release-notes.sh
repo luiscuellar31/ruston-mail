@@ -570,9 +570,10 @@ Ruston Mail is not signed with an Apple Developer ID, so macOS blocks the first 
 
 Because the build is signed ad-hoc, macOS treats every new version as a different app: after an update it asks again before Ruston Mail can read the session saved in the keychain.
 
-The command-line client, \`ruston-cli\`, is inside the app. To put it on your \`PATH\`:
+The command-line client, \`ruston-cli\`, is inside the app. To put it on your \`PATH\`, through \`/usr/local/bin\`, which the first line creates where nothing has yet:
 
 \`\`\`bash
+sudo mkdir -p /usr/local/bin
 sudo ln -sf "/Applications/Ruston Mail.app/Contents/MacOS/ruston-cli" /usr/local/bin/ruston-cli
 \`\`\`
 

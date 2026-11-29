@@ -674,9 +674,11 @@ search.
 inside the app:
 
 - **macOS:** at `Ruston Mail.app/Contents/MacOS/ruston-cli`. To run it as
-  `ruston-cli`, link it into a folder on your `PATH`:
+  `ruston-cli`, link it into a folder on your `PATH`, such as `/usr/local/bin`,
+  which the first line creates where nothing has yet:
 
   ```sh
+  sudo mkdir -p /usr/local/bin
   sudo ln -sf "/Applications/Ruston Mail.app/Contents/MacOS/ruston-cli" /usr/local/bin/ruston-cli
   ```
 
