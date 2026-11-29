@@ -340,6 +340,19 @@ pub enum ListFilter {
     WithFiles,
 }
 
+impl ListFilter {
+    /// Whether this filter lists `row`, as its own flags tell: a message of a
+    /// conversation split into its messages, as much as a conversation.
+    pub fn shows(self, row: &ConversationSummary) -> bool {
+        match self {
+            Self::All => true,
+            Self::Unread => row.unread,
+            Self::Read => !row.unread,
+            Self::WithFiles => row.has_attachments,
+        }
+    }
+}
+
 /// The order a listing puts a folder's conversations in, by date.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ListOrder {

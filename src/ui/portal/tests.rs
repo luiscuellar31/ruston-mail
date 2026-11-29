@@ -113,36 +113,120 @@ async fn the_portal_s_setting_decides_and_gnome_s_stands_in_for_it() {
         let proxy = zbus::Proxy::new(&client, PORTAL, PATH, SETTINGS)
             .await
             .unwrap();
-        assert_eq!(read(&proxy).await, asked, "version {version}: {settings:?}");
+        assert_eq!(
+            motion_reduced(&proxy).await,
+            asked,
+            "version {version}: {settings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_color_scheme_prefers_dark_light_or_neither() {
+    assert_eq!(preferred(0), None);
+    assert_eq!(preferred(1), Some(Appearance::Dark));
+    assert_eq!(preferred(2), Some(Appearance::Light));
+    // A value from a later version of the portal is no preference.
+    assert_eq!(preferred(3), None);
+}
+
+#[tokio::test]
+async fn the_color_scheme_is_read_as_the_portal_has_it() {
+    for (version, settings, scheme) in [
+        (2, vec![], 0),
+        (2, vec![(COLOR_SCHEME, Value::U32(1))], 1),
+        (2, vec![(COLOR_SCHEME, Value::U32(2))], 2),
+        // Of another type, it is none.
+        (2, vec![(COLOR_SCHEME, Value::Bool(true))], 0),
+        // The first version of the portal wraps what it reads twice.
+        (1, vec![(COLOR_SCHEME, Value::U32(2))], 2),
+    ] {
+        let (client, _server, _) = portal(version, &settings).await;
+        let proxy = zbus::Proxy::new(&client, PORTAL, PATH, SETTINGS)
+            .await
+            .unwrap();
+        assert_eq!(
+            color_scheme_set(&proxy).await,
+            scheme,
+            "version {version}: {settings:?}"
+        );
     }
 }
 
 #[tokio::test]
-async fn a_change_of_the_setting_is_followed() {
-    let (client, server, held) = portal(2, &[(REDUCED_MOTION, Value::U32(0))]).await;
-    let reduced = Arc::new(AtomicBool::new(false));
-    let told = reduced.clone();
-    let following = tokio::spawn(async move { follow(&client, &told).await });
-
-    held.lock()
-        .unwrap()
-        .insert(REDUCED_MOTION, OwnedValue::from(1u32));
+async fn changes_of_the_settings_are_followed_and_told() {
+    let (client, server, held) = portal(
+        2,
+        &[
+            (REDUCED_MOTION, Value::U32(0)),
+            (COLOR_SCHEME, Value::U32(1)),
+        ],
+    )
+    .await;
+    let told = Arc::new(Told::default());
+    let times_told = Arc::new(AtomicU32::new(0));
+    let following = {
+        let (told, times_told) = (told.clone(), times_told.clone());
+        tokio::spawn(async move {
+            follow(&client, &told, || {
+                times_told.fetch_add(1, Ordering::Relaxed);
+            })
+            .await
+        })
+    };
     let portal = server
         .object_server()
         .interface::<_, Portal>(PATH)
         .await
         .unwrap();
-    // The signal is sent until the follower, once listening, has heard it.
-    let heard = tokio::time::timeout(Duration::from_secs(5), async {
-        while !reduced.load(Ordering::Relaxed) {
-            let (namespace, key) = REDUCED_MOTION;
-            Portal::setting_changed(portal.signal_emitter(), namespace, key, Value::U32(1))
+    // The first reading is told too.
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        while times_told.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(first.is_ok(), "the first reading was not told");
+    assert_eq!(told.color_scheme.load(Ordering::Relaxed), 1);
+
+    // A change of either is followed, and told.
+    held.lock()
+        .unwrap()
+        .insert(REDUCED_MOTION, OwnedValue::from(1u32));
+    let before = times_told.load(Ordering::Relaxed);
+    let heard = change_until(&portal, REDUCED_MOTION, 1, || {
+        told.reduced_motion.load(Ordering::Relaxed) && times_told.load(Ordering::Relaxed) > before
+    });
+    assert!(heard.await, "the change of motion was not followed");
+    held.lock()
+        .unwrap()
+        .insert(COLOR_SCHEME, OwnedValue::from(2u32));
+    let before = times_told.load(Ordering::Relaxed);
+    let heard = change_until(&portal, COLOR_SCHEME, 2, || {
+        told.color_scheme.load(Ordering::Relaxed) == 2
+            && times_told.load(Ordering::Relaxed) > before
+    });
+    assert!(heard.await, "the change of color scheme was not followed");
+    following.abort();
+}
+
+/// Sends the portal's signal that `setting` is now `value` until `heard`
+/// holds, which the follower makes so once it listens; whether it did
+/// within five seconds.
+async fn change_until(
+    portal: &zbus::object_server::InterfaceRef<Portal>,
+    (namespace, key): (&'static str, &'static str),
+    value: u32,
+    heard: impl Fn() -> bool,
+) -> bool {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !heard() {
+            Portal::setting_changed(portal.signal_emitter(), namespace, key, Value::U32(value))
                 .await
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await;
-    following.abort();
-    assert!(heard.is_ok(), "the change was not followed");
+    .await
+    .is_ok()
 }

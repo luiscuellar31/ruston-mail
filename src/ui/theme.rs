@@ -307,6 +307,10 @@ pub fn install(context: &egui::Context) {
     // The zoom is a setting, which the app reapplies every pass; egui's own
     // keys would draw one frame at another scale and snap back.
     context.options_mut(|options| options.zoom_with_keyboard = false);
+    // On Linux, `TitleBar` tells each window the theme it is drawn in.
+    if cfg!(target_os = "linux") {
+        context.options_mut(|options| options.sync_window_theme = false);
+    }
 }
 
 /// Where [`set_text_scale`] keeps the scale text is drawn at.
@@ -416,10 +420,17 @@ fn prefer(context: &egui::Context, preference: egui::ThemePreference, fallback: 
 /// request is repeated when the Windows theme changes and when the window
 /// comes back to the front, which usually follows a change made elsewhere.
 /// Never every pass, since each request repaints the window's frame.
+///
+/// On Linux it tells the window the theme it is drawn in, light or dark,
+/// in place of egui: following the system, egui asks for the system's
+/// theme, which winit makes a dark frame on X11, and which Wayland's frame
+/// reads from the desktop only then, missing its later changes.
 #[derive(Default)]
 pub struct TitleBar {
     /// What the window was like at the last pass.
     seen: Option<Seen>,
+    /// On Linux, the theme the window was last told.
+    told: Option<egui::Theme>,
 }
 
 /// The Windows theme and whether the window had focus, at one pass.
@@ -431,8 +442,13 @@ struct Seen {
 
 impl TitleBar {
     /// Repeats egui's title bar theme for the window `context` is drawing,
-    /// when it may need it. Other systems keep their title bars.
+    /// when it may need it; on Linux, tells it the theme it is drawn in.
+    /// macOS keeps its title bars.
     pub fn keep(&mut self, context: &egui::Context) {
+        if cfg!(target_os = "linux") {
+            self.tell(context);
+            return;
+        }
         if !cfg!(target_os = "windows") {
             return;
         }
@@ -453,6 +469,20 @@ impl TitleBar {
                 egui::ThemePreference::Light => egui::SystemTheme::Light,
             };
             context.send_viewport_cmd(egui::ViewportCommand::SetTheme(theme));
+        }
+    }
+
+    /// Tells the window `context` is drawing the theme it is drawn in, when
+    /// that is not the one it was told last.
+    fn tell(&mut self, context: &egui::Context) {
+        let theme = context.theme();
+        if self.told != Some(theme) {
+            self.told = Some(theme);
+            let frame = match theme {
+                egui::Theme::Dark => egui::SystemTheme::Dark,
+                egui::Theme::Light => egui::SystemTheme::Light,
+            };
+            context.send_viewport_cmd(egui::ViewportCommand::SetTheme(frame));
         }
     }
 }

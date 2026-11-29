@@ -19,7 +19,7 @@ use ruston_core::mail::read::search_window;
 use ruston_core::model::enums::{filter, label_ids, label_type};
 use ruston_core::{
     Attachment, ContactEmail, Conversation, Error, Filter, Label, MessageMetadata, Result,
-    SearchOpts,
+    SearchOpts, SyncReport,
 };
 use serde_json::json;
 use std::fs;
@@ -683,14 +683,12 @@ pub(super) fn search(ctx: &Ctx, query: String, limit: u32) -> Result<()> {
 }
 
 /// `sync`, with nothing to bring.
-pub(super) fn sync(ctx: &Ctx, backfill: Option<String>) -> Result<()> {
+pub(super) fn sync(ctx: &Ctx) -> Result<()> {
     if ctx.json {
-        render::json_out(&json!({
-            "status": "ok",
-            "synced": true,
-            "backfill": backfill,
-            "new_events": 0
-        }));
+        // As a real sync reports it, with nothing new and nothing cached.
+        let mut reported = render::sync_report_json(&nothing_new());
+        reported["backfilled"] = 0.into();
+        render::json_out(&reported);
     } else {
         terminal::println!("Demo cache sync complete (0 new events, offline mode).");
     }
@@ -707,15 +705,24 @@ pub(super) fn index(ctx: &Ctx, indexed: usize) -> Result<()> {
     Ok(())
 }
 
+/// A sync of the demo, which has no events: nothing changed.
+fn nothing_new() -> SyncReport {
+    SyncReport {
+        created: 0,
+        updated: 0,
+        flags_updated: 0,
+        deleted: 0,
+        event_id: "demo-event".to_owned(),
+        initialized: false,
+        rebuilt: None,
+    }
+}
+
 /// `watch`, with no events to wait for.
-pub(super) fn watch(ctx: &Ctx, interval: u64, folder: Option<String>) -> Result<()> {
+pub(super) fn watch(ctx: &Ctx, interval: u64) -> Result<()> {
     if ctx.json {
-        render::json_out(&json!({
-            "status": "ok",
-            "watch": "demo_tick",
-            "interval": interval,
-            "folder": folder
-        }));
+        // One round with nothing new, as a real watch reports each.
+        render::json_out(&render::sync_report_json(&nothing_new()));
     } else {
         terminal::println!(
             "[demo] Simulated watch event stream (interval: {interval}s). 0 new events."

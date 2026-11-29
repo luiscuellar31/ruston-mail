@@ -50,11 +50,13 @@ async fn main() {
         // the command prints, as text or JSON. The interface draws over the
         // terminal, so it logs nothing.
         terminal::init_tracing(cli.verbose);
-        // The interface reads Ctrl+C as a key; the demo has no session.
-        let ctx = Ctx::from(&cli);
-        if !ctx.demo {
-            tokio::spawn(interrupt::end_on_ctrl_c(ctx.profile));
-        }
+    }
+    // Signing in and resuming the session come before the interface opens,
+    // and a token refresh there must not be cut short either. Once open, the
+    // interface reads Ctrl+C as a key. The demo has no session.
+    let ctx = Ctx::from(&cli);
+    if !ctx.demo {
+        tokio::spawn(interrupt::end_on_ctrl_c(ctx.profile));
     }
 
     if let Err(e) = dispatch(cli).await {

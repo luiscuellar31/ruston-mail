@@ -97,7 +97,8 @@ die() {
 sentence() {
   local -a words
   read -r -a words <<<"$1"
-  local text="${words[*]}"
+  # Empty, as after `feat(cli):`, the array is unbound to bash 3.2.
+  local text="${words[*]-}"
   local first
   first="$(printf '%s' "${text:0:1}" | tr '[:lower:]' '[:upper:]')"
   printf '%s' "${first}${text:1}"
@@ -154,7 +155,12 @@ parse_arguments() {
       ;;
     --output)
       (($# >= 2)) || die "Missing value for --output"
-      OUTPUT="$2"
+      # Relative to where the script is run from, not to the repository it
+      # works in.
+      case "$2" in
+      /*) OUTPUT="$2" ;;
+      *) OUTPUT="${PWD}/$2" ;;
+      esac
       shift 2
       ;;
     -h | --help)
@@ -274,9 +280,12 @@ collect_commits() {
     done < <(printf '%s' "$commits")
   fi
 
+  # Scopes are words here, not patterns: `feat(*):` names no files.
+  set -f
   for scope in $UNLISTED_SCOPES; do
     warn "scope '${scope}' is not in release-note-areas.tsv; its changes are listed under Other"
   done
+  set +f
 }
 
 # Sets the caller's sha, subject and body from a git log record, and fails
@@ -561,9 +570,10 @@ Ruston Mail is not signed with an Apple Developer ID, so macOS blocks the first 
 
 Because the build is signed ad-hoc, macOS treats every new version as a different app: after an update it asks again before Ruston Mail can read the session saved in the keychain.
 
-The command-line client, \`ruston-cli\`, is inside the app. To put it on your \`PATH\`:
+The command-line client, \`ruston-cli\`, is inside the app. To put it on your \`PATH\`, through \`/usr/local/bin\`, which the first line creates where nothing has yet:
 
 \`\`\`bash
+sudo mkdir -p /usr/local/bin
 sudo ln -sf "/Applications/Ruston Mail.app/Contents/MacOS/ruston-cli" /usr/local/bin/ruston-cli
 \`\`\`
 
@@ -612,8 +622,8 @@ print_comparison() {
 }
 
 main() {
-  cd "$REPO_ROOT"
   parse_arguments "$@"
+  cd "$REPO_ROOT"
   resolve_release
   load_areas
   collect_commits

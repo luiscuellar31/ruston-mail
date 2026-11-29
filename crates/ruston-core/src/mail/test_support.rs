@@ -15,6 +15,7 @@ pub(crate) fn client(server: &MockServer, addresses: Vec<AddressKeys>) -> Client
     Client {
         http: HttpClient::new(server.uri(), "Other"),
         keys: KeyStore { addresses },
+        sender_names: std::collections::HashMap::new(),
         storage: ProfileStorage::new(
             Paths::with_base(std::env::temp_dir()),
             "test",

@@ -12,6 +12,7 @@ use crate::model::enums::password_mode;
 use crate::session::{ProfileStorage, Session, Tokens};
 use crate::transport::{Doer, HttpClient};
 use secrecy::{ExposeSecret, SecretString};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -82,12 +83,19 @@ pub(super) async fn mailbox_password<'a>(
     Ok(asked.insert(prompt().await?))
 }
 
-/// The account and its addresses, asked for together: neither request needs
-/// the other, and every command that resumes a session waits for both.
+/// The account, its addresses, and the name each sends under, by address
+/// ID, asked for together: neither request needs the other, and every
+/// command that resumes a session waits for both.
 pub(super) async fn account<D: Doer>(
     http: &D,
-) -> Result<(crypto::keys::User, Vec<crypto::keys::Address>)> {
-    tokio::try_join!(api::keys::get_user(http), api::keys::get_addresses(http))
+) -> Result<(
+    crypto::keys::User,
+    (Vec<crypto::keys::Address>, HashMap<String, String>),
+)> {
+    tokio::try_join!(
+        api::keys::get_user(http),
+        api::keys::get_addresses_and_names(http)
+    )
 }
 
 /// A client for the API at `base_url` that presents itself as `app_version`
@@ -164,12 +172,13 @@ impl Client {
             app_version,
             storage.clone(),
         );
-        let (keys, cache_identity) = auth::or_end_session(&http, opened).await?;
+        let (keys, cache_identity, sender_names) = auth::or_end_session(&http, opened).await?;
 
         Self::wire_refresh(&mut http, &storage);
         Ok(Client {
             http,
             keys,
+            sender_names,
             storage,
             session_uid: login.tokens.uid,
             cache_identity,
@@ -187,8 +196,8 @@ impl Client {
         base_url: &str,
         app_version: String,
         storage: ProfileStorage,
-    ) -> Result<(KeyStore, CacheIdentity)> {
-        let (salts, (user, addresses)) =
+    ) -> Result<(KeyStore, CacheIdentity, HashMap<String, String>)> {
+        let (salts, (user, (addresses, sender_names))) =
             tokio::try_join!(api::keys::get_key_salts(http), account(http))?;
         let cache_identity = CacheIdentity::new(base_url, &user.id)?;
         let user_id = user.id.clone();
@@ -224,7 +233,7 @@ impl Client {
         };
         let tokens = login.tokens.clone();
         off_thread(move || storage.save(&session, &tokens, &skp)).await?;
-        Ok((keys, cache_identity))
+        Ok((keys, cache_identity, sender_names))
     }
 
     /// Opens the session saved under `profile`, unlocking the account's keys
@@ -258,7 +267,7 @@ impl Client {
         http.set_tokens(uid, access, refresh).await;
         Self::wire_refresh(&mut http, &storage);
 
-        let (user, addresses) = account(&http).await?;
+        let (user, (addresses, sender_names)) = account(&http).await?;
         let cache_identity = CacheIdentity::new(&loaded.session.base_url, &user.id)?;
         let skp = loaded.skp;
         let keys = off_thread(move || {
@@ -269,6 +278,7 @@ impl Client {
         Ok(Client {
             http,
             keys,
+            sender_names,
             storage,
             session_uid: loaded.session.uid,
             cache_identity,

@@ -131,37 +131,77 @@ pub(super) async fn prepare_attachment(
     message_id: String,
     remaining: usize,
 ) -> Result<PreparedAttachment> {
-    let ((request, material, size), permit) = attachment_work(&ATTACHMENT_SLOTS, move || {
+    prepared(move || {
         let (file, metadata_len) = open_attachment(&path)?;
         let bytes = read_attachment_bytes(file, metadata_len, remaining)?;
-        let read_len = bytes.len();
-        // Instantiate the provider on this worker; its opaque types need not
-        // be moved between Tokio and the blocking pool.
-        let encrypted = crypto::encrypt_attachment(&crypto::provider(), &addr, &bytes)?;
-        drop(bytes);
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("attachment");
-        let request = api::attachments::upload_request(&api::attachments::AttachmentUpload {
-            filename: name,
-            message_id: &message_id,
-            // Only pictures shown within a body have one.
-            content_id: "",
-            mime_type: &guess_mime(&path),
-            key_packets: &encrypted.key_packet,
-            data_packet: &encrypted.data_packet,
-            signature: &encrypted.signature,
-        })?;
-        Ok((request, encrypted.material, read_len))
+        encrypted_upload(name, &guess_mime(&path), bytes, &addr, &message_id)
     })
-    .await?;
+    .await
+}
+
+/// A file to attach whose bytes are at hand rather than on disk, as one
+/// from inside a PGP/MIME message that is being forwarded.
+pub(in crate::mail) struct HeldFile {
+    pub(in crate::mail) name: String,
+    pub(in crate::mail) mime_type: String,
+    pub(in crate::mail) bytes: Zeroizing<Vec<u8>>,
+}
+
+async fn prepare_held(
+    file: HeldFile,
+    addr: AddressKeys,
+    message_id: String,
+    remaining: usize,
+) -> Result<PreparedAttachment> {
+    prepared(move || {
+        check_attachment_size(file.bytes.len() as u64, remaining)?;
+        encrypted_upload(&file.name, &file.mime_type, file.bytes, &addr, &message_id)
+    })
+    .await
+}
+
+/// Runs `work`, which reads and encrypts one file, on a worker with a slot.
+async fn prepared(
+    work: impl FnOnce() -> Result<(Request, SessionKeyMaterial, usize)> + Send + 'static,
+) -> Result<PreparedAttachment> {
+    let ((request, material, size), permit) = attachment_work(&ATTACHMENT_SLOTS, work).await?;
     Ok(PreparedAttachment {
         request,
         material,
         size,
         _permit: permit,
     })
+}
+
+/// The upload of a file's `bytes`, encrypted to the sender's key, with what
+/// it is keyed with and its size.
+fn encrypted_upload(
+    name: &str,
+    mime_type: &str,
+    bytes: Zeroizing<Vec<u8>>,
+    addr: &AddressKeys,
+    message_id: &str,
+) -> Result<(Request, SessionKeyMaterial, usize)> {
+    let read_len = bytes.len();
+    // Instantiate the provider on this worker; its opaque types need not
+    // be moved between Tokio and the blocking pool.
+    let encrypted = crypto::encrypt_attachment(&crypto::provider(), addr, &bytes)?;
+    drop(bytes);
+    let request = api::attachments::upload_request(&api::attachments::AttachmentUpload {
+        filename: name,
+        message_id,
+        // Only pictures shown within a body have one.
+        content_id: "",
+        mime_type,
+        key_packets: &encrypted.key_packet,
+        data_packet: &encrypted.data_packet,
+        signature: &encrypted.signature,
+    })?;
+    Ok((request, encrypted.material, read_len))
 }
 
 /// Uploads files to a draft, each encrypted to the sender's key and together
@@ -172,21 +212,46 @@ pub(in crate::mail) async fn upload_attachments<D: Doer>(
     message_id: &str,
     paths: &[PathBuf],
 ) -> Result<Vec<AttachmentKey>> {
-    let mut uploaded = Vec::with_capacity(paths.len());
+    upload_held_and_attachments(http, addr, message_id, Vec::new(), paths).await
+}
+
+/// [`upload_attachments`], after the files in `held`, which count toward the
+/// same limits.
+pub(in crate::mail) async fn upload_held_and_attachments<D: Doer>(
+    http: &D,
+    addr: &AddressKeys,
+    message_id: &str,
+    held: Vec<HeldFile>,
+    paths: &[PathBuf],
+) -> Result<Vec<AttachmentKey>> {
+    let mut uploaded = Vec::with_capacity(held.len() + paths.len());
     let mut remaining = MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES;
+    for file in held {
+        let prepared = prepare_held(file, addr.clone(), message_id.to_owned(), remaining).await?;
+        uploaded.push(upload(http, prepared, &mut remaining).await?);
+    }
     for path in paths {
         let prepared =
             prepare_attachment(path.clone(), addr.clone(), message_id.to_owned(), remaining)
                 .await?;
-        remaining -= prepared.size;
-        let id = api::attachments::upload_prepared(http, prepared.request).await?;
-        uploaded.push(AttachmentKey {
-            id,
-            session_key: prepared.material,
-            signed: true,
-        });
+        uploaded.push(upload(http, prepared, &mut remaining).await?);
     }
     Ok(uploaded)
+}
+
+/// Uploads one file, and takes its size from what `remaining` allows.
+async fn upload<D: Doer>(
+    http: &D,
+    prepared: PreparedAttachment,
+    remaining: &mut usize,
+) -> Result<AttachmentKey> {
+    *remaining -= prepared.size;
+    let id = api::attachments::upload_prepared(http, prepared.request).await?;
+    Ok(AttachmentKey {
+        id,
+        session_key: prepared.material,
+        signed: true,
+    })
 }
 
 /// The MIME type an attached file is uploaded with, by its extension. A file

@@ -293,6 +293,9 @@ pub enum Message {
     /// Asks GitHub as the app starts and once a day whether a newer release
     /// is out, or never.
     SetCheckForUpdates(bool),
+    /// Answers Proton Mail's single keys, or only the keys held with
+    /// Command or Ctrl and those that type nothing.
+    SetSingleKeyShortcuts(bool),
     /// Starts a new message.
     OpenCompose,
     ReceiveMailto(crate::mailto::Request),
@@ -1028,6 +1031,9 @@ impl App {
                 self.remember(|settings| settings.search_device_offline = on);
             }
             Message::SetCheckForUpdates(on) => self.set_check_for_updates(on),
+            Message::SetSingleKeyShortcuts(on) => {
+                self.remember(|settings| settings.single_key_shortcuts = on);
+            }
             Message::OpenCompose => {
                 self.showing_settings = false;
                 return self.open_compose();
@@ -1220,6 +1226,9 @@ impl App {
         if let Some(mailbox) = self.active_mailbox() {
             for (id, _) in &applied {
                 mailbox.record_action(id, &action);
+                if let MailAction::SetLabel { label, on } = &action {
+                    mailbox.show_label(id, label, *on);
+                }
             }
             mailbox.offer_undo(&applied, &action);
         }

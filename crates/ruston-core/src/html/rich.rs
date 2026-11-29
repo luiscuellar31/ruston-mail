@@ -572,6 +572,10 @@ struct Builder {
     quote_depth: usize,
     pre_depth: u16,
     pre_text: String,
+    /// Whether the sender hid the whole `<pre>` being read, which is then a
+    /// hidden block. Text hidden within one that is shown is left out: a
+    /// preformatted block has no runs to set it apart.
+    pre_hidden: bool,
     /// Element whose content is never read, as `script`'s is.
     hidden: Skipping,
     /// Element the sender hid, whose content is read but marked hidden.
@@ -643,6 +647,7 @@ impl Builder {
             quote_depth: 0,
             pre_depth: 0,
             pre_text: String::new(),
+            pre_hidden: false,
             hidden: Skipping::default(),
             sender_hidden: Skipping::default(),
             void_hidden: false,
@@ -792,6 +797,9 @@ impl Builder {
             }
             "pre" => {
                 self.flush();
+                if self.pre_depth == 0 {
+                    self.pre_hidden = self.marking();
+                }
                 self.pre_depth = self.pre_depth.saturating_add(1);
             }
             // A target longer than the whole body may be could not be kept.
@@ -992,6 +1000,9 @@ impl Builder {
             return;
         }
         if self.pre_depth > 0 {
+            if self.hidden_in_pre() {
+                return;
+            }
             // A terminal would obey a control character; spacing stays.
             for character in text
                 .chars()
@@ -1053,6 +1064,12 @@ impl Builder {
     /// Whether what is read now is something the sender hid.
     fn marking(&self) -> bool {
         self.sender_hidden.active() || self.void_hidden
+    }
+
+    /// Whether what is read now is something the sender hid within a `<pre>`
+    /// that is not hidden as a whole.
+    fn hidden_in_pre(&self) -> bool {
+        self.marking() && !self.pre_hidden
     }
 
     /// Whether a space may separate what comes next from the text so far.
@@ -1169,7 +1186,9 @@ impl Builder {
 
     fn line_break(&mut self) {
         if self.pre_depth > 0 {
-            self.push_pre('\n');
+            if !self.hidden_in_pre() {
+                self.push_pre('\n');
+            }
         } else if !self.spans.is_empty() {
             self.push_text("\n");
             self.space_written = false;

@@ -16,6 +16,52 @@ fn inspected_last_inbox() -> (Mailbox, Vec<ConversationSummary>) {
 }
 
 #[test]
+fn a_conversation_split_under_a_filter_lists_only_the_messages_it_shows() {
+    let message = |id: &str, unread: bool, time: i64| ConversationSummary {
+        unread,
+        ..split_message(id, time)
+    };
+    let thread = ConversationSummary {
+        unread: true,
+        message_count: 3,
+        ..dated("thread", 300)
+    };
+    let (mut mailbox, first) = open();
+    mailbox.finish_page(first.id, page_of(vec![thread.clone(), unread("b")], 2));
+    let only_unread = mailbox.show_only(ListFilter::Unread, 3).unwrap();
+    mailbox.finish_page(only_unread.id, page_of(vec![thread, unread("b")], 2));
+
+    // Three notices of one conversation, only the newest unread.
+    mailbox.split_conversation(
+        &Folder::INBOX,
+        "thread",
+        vec![
+            message("newest", true, 300),
+            message("older", false, 200),
+            message("oldest", false, 100),
+        ],
+    );
+    assert_eq!(ids(&mailbox), ["newest", "b"]);
+
+    // With none of them unread here, the conversation stays whole.
+    let (mut mailbox, first) = open();
+    let other = ConversationSummary {
+        unread: true,
+        ..dated("other", 300)
+    };
+    mailbox.finish_page(first.id, page_of(vec![other.clone()], 1));
+    let only_unread = mailbox.show_only(ListFilter::Unread, 3).unwrap();
+    mailbox.finish_page(only_unread.id, page_of(vec![other], 1));
+    mailbox.split_conversation(
+        &Folder::INBOX,
+        "other",
+        vec![message("x", false, 300), message("y", false, 200)],
+    );
+    assert_eq!(ids(&mailbox), ["other"]);
+    assert!(!mailbox.worth_inspecting("other"));
+}
+
+#[test]
 fn load_more_and_read_completion_refresh_preserve_split_reader() {
     let (mut mailbox, first) = open();
     mailbox.finish_page(first.id, full_page(0, 120));

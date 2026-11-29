@@ -230,6 +230,11 @@ fn skipped(meta: MessageMetadata, reply_tos: Vec<Recipient>, error: Error) -> Ex
 /// so the export skips it and goes on. Anything else, such as a failed
 /// request or a full disk, would fail the next message too and stops the
 /// export.
+///
+/// A request Proton refuses for what it asks, as it refuses the keys of a
+/// sender's address it no longer has, is refused the same on every run: an
+/// export that stopped there would never get past that message. One refused
+/// for the session, or while Proton is busy or down, is not about it.
 fn is_about_the_message(error: &Error) -> bool {
     match error {
         Error::Crypto(_)
@@ -237,8 +242,8 @@ fn is_about_the_message(error: &Error) -> bool {
         | Error::AttachmentTooLarge { .. }
         | Error::ResponseTooLarge { .. }
         | Error::Other(_) => true,
-        Error::Api(_)
-        | Error::Unauthorized
+        Error::Api(refusal) => !refusal.refuses_session() && !refusal.may_pass(),
+        Error::Unauthorized
         | Error::HumanVerification(_)
         | Error::Http(_)
         | Error::AttachmentBatchTooLarge { .. }

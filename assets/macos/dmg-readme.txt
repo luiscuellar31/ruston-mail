@@ -22,8 +22,10 @@ Using ruston-cli
 ----------------
 
 The command-line client ships inside the app. To run it as "ruston-cli", link it
-into a folder on your PATH, for example:
+into a folder on your PATH, for example /usr/local/bin, which the first line
+creates where nothing has yet:
 
+    sudo mkdir -p /usr/local/bin
     sudo ln -sf "/Applications/Ruston Mail.app/Contents/MacOS/ruston-cli" /usr/local/bin/ruston-cli
 
 macOS checks ruston-cli the first time it runs, as it does the app. The xattr

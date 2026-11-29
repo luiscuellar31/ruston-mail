@@ -144,7 +144,8 @@ while the list shows anything but all of them, newest first; choose those
 again and that list is back at once as it was. A conversation you read while
 only unread ones are listed stays where it is until the list is loaded again,
 by **Refresh** or an automatic check, so the rows do not move while you read;
-so does one you mark unread among the read ones. Another folder opens with
+so does one you mark unread among the read ones. The one open in the reader
+stays past that, with its buttons, until you open another. Another folder opens with
 all its conversations, newest first.
 
 When Proton cannot be reached, a search can look on this device instead: turn
@@ -181,8 +182,10 @@ lines of their own; Bcc is known only for mail you sent.
 
 Ruston checks some grouped conversations in the background to separate repeated
 incoming messages. These checks are limited and cancelled when you change
-folders, submit a search, refresh, or sign out. Conversations keep Proton's
-grouping when a check cannot run or finish.
+folders, the filter or the order, submit a search, refresh, or sign out.
+Conversations keep Proton's grouping when a check cannot run or finish. Under
+a filter, a conversation separated this way lists only the messages the filter
+shows, such as the unread ones.
 
 Each message shows its body signature status, even when folded: verified,
 unsigned, not verified, or invalid. Folded messages keep the sender's address
@@ -387,7 +390,9 @@ with the message's other attachments; in the CLI their IDs are `mime-1`,
 `mime-2` and so on, by their place in the message. They have no signature of
 their own: the body's covers them. Ruston refuses to save one only when the
 body's signature is invalid, and saves it otherwise, as it shows such a body:
-unsigned, or unverified because the sender's keys are not available.
+unsigned, or unverified because the sender's keys are not available. A
+forward sends them as attachments of its own, pictures shown in the body
+among them.
 
 New local attachments are limited to 32 MiB per file and 128 MiB combined in
 both the desktop and CLI. These are Ruston's safety limits; Proton may impose
@@ -547,15 +552,15 @@ Settings control:
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
 - The folder shown at startup.
-- Dark or light appearance, or on macOS and Windows the system's. Dark remains
-  the default.
+- Dark or light appearance, or the system's, which a new install starts with.
 - Interface scale.
 - Text size, apart from the interface scale: from 90% to 150%, 100% by
   default. Rows and buttons grow or shrink with the text; icons, spacing and
   panes keep their size.
 - How long notices at the foot of the window, such as **Message sent**, stay:
   from 3 to 10 seconds, 5 by default.
-- Optional system interface font, with Ruston's fonts retained as fallback.
+- The system's interface font, which a new install starts with, or Ruston's
+  own, which stay the fallback either way.
 - A button to reset the window and pane sizes to their defaults immediately.
 - Whether Ruston Mail asks GitHub for its latest release (About).
 - On macOS, whether the Dock icon shows the unread inbox count; on Windows,
@@ -566,19 +571,21 @@ Settings control:
 
 Window size and pane widths are remembered automatically. Use **Reset window and
 pane sizes** under Settings → Appearance to restore the defaults.
-Choose the **Theme**, Dark or Light, or on macOS and Windows System, under
-Settings → Appearance. The selection is saved for the next run. System
-follows the light or dark mode of macOS or Windows as it changes and keeps the
-last scheme you chose, which an older version of Ruston opens with. Linux has
-no System choice yet, since its windowing library reports no system mode. The
-sign-in screen also has a theme button in its header, which switches to the
-other scheme from the one on screen, and a control beside each password field
-to show or hide what you type.
+Choose the **Theme**, System, Dark or Light, under Settings → Appearance. The
+selection is saved for the next run. System follows the light or dark mode of
+macOS or Windows as it changes, and on Linux the dark or light style chosen in
+the desktop's settings, which the desktop portal tells. It keeps the last scheme
+you chose, which shows where the desktop prefers neither or has no portal, and
+which an older version of Ruston opens with. The sign-in screen also has a
+theme button in its header, which switches to the other scheme from the one on
+screen, and a control beside each password field to show or hide what you
+type.
 
-**Use system interface font** under Settings → Appearance is optional and
-changes no text size. The default keeps Ruston's
-existing look. macOS tries San Francisco, Windows Segoe UI, and Linux the
-configured Fontconfig sans-serif family; unavailable fonts fall back to Ruston's.
+**Use system interface font** under Settings → Appearance changes no text size.
+A new install starts with it, and with the System theme, so the app looks as
+native apps do; settings saved by an earlier version keep what they had. macOS
+tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
+sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
 load in the background after the window opens, so text in other scripts can
 show placeholder boxes for a moment at startup.
@@ -635,10 +642,15 @@ Linux always draws with OpenGL.
 The single keys are Proton Mail's own, and those that act on mail act on the
 selected conversation or on all those chosen. Ruston Mail does not take Proton's
 `g` keys for folders, `m`, `l`, `x` or its command panel, and `Cmd`/`Ctrl` +
-`Backspace` moves to Trash here, where Proton deletes for good.
+`Backspace` moves to Trash here, where Proton deletes for good. To turn the
+single keys off, untick **Single-key shortcuts** in **Settings** ›
+**Keyboard**: then only the keys held with `Cmd`/`Ctrl`, the arrows, `Enter`,
+`Delete` and `Escape` act.
 
 Shortcuts do not run while a text field is using the same key, and the single
-keys wait while a menu is open. When `Tab` has
+keys wait while a menu is open. After `Enter` in the search field, or in a
+single-line field of the composer, the field keeps the keyboard, so what you
+type next goes on in it; `Tab` or a click elsewhere gives the keys back. When `Tab` has
 put focus on a button or a row, which shows a violet ring, the arrows move that
 focus and `Enter` presses it; `j` and `k` still move through the list. On
 Windows, `Ctrl` + `Alt` with a key runs no `Ctrl` shortcut, since Windows types
@@ -667,9 +679,11 @@ search.
 inside the app:
 
 - **macOS:** at `Ruston Mail.app/Contents/MacOS/ruston-cli`. To run it as
-  `ruston-cli`, link it into a folder on your `PATH`:
+  `ruston-cli`, link it into a folder on your `PATH`, such as `/usr/local/bin`,
+  which the first line creates where nothing has yet:
 
   ```sh
+  sudo mkdir -p /usr/local/bin
   sudo ln -sf "/Applications/Ruston Mail.app/Contents/MacOS/ruston-cli" /usr/local/bin/ruston-cli
   ```
 
@@ -684,8 +698,9 @@ inside the app:
 From source, run `cargo run -p ruston-cli -- --help`. `ruston-cli --help` lists
 every command, and `ruston-cli <command> --help` its options.
 
-Ctrl+C stops a command. When it comes while the session is renewing its
-sign-in tokens, the command first lets the new ones be saved, so you stay
+Ctrl+C stops a command, or the terminal interface while it is still signing
+in or opening the session. When it comes while the session is renewing its
+sign-in tokens, the program first lets the new ones be saved, so you stay
 signed in, and says so if that takes a moment; a second Ctrl+C stops it at
 once.
 
@@ -802,7 +817,8 @@ another change is made, or another folder or a search is listed. Under a
 label, Starred, All mail or a search's results, where the folder each
 conversation came from is not known, no move is taken back. Space or `x` marks the selected
 conversation and moves down, and Ctrl+A marks them all: with some marked, an
-action from the list acts on all of them, and Esc takes the marks away. In
+action from the list acts on all of them, and Esc takes the marks away. While
+a list loads, the rows shown before it take no marks and no actions. In
 Trash or Spam, Ctrl+Backspace or `:delete` deletes the conversation forever,
 and `:empty` everything in the folder, only once you answer `y` to the
 question that names it; any other key keeps the mail.
@@ -970,7 +986,8 @@ that acts on messages, conversations, drafts, labels or filters reports
 `{"status": "ok", "action": …, "count": …, "ids": […]}`, where `action` is the
 command's own name, such as `move`, `delete` or `enable`. Lists come as an
 object too, the list under its name (`{"labels": […]}`, `{"counts": […]}`), and
-the demo's JSON adds `"demo": true`.
+the demo's JSON adds `"demo": true`. `watch --json` writes an object for each
+round, with the fields `sync --json` reports, as the round ends.
 
 Each CLI HTTP attempt has a 60-second deadline; attachment transfers have 180
 seconds. Commands with multiple requests can take longer, and so can a request
@@ -984,9 +1001,10 @@ their decrypted attachments. These files are plaintext on disk. Existing files
 are never replaced: running the same export again into the same directory
 resumes it, skipping the messages already there, so use an empty directory to
 start over. A message that cannot be decrypted, or whose attachments cannot,
-is skipped and listed, the rest are still exported, and the command then exits
-with an error. A network or session failure stops the export; run it again to
-continue. Mail that arrives, or is deleted or moved, while it runs does not
+or for which Proton refuses a request, as it does for a sender's address it no
+longer has, is skipped and listed, the rest are still exported, and the command
+then exits with an error. A network or session failure, or Proton being busy,
+stops the export; run it again to continue. Mail that arrives, or is deleted or moved, while it runs does not
 make it count a message twice toward `--max` or pass over one that was in
 the folder all along. Each file keeps the headers a mail program needs to place it in its
 conversation (Message-ID, In-Reply-To and References) and a Reply-To that
