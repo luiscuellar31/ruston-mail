@@ -324,7 +324,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   loads afresh; one preload runs at a time, a newer one or the reader's next
   load stops it, and nothing marks a preloaded conversation read until it opens.
   [`ui/mailbox.rs`](../src/ui/mailbox.rs) keeps two visible row IDs, their parent
-  conversation, indices, and the scroll offset for the current folder and search.
+  conversation, indices, and the scroll offset for the current folder, filter,
+  order and search.
   Appends with unchanged
   indices take a constant-time check. When a merge, refresh, or inspection moves
   those rows, the next frame restores the exact message or its conversation's
@@ -332,8 +333,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   state. A message anchor survives a temporary grouped parent. A list at offset
   zero stays at the top during startup and inspection. A new mailbox view resets
   native scroll and animation state left by a previous session, and another
-  folder or search opens at the top of its list rather than at the offset the
-  last one was left at. Explicit reveal
+  folder, filter, order or search opens at the top of its list rather than at
+  the offset the last one was left at. Explicit reveal
   requests take precedence, and sign-out clears the anchors. No complete listing snapshot or
   persistent scroll data is added.
   The reader's buttons act on the rows chosen (`Message::ApplyAction`); a row's

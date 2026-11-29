@@ -1759,6 +1759,8 @@ struct RowAnchor {
 pub(super) struct ConversationScroll {
     scroll_id: egui::Id,
     folder: Folder,
+    filter: ListFilter,
+    order: ListOrder,
     search_query: String,
     shown_search_query: Option<String>,
     offset: f32,
@@ -1781,6 +1783,8 @@ impl ConversationScroll {
         Self {
             scroll_id,
             folder: mailbox.folder().clone(),
+            filter: mailbox.filter(),
+            order: mailbox.order(),
             search_query: mailbox.search_query().to_owned(),
             shown_search_query: mailbox.shown_search_query().map(str::to_owned),
             offset,
@@ -1806,9 +1810,13 @@ impl ConversationScroll {
         }
     }
 
+    /// Whether `mailbox` lists what the offset was taken in: the same folder,
+    /// filtered and ordered the same, and the same search.
     fn same_view(&self, mailbox: &Mailbox, scroll_id: egui::Id) -> bool {
         self.scroll_id == scroll_id
             && &self.folder == mailbox.folder()
+            && self.filter == mailbox.filter()
+            && self.order == mailbox.order()
             && self.search_query == mailbox.search_query()
             && self.shown_search_query.as_deref() == mailbox.shown_search_query()
     }
