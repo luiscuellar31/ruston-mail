@@ -236,8 +236,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   Waiting IDs retain no backend or task; completion admits the next candidate.
   Only accepted page responses enqueue work, including already displayed splits;
   targets removed before admission are skipped. Folder changes, server search,
-  accepted refreshes, and sign-out cancel running futures and clear waiting IDs;
-  dropping the owner does too.
+  another filter or order, accepted refreshes, and sign-out cancel running
+  futures and clear waiting IDs; dropping the owner does too. A split lists
+  only the messages the list's filter shows (`ListFilter::shows`), since Proton
+  lists a conversation under Unread for one unread message; with none of them,
+  the conversation is kept whole.
   Completion must match its session, folder, and unique running request before
   applying results or releasing a slot. Each inspection is registered under
   the request ID `App` hands out for it, asked for only when

@@ -106,6 +106,8 @@ fn inspections_are_cancelled_when_the_context_changes() {
         ),
         ("a search", Message::SearchSubmitted),
         ("a refresh", Message::RefreshMailbox),
+        ("a filter", Message::ShowOnly(ListFilter::Unread)),
+        ("an order", Message::SortBy(ListOrder::OldestFirst)),
         ("signing out", Message::Logout),
     ] {
         let mut app = loaded_demo_app();

@@ -182,8 +182,10 @@ lines of their own; Bcc is known only for mail you sent.
 
 Ruston checks some grouped conversations in the background to separate repeated
 incoming messages. These checks are limited and cancelled when you change
-folders, submit a search, refresh, or sign out. Conversations keep Proton's
-grouping when a check cannot run or finish.
+folders, the filter or the order, submit a search, refresh, or sign out.
+Conversations keep Proton's grouping when a check cannot run or finish. Under
+a filter, a conversation separated this way lists only the messages the filter
+shows, such as the unread ones.
 
 Each message shows its body signature status, even when folded: verified,
 unsigned, not verified, or invalid. Folded messages keep the sender's address

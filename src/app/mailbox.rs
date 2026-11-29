@@ -1721,12 +1721,7 @@ impl Mailbox {
     fn open_row_out_of_filter(&self) -> Option<ConversationSummary> {
         let open = self.selected_conversation()?;
         let row = self.conversations.iter().find(|row| row.id == open)?;
-        let fits = match self.filter {
-            ListFilter::Unread => row.unread,
-            ListFilter::Read => !row.unread,
-            ListFilter::All | ListFilter::WithFiles => true,
-        };
-        (!fits).then(|| row.clone())
+        (!self.filter.shows(row)).then(|| row.clone())
     }
 
     /// Whether an explicit read or unread of `row_id` is on its way or waits.
@@ -2581,9 +2576,18 @@ impl Mailbox {
         &mut self,
         folder: &Folder,
         conversation_id: &str,
-        split_rows: Vec<ConversationSummary>,
+        mut split_rows: Vec<ConversationSummary>,
     ) {
         if self.shows(folder) {
+            // Proton lists the conversation for one of its messages, as one
+            // unread; the others are not what the list shows. With none
+            // here, it stays whole.
+            let filter = self.filter;
+            split_rows.retain(|row| filter.shows(row));
+            if split_rows.is_empty() {
+                self.keep_whole(conversation_id);
+                return;
+            }
             if self.groups.apply_split(
                 &mut self.conversations,
                 self.order,
