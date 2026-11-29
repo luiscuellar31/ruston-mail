@@ -1009,8 +1009,9 @@ instead of an unknown outcome.
   `messages list --cached` reads offline and resolves only what core does
   without asking.
 - [`interrupt.rs`](../crates/ruston-cli/src/interrupt.rs) handles Ctrl+C in
-  every command but the terminal interface, which reads it as a key, and the
-  demo, which has no session. Ctrl+C waits through core's
+  every command, and in the terminal interface until it opens, while it signs
+  in or resumes the session; once open, the interface reads it as a key. The
+  demo, which has no session, leaves it at its default. Ctrl+C waits through core's
   `Client::settle_session` for any token refresh of the profile to be saved,
   saying so after a quarter of a second, and then ends the program as its
   default would: by SIGINT on Unix, with `STATUS_CONTROL_C_EXIT` on Windows.

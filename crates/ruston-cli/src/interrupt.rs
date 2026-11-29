@@ -1,5 +1,6 @@
-//! Ctrl+C in the commands that do not open the terminal interface, which
-//! takes it as a key instead.
+//! Ctrl+C in the commands, and before the terminal interface opens: while
+//! signing in or resuming the session. The interface, once open, takes it as
+//! a key instead.
 
 use crate::terminal;
 use std::time::Duration;
