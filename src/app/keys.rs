@@ -172,8 +172,9 @@ impl App {
             return Effects::none();
         }
 
-        // A draft being written keeps the conversation behind it as it is; the
-        // one a folded draft leaves in view can change.
+        // A draft that fills the reading pane keeps the conversation behind it
+        // as it is; the one a folded draft, or a draft in its own window,
+        // leaves in view can change.
         let acts_on_rows = matches!(
             shortcut,
             Shortcut::MoveTo(_)
@@ -182,7 +183,7 @@ impl App {
                 | Shortcut::Star
                 | Shortcut::Answer(_)
         );
-        if acts_on_rows && self.compose().is_some_and(|compose| !compose.folded()) {
+        if acts_on_rows && self.draft_covers_reader() {
             return Effects::none();
         }
 
