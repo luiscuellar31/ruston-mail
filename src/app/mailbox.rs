@@ -1476,6 +1476,26 @@ impl Mailbox {
         self.cached_readers.push(CachedReader { stamp, reader });
     }
 
+    /// Shows `label` put on `row_id`, or taken off it, in the reader that
+    /// shows that row and in the one kept for it: each says which labels its
+    /// conversation carries, and its Labels menu offers to add or remove them
+    /// by that.
+    pub(super) fn show_label(&mut self, row_id: &str, label: &Folder, on: bool) {
+        let open = match &mut self.reader {
+            ReaderState::Loaded(reader) => Some(reader),
+            _ => None,
+        };
+        let kept = self
+            .cached_readers
+            .iter_mut()
+            .map(|cached| &mut cached.reader);
+        for reader in open.into_iter().chain(kept) {
+            if reader.conversation_id() == row_id {
+                reader.set_label(label, on);
+            }
+        }
+    }
+
     fn take_cached_reader(
         &mut self,
         conversation_id: &str,
@@ -2096,13 +2116,8 @@ impl Mailbox {
             }
             None
         };
-        // The reader shows which labels the open conversation carries, and it
-        // is the row that was just acted on.
-        if let (MailAction::SetLabel { label, on }, ReaderState::Loaded(reader)) =
-            (&request.action, &mut self.reader)
-            && reader.conversation_id() == request.row_id
-        {
-            reader.set_label(label, *on);
+        if let MailAction::SetLabel { label, on } = &request.action {
+            self.show_label(&request.row_id, label, *on);
         }
         ActionFinish {
             result: Ok(()),

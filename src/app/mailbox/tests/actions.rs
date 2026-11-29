@@ -822,3 +822,32 @@ fn a_label_proton_confirms_marks_the_row_and_one_taken_off_unmarks_it() {
     assert_eq!(label(true, 4), ["work"], "a label is carried once");
     assert!(label(false, 5).is_empty());
 }
+
+#[test]
+fn a_label_given_from_the_rows_menu_reaches_the_reader_kept_for_it() {
+    let mut mailbox = loaded_inbox(&["a", "b"], 2);
+    load_detail(&mut mailbox, "a", detail("a", &["a1"]), 3);
+    // Another conversation opens; the first stays in the reader cache.
+    load_detail(&mut mailbox, "b", detail("b", &["b1"]), 4);
+    assert_eq!(mailbox.cached_reader_ids(), ["a"]);
+    // Its row's menu gives it a label, and Proton confirms.
+    let work = Folder::label("work", "Work");
+    let sent = mailbox
+        .start_action_on(
+            "a".into(),
+            SummaryKind::Conversation,
+            MailAction::SetLabel {
+                label: work,
+                on: true,
+            },
+            5,
+        )
+        .and_then(|start| start.send)
+        .unwrap();
+    let _ = mailbox.finish_action(&sent, Ok(()));
+    assert_eq!(mailbox.conversations()[0].labels, ["work"]);
+    // Opened again, it comes from the cache at once, with the label.
+    assert!(mailbox.start_conversation_load("a".into(), 6).is_none());
+    let reader = mailbox.reader().expect("the cached reader shows");
+    assert_eq!(reader.detail().labels, ["work"]);
+}

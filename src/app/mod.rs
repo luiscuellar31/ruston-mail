@@ -1220,6 +1220,9 @@ impl App {
         if let Some(mailbox) = self.active_mailbox() {
             for (id, _) in &applied {
                 mailbox.record_action(id, &action);
+                if let MailAction::SetLabel { label, on } = &action {
+                    mailbox.show_label(id, label, *on);
+                }
             }
             mailbox.offer_undo(&applied, &action);
         }
