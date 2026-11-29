@@ -711,7 +711,7 @@ pub async fn dispatch(ctx: &Ctx, cmd: Command) -> Result<()> {
             commands::export(ctx, folder, out, max, &mailbox.messages)
         }
         Command::Search { query, limit } => commands::search(ctx, query, limit),
-        Command::Sync { backfill, .. } => commands::sync(ctx, backfill),
+        Command::Sync { .. } => commands::sync(ctx),
         Command::Index { .. } => commands::index(ctx, mailbox.messages.len()),
         Command::Watch { interval, .. } => commands::watch(ctx, interval),
     }

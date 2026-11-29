@@ -587,6 +587,32 @@ fn the_terminal_interface_needs_a_terminal() {
 }
 
 #[test]
+fn the_demo_reports_a_sync_with_the_fields_a_real_one_has() {
+    let output = run_ok(&["--demo", "--json", "sync", "--backfill", "inbox"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut keys: Vec<&str> = report
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "backfilled",
+            "created",
+            "deleted",
+            "demo",
+            "event_id",
+            "initialized",
+            "rebuilt",
+            "updated"
+        ]
+    );
+}
+
+#[test]
 fn watch_reports_each_round_in_json_as_sync_does() {
     let output = run_ok(&["--demo", "--json", "watch", "--interval", "5"]);
     let round: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
