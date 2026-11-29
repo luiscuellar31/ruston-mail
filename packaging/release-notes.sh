@@ -155,7 +155,12 @@ parse_arguments() {
       ;;
     --output)
       (($# >= 2)) || die "Missing value for --output"
-      OUTPUT="$2"
+      # Relative to where the script is run from, not to the repository it
+      # works in.
+      case "$2" in
+      /*) OUTPUT="$2" ;;
+      *) OUTPUT="${PWD}/$2" ;;
+      esac
       shift 2
       ;;
     -h | --help)
@@ -613,8 +618,8 @@ print_comparison() {
 }
 
 main() {
-  cd "$REPO_ROOT"
   parse_arguments "$@"
+  cd "$REPO_ROOT"
   resolve_release
   load_areas
   collect_commits
