@@ -82,7 +82,8 @@ fn it_loads_the_folders_and_the_inbox_at_once() {
             Effect::Conversations {
                 request: 1,
                 place: label_ids::INBOX.into(),
-                page: 0
+                page: 0,
+                pages: 1
             }
         ]
     );
@@ -107,7 +108,8 @@ fn enter_on_a_folder_lists_it_and_moves_to_its_conversations() {
         [Effect::Conversations {
             request: 2,
             place: "folder-1".into(),
-            page: 0
+            page: 0,
+            pages: 1
         }]
     );
     assert_eq!(app.focus, Pane::Conversations);
@@ -563,7 +565,8 @@ fn ctrl_r_reloads_the_folders_and_the_list_keeping_the_selection() {
             Effect::Conversations {
                 request: 2,
                 place: label_ids::INBOX.into(),
-                page: 0
+                page: 0,
+                pages: 1
             }
         ]
     );
@@ -599,7 +602,8 @@ fn down_at_the_end_of_a_longer_list_loads_its_next_page_below() {
         [Effect::Conversations {
             request: 1,
             place: label_ids::INBOX.into(),
-            page: 1
+            page: 1,
+            pages: 1
         }]
     );
     assert_eq!(app.notice.as_deref(), Some("Loading more of Inbox…"));
@@ -621,7 +625,78 @@ fn down_at_the_end_of_a_longer_list_loads_its_next_page_below() {
         [Effect::Conversations {
             request: 1,
             place: label_ids::INBOX.into(),
-            page: 2
+            page: 2,
+            pages: 1
+        }]
+    );
+}
+
+#[test]
+fn a_change_deep_in_the_list_loads_it_as_far_down_and_keeps_the_selection_there() {
+    let mut app = loaded();
+    let rows = |range: std::ops::Range<usize>| -> Vec<Conversation> {
+        range.map(|n| conversation(&format!("c{n}"))).collect()
+    };
+    app.update(Message::ConversationsLoaded {
+        page: 0,
+        request: 1,
+        result: Ok((120, rows(0..50))),
+    });
+    app.update(Message::ConversationsLoaded {
+        page: 1,
+        request: 1,
+        result: Ok((120, rows(50..100))),
+    });
+    app.focus = Pane::Conversations;
+    app.selected_conversation = 60;
+
+    let star = app.update(Message::Star);
+    let [Effect::Change { ids, place, change }] = star.as_slice() else {
+        panic!("{star:?}");
+    };
+    assert_eq!(ids, &["c60"]);
+    let reload = app.update(Message::Changed {
+        change: change.clone(),
+        ids: ids.clone(),
+        place: place.clone(),
+        result: Ok(()),
+    });
+    assert_eq!(
+        reload,
+        [
+            Effect::Places,
+            Effect::Conversations {
+                request: 2,
+                place: label_ids::INBOX.into(),
+                page: 0,
+                pages: 2
+            }
+        ]
+    );
+    // Both pages come back together, a new conversation on top.
+    let mut fresh = rows(100..101);
+    fresh.extend(rows(0..99));
+    app.update(Message::ConversationsLoaded {
+        page: 0,
+        request: 2,
+        result: Ok((121, fresh)),
+    });
+    assert_eq!(app.conversations.len(), 100);
+    assert_eq!(app.conversations[app.selected_conversation].id, "c60");
+    let next = app.update(Message::Trash);
+    assert!(
+        matches!(&next[..], [Effect::Change { ids, .. }] if ids == &["c60"]),
+        "{next:?}"
+    );
+    // Going on down loads the page after those two.
+    app.selected_conversation = 99;
+    assert_eq!(
+        app.update(Message::Down),
+        [Effect::Conversations {
+            request: 2,
+            place: label_ids::INBOX.into(),
+            page: 2,
+            pages: 1
         }]
     );
 }
@@ -652,7 +727,8 @@ fn the_wheel_past_the_last_row_loads_the_next_page_and_moves_no_keys() {
         [Effect::Conversations {
             request: 1,
             place: label_ids::INBOX.into(),
-            page: 1
+            page: 1,
+            pages: 1
         }]
     );
     assert_eq!(app.selected_conversation, 0);
@@ -747,7 +823,8 @@ fn a_list_whose_first_page_is_on_its_way_asks_for_no_more_yet() {
         [Effect::Conversations {
             request: 2,
             place: "folder-1".into(),
-            page: 1
+            page: 1,
+            pages: 1
         }]
     );
 }
@@ -1044,7 +1121,8 @@ fn the_quick_actions_change_the_conversation_acted_on_then_reload() {
             Effect::Conversations {
                 request: 2,
                 place: label_ids::INBOX.into(),
-                page: 0
+                page: 0,
+                pages: 1
             }
         ]
     );
@@ -1955,7 +2033,8 @@ fn a_command_line_opens_folders_by_name_and_remembers_what_ran() {
         [Effect::Conversations {
             request: 2,
             place: "folder-1".into(),
-            page: 0
+            page: 0,
+            pages: 1
         }]
     );
     assert_eq!((app.focus, app.selected_place), (Pane::Conversations, 1));
@@ -2095,7 +2174,8 @@ fn a_search_lists_what_it_finds_and_esc_goes_back_to_the_place() {
         [Effect::Search {
             request: 2,
             opts: looking_for("plans"),
-            page: 0
+            page: 0,
+            pages: 1
         }]
     );
     assert_eq!(app.focus, Pane::Conversations);
@@ -2113,7 +2193,8 @@ fn a_search_lists_what_it_finds_and_esc_goes_back_to_the_place() {
         [Effect::Search {
             request: 2,
             opts: looking_for("plans"),
-            page: 1
+            page: 1,
+            pages: 1
         }]
     );
     let refresh = Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
@@ -2125,7 +2206,8 @@ fn a_search_lists_what_it_finds_and_esc_goes_back_to_the_place() {
             Effect::Search {
                 request: 3,
                 opts: looking_for("plans"),
-                page: 0
+                page: 0,
+                pages: 1
             }
         ]
     );
@@ -2137,7 +2219,8 @@ fn a_search_lists_what_it_finds_and_esc_goes_back_to_the_place() {
         [Effect::Conversations {
             request: 5,
             place: label_ids::INBOX.into(),
-            page: 0
+            page: 0,
+            pages: 1
         }]
     );
     assert_eq!((app.search.clone(), app.focus), (None, Pane::Conversations));
@@ -2167,7 +2250,8 @@ fn a_search_narrows_by_the_filters_beside_its_words_its_folder_named_by_id() {
                 folder: Some("folder-1".into()),
                 ..looking_for("plans")
             },
-            page: 0
+            page: 0,
+            pages: 1
         }]
     );
     assert_eq!(app.listed, format!("Search: {words}"));
@@ -2353,7 +2437,8 @@ fn a_change_to_a_search_result_searches_again() {
             Effect::Search {
                 request: 3,
                 opts: looking_for("plans"),
-                page: 0
+                page: 0,
+                pages: 1
             }
         ]
     );

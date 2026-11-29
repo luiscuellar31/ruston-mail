@@ -5,7 +5,7 @@
 use super::command::{Command, CommandLine};
 use super::compose::{AnswerKind, Asked, Checked, Compose, Sending};
 use super::reading::{Reading, size_label};
-use crate::mailbox::{Change, Outgoing, Place, PlaceKind, SendFailure, deletes_forever};
+use crate::mailbox::{Change, Outgoing, PAGE_SIZE, Place, PlaceKind, SendFailure, deletes_forever};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -486,17 +486,21 @@ pub(crate) enum Message {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     Places,
+    /// Page `page` of the place `place`, and the `pages - 1` after it with
+    /// it: more than one when a list loads again as far down as it was.
     Conversations {
         request: u64,
         place: String,
         page: u32,
+        pages: u32,
     },
     /// Page `page` of what Proton's search finds for `opts`, numbered as a
-    /// list.
+    /// list, with `pages` as for [`Effect::Conversations`].
     Search {
         request: u64,
         opts: SearchOpts,
         page: u32,
+        pages: u32,
     },
     /// What the words of `opts` find in the local index, narrowed by its
     /// filters, all of it at once.
@@ -758,7 +762,7 @@ impl App {
                         .map(|conversation| conversation.id.clone());
                     self.total = total;
                     self.conversations = conversations;
-                    self.next_page = 1;
+                    self.next_page = self.pages_listed();
                     if !self.reloading {
                         // Another place's list starts at its top.
                         self.conversations_scroll.set(ListScroll::default());
@@ -1045,7 +1049,7 @@ impl App {
                 Ok(opts) => {
                     self.focus = Pane::Conversations;
                     self.selected_conversation = 0;
-                    return vec![self.search_for(words, Query::Proton(opts))];
+                    return vec![self.search_for(words, Query::Proton(opts), 1)];
                 }
                 Err(error) => self.notice = Some(error),
             },
@@ -1059,7 +1063,7 @@ impl App {
                 Ok(opts) => {
                     self.focus = Pane::Conversations;
                     self.selected_conversation = 0;
-                    return vec![self.search_for(words, Query::Local(opts))];
+                    return vec![self.search_for(words, Query::Local(opts), 1)];
                 }
                 Err(error) => self.notice = Some(error),
             },
@@ -1781,13 +1785,21 @@ impl App {
                 request,
                 opts: opts.clone(),
                 page,
+                pages: 1,
             },
             _ => Effect::Conversations {
                 request,
                 place: self.listed_id.clone(),
                 page,
+                pages: 1,
             },
         })
+    }
+
+    /// How many pages the conversations listed fill, at least one.
+    fn pages_listed(&self) -> u32 {
+        let pages = self.conversations.len().div_ceil(PAGE_SIZE as usize);
+        u32::try_from(pages).unwrap_or(u32::MAX).max(1)
     }
 
     /// What a click on `pane` does, on the row `row` of its list or text:
@@ -1933,6 +1945,11 @@ impl App {
     /// answer still on its way for another one too late. A search shown
     /// before ends.
     fn list(&mut self, id: String, name: String) -> Effect {
+        self.list_pages(id, name, 1)
+    }
+
+    /// [`Self::list`], asking for its first `pages` pages together.
+    fn list_pages(&mut self, id: String, name: String, pages: u32) -> Effect {
         self.search = None;
         let notice = format!("Loading {name}…");
         let request = self.relist(id.clone(), name, notice);
@@ -1940,13 +1957,15 @@ impl App {
             request,
             place: id,
             page: 0,
+            pages,
         }
     }
 
-    /// Asks for the first page of what `query` finds for `words`, typed
-    /// after its command, as `list` does for a place, keeping the place
-    /// listed before the first search to go back to.
-    fn search_for(&mut self, words: String, query: Query) -> Effect {
+    /// Asks for the first `pages` pages of what `query` finds for `words`,
+    /// typed after its command, as `list` does for a place, keeping the
+    /// place listed before the first search to go back to. The local index
+    /// gives all it finds at once.
+    fn search_for(&mut self, words: String, query: Query, pages: u32) -> Effect {
         let back = match self.search.take() {
             Some(search) => search.back,
             None => (self.listed_id.clone(), self.listed.clone()),
@@ -1973,6 +1992,7 @@ impl App {
                 request,
                 opts: opts.clone(),
                 page: 0,
+                pages,
             },
         };
         self.search = Some(Search { words, query, back });
@@ -1998,16 +2018,19 @@ impl App {
         self.list_request
     }
 
-    /// The folders and the list again, a search's results included.
+    /// The folders and the list again, a search's results included. The
+    /// list loads as far down as it was, so the conversation chosen in it
+    /// stays listed, and the next key acts on it, not on a row in its place.
     fn reload(&mut self) -> Vec<Effect> {
+        let pages = self.pages_listed();
         let list = match &self.search {
             Some(search) => {
                 let (words, query) = (search.words.clone(), search.query.clone());
-                self.search_for(words, query)
+                self.search_for(words, query, pages)
             }
             None => {
                 let (id, name) = (self.listed_id.clone(), self.listed.clone());
-                self.list(id, name)
+                self.list_pages(id, name, pages)
             }
         };
         vec![Effect::Places, list]

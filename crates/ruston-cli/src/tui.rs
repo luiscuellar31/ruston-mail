@@ -20,7 +20,7 @@ use crossterm::event::EventStream;
 use futures::{FutureExt, StreamExt};
 use reading::Reading;
 use ruston_core::mail::send::validate_attachments;
-use ruston_core::{Client, Error, Result};
+use ruston_core::{Client, Conversation, Error, Result};
 use std::io::{self, IsTerminal};
 use std::panic::AssertUnwindSafe;
 use std::path::{MAIN_SEPARATOR_STR, PathBuf, is_separator};
@@ -465,11 +465,11 @@ async fn answer(effect: Effect, mailbox: &Mailbox) -> Message {
             request,
             place,
             page,
+            pages,
         } => Message::ConversationsLoaded {
             request,
             page,
-            result: mailbox
-                .conversations(&place, page)
+            result: pages_together(page, pages, |page| mailbox.conversations(&place, page))
                 .await
                 .map_err(|error| error.to_string()),
         },
@@ -477,11 +477,11 @@ async fn answer(effect: Effect, mailbox: &Mailbox) -> Message {
             request,
             opts,
             page,
+            pages,
         } => Message::ConversationsLoaded {
             request,
             page,
-            result: mailbox
-                .search(&opts, page)
+            result: pages_together(page, pages, |page| mailbox.search(&opts, page))
                 .await
                 .map_err(|error| error.to_string()),
         },
@@ -575,9 +575,89 @@ async fn answer(effect: Effect, mailbox: &Mailbox) -> Message {
     }
 }
 
+/// Page `first` and the `count - 1` after it, as `page` gives each, as one
+/// page: their conversations in order, each once although mail coming in
+/// meanwhile pushes some onto the next page, with how many there are in all
+/// as the last one said. It asks for no page past the end.
+async fn pages_together<F, Asked>(
+    first: u32,
+    count: u32,
+    mut page: F,
+) -> Result<(u32, Vec<Conversation>)>
+where
+    F: FnMut(u32) -> Asked,
+    Asked: Future<Output = Result<(u32, Vec<Conversation>)>>,
+{
+    let (mut total, mut listed) = page(first).await?;
+    for next in first.saturating_add(1)..first.saturating_add(count) {
+        if listed.len() >= usize::try_from(total).unwrap_or(usize::MAX) {
+            break;
+        }
+        let (now, more) = page(next).await?;
+        total = now;
+        if more.is_empty() {
+            break;
+        }
+        for conversation in more {
+            if listed.iter().all(|known| known.id != conversation.id) {
+                listed.push(conversation);
+            }
+        }
+    }
+    Ok((total, listed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pages_asked_together_list_each_conversation_once_and_stop_at_the_end() {
+        let conversation = |n: usize| Conversation {
+            id: format!("c{n}"),
+            ..Conversation::default()
+        };
+        // Two conversations came in after the first page was read, so the
+        // second starts with the last two of the first.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (total, listed) = pages_together(0, 3, |page| {
+            asked.borrow_mut().push(page);
+            let rows: Vec<Conversation> = match page {
+                0 => (0..50).map(conversation).collect(),
+                1 => (48..98).map(conversation).collect(),
+                _ => (98..100).map(conversation).collect(),
+            };
+            async move { Ok((if page == 0 { 98 } else { 100 }, rows)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(total, 100);
+        let ids: Vec<String> = (0..100).map(|n| format!("c{n}")).collect();
+        assert_eq!(listed.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), ids);
+        assert_eq!(*asked.borrow(), [0, 1, 2]);
+
+        // A list that ends on the first page asks for no other.
+        asked.borrow_mut().clear();
+        let (total, listed) = pages_together(0, 4, |page| {
+            asked.borrow_mut().push(page);
+            async move { Ok((3, (0..3).map(conversation).collect())) }
+        })
+        .await
+        .unwrap();
+        assert_eq!((total, listed.len()), (3, 3));
+        assert_eq!(*asked.borrow(), [0]);
+
+        // One page asked fails them all.
+        let failed = pages_together(0, 2, |page| async move {
+            if page == 0 {
+                Ok((100, (0..50).map(conversation).collect()))
+            } else {
+                Err(Error::Other("offline".into()))
+            }
+        })
+        .await;
+        assert!(failed.is_err());
+    }
 
     #[tokio::test]
     async fn a_new_effect_aborts_the_task_still_running_one_of_its_kind() {

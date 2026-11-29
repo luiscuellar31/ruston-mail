@@ -1080,12 +1080,14 @@ instead of an unknown outcome.
   conversations marked with Space or `x`, from the list, or else on its selection or
   the conversation the reader shows, through `Mailbox::change`, one request
   for all, and then load the list and the counts again, which Proton owns, as
-  the desktop does. The reader names the labels the conversation bears from
+  the desktop does. The list loads as far down as it was, its pages asked
+  together and taken as one, so the selection stays on its conversation
+  rather than on a row in its place. The reader names the labels the conversation bears from
   its row in that list, so they follow each change, and Tab after `:unlabel`
   offers only those. When a change took the conversation the reader shows out
   of the place listed, the reader puts it away; the answer names the
-  conversations changed, since a list loaded again holds only its first
-  page and cannot tell, and the place they were listed in. A move out of
+  conversations changed, since a list loaded again cannot tell, and the
+  place they were listed in. A move out of
   that place, while it is listed still and is a folder mail lives in, is
   what `Z` and `:undo` take back, as the desktop's Undo does, with a move
   to it; another change, or another place listed, lets it go. Under a label,
