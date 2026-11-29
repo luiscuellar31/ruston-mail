@@ -97,7 +97,8 @@ die() {
 sentence() {
   local -a words
   read -r -a words <<<"$1"
-  local text="${words[*]}"
+  # Empty, as after `feat(cli):`, the array is unbound to bash 3.2.
+  local text="${words[*]-}"
   local first
   first="$(printf '%s' "${text:0:1}" | tr '[:lower:]' '[:upper:]')"
   printf '%s' "${first}${text:1}"
