@@ -365,7 +365,11 @@ fn empty_folder(name: &str) -> PathBuf {
 fn a_new_install_looks_as_the_system_does_where_it_can() {
     let folder = empty_folder("first-run");
     let settings = read(&folder.join(FILE), SettingsFile::Main);
-    let follows = cfg!(any(target_os = "macos", target_os = "windows"));
+    let follows = cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux"
+    ));
     assert_eq!(settings.follow_system_appearance, follows);
     assert_eq!(settings.system_font, follows);
     // The scheme kept for where the system tells none, and the rest, are

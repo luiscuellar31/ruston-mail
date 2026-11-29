@@ -381,19 +381,16 @@ fn general(
     });
 }
 
-/// Dark, light or, where the system tells which it is in, the system's own.
-/// Choosing a scheme stops following the system.
+/// Dark, light or the system's own. Choosing a scheme stops following the
+/// system.
 fn appearance_choice(ui: &mut egui::Ui, settings: &mut Settings) {
     ui.label("Theme");
-    // winit tells the system's mode on macOS and Windows, not on Linux.
-    let offer_system = !cfg!(target_os = "linux");
     ui.horizontal_wrapped(|ui| {
         // Following the system keeps the scheme last chosen, for where
         // the system tells none.
-        if offer_system
-            && ui
-                .selectable_label(settings.follow_system_appearance, "System")
-                .clicked()
+        if ui
+            .selectable_label(settings.follow_system_appearance, "System")
+            .clicked()
         {
             settings.follow_system_appearance = true;
         }
@@ -405,9 +402,7 @@ fn appearance_choice(ui: &mut egui::Ui, settings: &mut Settings) {
             }
         }
     });
-    if offer_system {
-        description(ui, "System follows your computer's light or dark mode.");
-    }
+    description(ui, "System follows your computer's light or dark mode.");
 }
 
 /// What the unread count on the app's icon is called on this system and what

@@ -100,13 +100,13 @@ pub struct Settings {
     /// Follow the system's light or dark mode instead. `appearance` stays the
     /// last scheme chosen, used where the system tells none. A field of its
     /// own, not a third `Appearance`: an older version would not read that
-    /// and would put every setting back to its default. A new install on
-    /// macOS or Windows starts with it; settings saved before do not.
+    /// and would put every setting back to its default. A new install
+    /// starts with it; settings saved before do not.
     #[serde(default)]
     pub follow_system_appearance: bool,
     /// The system's interface font, with the bundled fonts as the fallback.
-    /// A new install on macOS or Windows starts with it; settings saved
-    /// before keep the bundled fonts they had.
+    /// A new install starts with it; settings saved before keep the bundled
+    /// fonts they had.
     #[serde(default)]
     pub system_font: bool,
     /// How much to scale the interface by. Every length is a multiple of it,
@@ -336,9 +336,9 @@ impl Settings {
     }
 
     /// What a new install starts with: the defaults, and where the system
-    /// tells its light or dark mode, as macOS and Windows do, that mode and
-    /// the system's interface font, as native apps look. Linux keeps the
-    /// bundled look until it can follow the system too.
+    /// tells its light or dark mode, as macOS, Windows and a Linux desktop's
+    /// settings portal do, that mode and the system's interface font, as
+    /// native apps look.
     fn first_run() -> Self {
         Self {
             follow_system_appearance: FOLLOWS_THE_SYSTEM,
@@ -401,8 +401,13 @@ fn enabled() -> bool {
 }
 
 /// Whether a new install follows the system's appearance and font: where
-/// the windowing library tells the system's light or dark mode.
-const FOLLOWS_THE_SYSTEM: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+/// the windowing library or, on Linux, the settings portal tells the
+/// system's light or dark mode.
+const FOLLOWS_THE_SYSTEM: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+));
 
 fn default_single_key_shortcuts() -> bool {
     true

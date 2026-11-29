@@ -549,6 +549,14 @@ fn following_the_system_and_choosing_a_scheme_again_reach_apply() {
 }
 
 #[test]
+fn the_theme_offers_the_system_s_and_both_schemes_on_every_system() {
+    let shapes = drawn(SettingsSection::Appearance);
+    for label in ["System", "Dark", "Light"] {
+        assert!(visible_text_rect(&shapes, label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn zoom_steps_move_between_the_offered_levels() {
     assert_eq!(zoom_step(1.0, ZoomStep::In), 1.15);
     assert_eq!(zoom_step(1.0, ZoomStep::Out), 0.9);

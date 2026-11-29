@@ -518,6 +518,48 @@ fn a_title_bar_gets_its_theme_again_when_windows_may_have_taken_it() {
 }
 
 #[test]
+fn a_linux_window_is_told_the_theme_it_is_drawn_in() {
+    let context = egui::Context::default();
+    install(&context);
+    // egui's own request, which `install` turns off on Linux, stays out on
+    // every system here.
+    context.options_mut(|options| options.sync_window_theme = false);
+    let mut title_bar = TitleBar::default();
+    let mut pass = || {
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| title_bar.tell(ui.ctx()));
+        let commands = output
+            .viewport_output
+            .remove(&egui::ViewportId::ROOT)
+            .map(|viewport| viewport.commands)
+            .unwrap_or_default();
+        output.drop_without_applying_deltas();
+        commands
+    };
+    let dark = vec![egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)];
+    let light = vec![egui::ViewportCommand::SetTheme(egui::SystemTheme::Light)];
+
+    // Told once, and again when the theme it is drawn in changes.
+    assert_eq!(pass(), dark);
+    assert!(pass().is_empty());
+    apply(&context, Appearance::Light);
+    assert_eq!(pass(), light);
+    // Following a system that tells no theme, as Linux's winit does, the
+    // theme drawn, never "the system's", which X11 would make dark.
+    follow_system(&context, Appearance::Light);
+    assert!(pass().is_empty());
+    follow_system(&context, Appearance::Dark);
+    assert_eq!(pass(), dark);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_egui_leaves_each_window_s_theme_to_the_app() {
+    let context = egui::Context::default();
+    install(&context);
+    assert!(!context.options(|options| options.sync_window_theme));
+}
+
+#[test]
 fn skeleton_pulse_stays_between_its_theme_colors() {
     for colors in [DARK, LIGHT] {
         assert_eq!(

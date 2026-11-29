@@ -469,10 +469,10 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
 - [`src/settings.rs`](../src/settings.rs) stores desktop preferences, a demo
   process in a file of its own, and moves a file it cannot read aside before
   saving defaults in its place. A first run, with no file yet, starts from
-  `Settings::first_run`: on macOS and Windows it follows the system's light or
-  dark mode and takes the system's font; `Settings::default()`, which the rest
-  of the code and the tests build on, keeps Dark and the bundled fonts, and a
-  field a saved file lacks reads as off. `App` writes settled settings off the
+  `Settings::first_run`: it follows the system's light or dark mode and takes
+  the system's font; `Settings::default()`, which the rest of the code and the
+  tests build on, keeps Dark and the bundled fonts, and a field a saved file
+  lacks reads as off. `App` writes settled settings off the
   interface's thread, one write at a time, and counts a write only once it
   succeeds: one that fails is tried again with the next change and on
   quitting, not on every frame. The write on quitting waits for one still
@@ -506,16 +506,22 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   `ThemePreference::System`, which tracks the theme winit reports, with the
   stored scheme as its fallback; settings keep that choice in a field of its
   own, so an older version still reads a scheme it knows. winit 0.30 reports
-  no system theme on Linux, so Settings offers the choice on macOS and Windows.
+  no system theme on Linux, where the look the desktop's settings portal says
+  it prefers is the fallback, ahead of the stored scheme. There `theme::TitleBar`
+  tells each window the theme it is drawn in, in place of egui, which would ask
+  for the system's: winit makes that a dark frame on X11, and Wayland's frame
+  reads the desktop's look only when asked.
   With Windows' Animation effects off, or macOS's Reduce motion on
   (`NSWorkspace`'s `accessibilityDisplayShouldReduceMotion`), each read on
   every pass, `theme` sets egui's animation time to zero and scrolls without
   gliding, so loading pulses keep the still picture of an unfocused window.
-  On Linux [`ui/reduced_motion.rs`](../src/ui/reduced_motion.rs) asks the
-  desktop's settings portal on a thread of its own, and follows its changes:
-  `reduced-motion` where the portal has that setting, and GNOME's
-  `enable-animations` where it does not yet. winit gives a Windows title bar
-  the Windows theme again whenever Windows announces a changed setting, so
+  On Linux [`ui/portal.rs`](../src/ui/portal.rs) asks the desktop's settings
+  portal on a thread of its own and follows its changes, asking for a pass
+  after each: `color-scheme`, and `reduced-motion` where the portal has that
+  setting, GNOME's `enable-animations` where it does not yet. Only its first
+  call waits for the portal, at most 100 ms, so the first frame already has
+  the desktop's look. winit gives a Windows title bar the Windows theme again
+  whenever Windows announces a changed setting, so
   `theme::TitleBar` repeats egui's request for the main and composer windows
   when the Windows theme changes or the window comes back to the front. A
   change announced while the window keeps focus shows until then. The shell
