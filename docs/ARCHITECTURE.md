@@ -389,7 +389,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   which `App` reloads. A confirmation applies its flag again, over a confirmed
   automatic read, and takes out again a row that a search brought back while
   its move was on the way. Actions start while a refresh leaves the rows on
-  screen, but not while a folder first loads, a search's answer is on its way
+  screen, as it does once the list has loaded, even with no rows (so a
+  refresh of an emptied list neither draws skeletons nor stops its Undo),
+  but not while a folder first loads, a search's answer is on its way
   or Load more asks Proton by position (`Mailbox::takes_actions`). Proton may
   have read a folder's first page before applying the actions still on their
   way or those confirmed since the page was asked for, an automatic read among

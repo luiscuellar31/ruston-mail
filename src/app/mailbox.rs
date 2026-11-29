@@ -2471,7 +2471,9 @@ impl Mailbox {
         // to true, and the app follows this response with one fresh request.
         self.active_dirty = false;
 
-        self.status = if self.conversations.is_empty() {
+        // A list loaded before, empty or not, stays as it is meanwhile: it
+        // takes actions, its Undo among them, and shows no skeleton.
+        self.status = if self.conversations.is_empty() && self.next_page == 0 {
             ListStatus::Loading(request)
         } else {
             ListStatus::Refreshing(request)

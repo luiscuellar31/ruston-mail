@@ -557,3 +557,34 @@ fn mail_made_unread_under_the_read_filter_stays_and_later_pages_follow_proton() 
     // A filter that does not look at what is read moves nothing.
     assert_eq!(next_page_after(ListFilter::WithFiles, &[true]), 1);
 }
+
+#[test]
+fn an_empty_list_loaded_before_stays_as_it_is_while_it_loads_again() {
+    let (mut mailbox, first) = open();
+    mailbox.finish_page(first.id, page_of(vec![summary("a")], 1));
+    // Its one conversation is archived, and Undo offers it back.
+    let archived = mailbox
+        .start_action_on(
+            "a".into(),
+            SummaryKind::Conversation,
+            MailAction::MoveTo(sys(MailFolder::Archive)),
+            3,
+        )
+        .and_then(|start| start.send)
+        .unwrap();
+    let _ = mailbox.finish_action(&archived, Ok(()));
+    assert_eq!(mailbox.visible_count(), 0);
+    assert!(mailbox.undo().is_some());
+
+    let refresh = mailbox.refresh(4).unwrap();
+    assert_eq!(mailbox.status(), ListStatus::Refreshing(refresh.id));
+    assert!(mailbox.takes_actions());
+    assert!(mailbox.undo().is_some());
+
+    // One that never loaded shows that it is loading.
+    let (mut mailbox, first) = open();
+    let failed = mailbox.finish_page(first.id, Err(MailboxError::Connection));
+    assert!(failed.is_some());
+    let retry = mailbox.refresh(5).unwrap();
+    assert_eq!(mailbox.status(), ListStatus::Loading(retry.id));
+}

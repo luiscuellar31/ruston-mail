@@ -460,9 +460,9 @@ fn a_move_confirmed_while_an_emptied_folder_loads_again_stays_shown() {
         MailAction::MoveTo(sys(MailFolder::Archive)),
         3,
     );
-    // Nothing is left to show, so the folder loads from scratch.
+    // Nothing is left to show, and the folder loads again as it was.
     let reload = mailbox.refresh(4).unwrap();
-    assert!(matches!(mailbox.status(), ListStatus::Loading(_)));
+    assert!(matches!(mailbox.status(), ListStatus::Refreshing(_)));
     let _ = mailbox.finish_action(&archive, Ok(()));
 
     mailbox.finish_page(reload.id, page(&["a"], 1));
