@@ -889,7 +889,10 @@ addresses mail can go out from, in Proton's order, and the one it goes out
 from: an answer starts with the address the original reached, found by the
 message's `address_id` as the terminal interface finds it, and a new message,
 or an answer to an address that can no longer send, leaves the choice to core,
-which sends from the first. One draft is open at a time: asking
+which sends from the first. Core writes the draft under the display name the
+address's settings give it, as Proton's own apps do, read with the account's
+addresses when the session opens and kept in the client; without one, the
+draft names none. One draft is open at a time: asking
 for a new message, a reply or a forward while one is open leaves it as it is,
 marks it so the composer says why, and, in its own window, returns
 `UiEffect::RaiseComposer`, which the shell turns into un-minimizing and

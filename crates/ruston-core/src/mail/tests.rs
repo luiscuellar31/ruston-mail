@@ -37,7 +37,7 @@ impl Doer for BothAtOnce {
 async fn the_account_and_its_addresses_are_asked_for_at_once() {
     let http = BothAtOnce(tokio::sync::Barrier::new(2));
     // Asked one after the other, the first request would wait forever.
-    let (user, addresses) = tokio::time::timeout(Duration::from_secs(10), account(&http))
+    let (user, (addresses, _)) = tokio::time::timeout(Duration::from_secs(10), account(&http))
         .await
         .expect("the requests did not overlap")
         .unwrap();
@@ -85,6 +85,7 @@ async fn saved_logout_client(base_url: &str, store: Arc<dyn SecretStore>) -> (Cl
             keys: KeyStore {
                 addresses: Vec::new(),
             },
+            sender_names: HashMap::new(),
             storage,
             session_uid: "logout-uid".into(),
             cache_identity: CacheIdentity::new(base_url, "logout-account").unwrap(),

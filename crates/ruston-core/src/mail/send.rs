@@ -281,7 +281,7 @@ impl Client {
 
         // 2. create draft (self-encrypted body).
         tracing::debug!(target: "ruston_core::send", "send step 2: creating encrypted draft (POST /mail/v4/messages)");
-        let mut draft = draft_message_json(addr, opts)?;
+        let mut draft = draft_message_json(addr, self.sender_name(addr), opts)?;
         let mut inside = Vec::new();
         if let Some(answering) = answering {
             draft["ParentID"] = json!(answering.parent_id);

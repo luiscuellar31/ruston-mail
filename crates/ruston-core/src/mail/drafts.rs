@@ -13,10 +13,12 @@ use serde_json::json;
 /// How many of the drafts to delete are checked at once.
 const DRAFT_CHECK_CONCURRENCY: usize = 3;
 
-/// A draft written from `addr`, its body encrypted to that address's key:
-/// what saving a draft writes, and what sending one starts from.
+/// A draft written from `addr`, under the name `sender_name`, its body
+/// encrypted to that address's key: what saving a draft writes, and what
+/// sending one starts from.
 pub(super) fn draft_message_json(
     addr: &AddressKeys,
+    sender_name: &str,
     opts: &SendOptions,
 ) -> Result<serde_json::Value> {
     let body = crypto::encrypt_self_draft(&crypto::provider(), addr, &opts.body)?;
@@ -26,7 +28,7 @@ pub(super) fn draft_message_json(
             "CCList": recipient_list(&opts.cc),
             "BCCList": recipient_list(&opts.bcc),
             "Subject": opts.subject,
-            "Sender": { "Address": addr.email, "Name": "" },
+            "Sender": { "Address": addr.email, "Name": sender_name },
             "Body": body,
             "MIMEType": opts.body_mime_type(),
         }
@@ -70,7 +72,7 @@ impl Client {
         refuse_send_options(opts)?;
         validate_attachments(&opts.attachments).await?;
         let addr = self.sender_keys(opts.from.as_deref())?;
-        let body = draft_message_json(addr, opts)?;
+        let body = draft_message_json(addr, self.sender_name(addr), opts)?;
         let created = api::messages::create_draft(self.http(), body).await?;
         let id = created.meta.id;
         if let Err(error) = upload_attachments(self.http(), addr, &id, &opts.attachments).await {
@@ -101,7 +103,7 @@ impl Client {
                 "{id} has attachments, so it stays written from its own address; nothing was changed"
             )));
         }
-        let body = draft_message_json(addr, opts)?;
+        let body = draft_message_json(addr, self.sender_name(addr), opts)?;
         api::messages::update_draft(self.http(), id, body).await?;
         upload_attachments(self.http(), addr, id, &opts.attachments).await?;
         Ok(())
@@ -364,10 +366,13 @@ mod tests {
             .mount(&server)
             .await;
         let second = address("second@proton.me", "address-2");
-        let client = test_support::client(
+        let mut client = test_support::client(
             &server,
             vec![address("primary@proton.me", "address-1"), second.clone()],
         );
+        client
+            .sender_names
+            .insert("address-2".into(), "Second".into());
         let opts = SendOptions {
             to: vec!["friend@proton.me".into()],
             body: "Revised.".into(),
@@ -384,6 +389,8 @@ mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&update.body).unwrap();
         assert_eq!(body["Message"]["Sender"]["Address"], "second@proton.me");
+        // Under the name that address sends under.
+        assert_eq!(body["Message"]["Sender"]["Name"], "Second");
         let armored = body["Message"]["Body"].as_str().unwrap();
         let (text, _) = crypto::decrypt_body(&crypto::provider(), &second, &[], armored).unwrap();
         assert_eq!(text, "Revised.");

@@ -220,6 +220,7 @@ async fn invalid_attachments_are_rejected_before_draft_creation() {
     let client = Client {
         http: HttpClient::new(server.uri(), "Other"),
         keys: crypto::keys::KeyStore { addresses: vec![] },
+        sender_names: Default::default(),
         storage: crate::session::ProfileStorage::new(
             crate::session::Paths::with_base(path.with_extension("session")),
             "test",
@@ -1342,6 +1343,62 @@ async fn answers_leave_from_the_address_the_original_reached() {
         })
         .collect();
     assert_eq!(senders, ["work@acme.com", "work@acme.com", "me@proton.me"]);
+}
+
+#[tokio::test]
+async fn mail_goes_out_under_the_name_its_address_sends_under() {
+    let server = MockServer::start().await;
+    mount_draft(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/mail/v4/messages/draft-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000})))
+        .mount(&server)
+        .await;
+    let (me, _) = test_address("me@proton.me", "address-1");
+    let (alias, _) = test_address("alias@proton.me", "address-2");
+    let mut client = test_support::client(&server, vec![me, alias]);
+    client
+        .sender_names
+        .insert("address-1".into(), "Me Myself".into());
+    client
+        .sender_names
+        .insert("address-2".into(), String::new());
+
+    for from in [None, Some("alias@proton.me")] {
+        let opts = SendOptions {
+            to: vec!["friend@example.com".into()],
+            from: from.map(str::to_owned),
+            body: "Hello".into(),
+            ..SendOptions::default()
+        };
+        client.send(&opts).await.unwrap();
+    }
+
+    let senders: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/mail/v4/messages")
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["Message"]["Sender"].clone()
+        })
+        .collect();
+    assert_eq!(
+        senders,
+        [
+            json!({"Address": "me@proton.me", "Name": "Me Myself"}),
+            // An address with no display name goes out without one.
+            json!({"Address": "alias@proton.me", "Name": ""})
+        ]
+    );
 }
 
 #[tokio::test]
