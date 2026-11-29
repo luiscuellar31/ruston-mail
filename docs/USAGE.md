@@ -640,7 +640,10 @@ Linux always draws with OpenGL.
 The single keys are Proton Mail's own, and those that act on mail act on the
 selected conversation or on all those chosen. Ruston Mail does not take Proton's
 `g` keys for folders, `m`, `l`, `x` or its command panel, and `Cmd`/`Ctrl` +
-`Backspace` moves to Trash here, where Proton deletes for good.
+`Backspace` moves to Trash here, where Proton deletes for good. To turn the
+single keys off, untick **Single-key shortcuts** in **Settings** ›
+**Keyboard**: then only the keys held with `Cmd`/`Ctrl`, the arrows, `Enter`,
+`Delete` and `Escape` act.
 
 Shortcuts do not run while a text field is using the same key, and the single
 keys wait while a menu is open. After `Enter` in the search field, or in a

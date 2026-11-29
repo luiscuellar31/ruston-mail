@@ -130,6 +130,11 @@ pub struct Settings {
     /// choice existed: it connects to a server other than Proton's.
     #[serde(default)]
     pub check_for_updates: bool,
+    /// Answer Proton Mail's single keys: letters and symbols typed outside a
+    /// text field, such as `a` to archive. On by default, and for settings
+    /// saved before this choice existed, which had them.
+    #[serde(default = "default_single_key_shortcuts")]
+    pub single_key_shortcuts: bool,
     /// The accounts signed in to, and the one open now. Settings saved before
     /// there could be several have the first, `ruston`.
     #[serde(default)]
@@ -177,6 +182,7 @@ impl Default for Settings {
             desktop_notifications: true,
             notice_seconds: default_notice_seconds(),
             check_for_updates: false,
+            single_key_shortcuts: default_single_key_shortcuts(),
             accounts: Accounts::default(),
             file: None,
         }
@@ -376,6 +382,10 @@ impl Settings {
 }
 
 fn enabled() -> bool {
+    true
+}
+
+fn default_single_key_shortcuts() -> bool {
     true
 }
 

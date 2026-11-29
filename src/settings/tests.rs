@@ -113,6 +113,21 @@ fn updates_are_checked_only_once_asked_to() {
 }
 
 #[test]
+fn single_keys_answer_until_turned_off() {
+    assert!(Settings::default().single_key_shortcuts);
+
+    // Settings saved before this choice existed had them, and keep them.
+    let mut old = serde_json::to_value(Settings {
+        single_key_shortcuts: false,
+        ..Settings::default()
+    })
+    .unwrap();
+    old.as_object_mut().unwrap().remove("single_key_shortcuts");
+    let restored: Settings = serde_json::from_value(old).unwrap();
+    assert!(restored.single_key_shortcuts);
+}
+
+#[test]
 fn notices_stay_five_seconds_until_asked_otherwise() {
     assert_eq!(Settings::default().notice_seconds, 5);
 

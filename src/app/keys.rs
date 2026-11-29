@@ -116,6 +116,12 @@ pub struct KeyPress {
 }
 
 impl KeyPress {
+    /// Whether it is one of the single keys: a letter or a symbol typed
+    /// without Command or Ctrl, Shift or not.
+    pub fn types_a_character(&self) -> bool {
+        matches!(self.key, Key::Character(_)) && !self.command
+    }
+
     /// A key pressed alone.
     pub fn plain(key: Key) -> Self {
         Self {
@@ -150,6 +156,10 @@ impl KeyPress {
 
 impl App {
     pub(super) fn handle_key(&mut self, press: KeyPress) -> Effects {
+        // Turned off, what is typed never acts on mail.
+        if press.types_a_character() && !self.settings.single_key_shortcuts {
+            return Effects::none();
+        }
         let Some(shortcut) = shortcut(press) else {
             return Effects::none();
         };

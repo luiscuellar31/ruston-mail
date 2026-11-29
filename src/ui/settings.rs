@@ -130,7 +130,7 @@ fn page(
         SettingsSection::Appearance => appearance(ui, settings, messages),
         SettingsSection::General => general(ui, settings, notification_status),
         SettingsSection::Advanced => advanced(ui, settings),
-        SettingsSection::Keyboard => keyboard(ui),
+        SettingsSection::Keyboard => keyboard(ui, settings),
         SettingsSection::About => {
             about(ui, settings, messages, third_party_notices, update_status);
         }
@@ -468,11 +468,20 @@ fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
 }
 
 /// The keys the mailbox answers to.
-fn keyboard(ui: &mut egui::Ui) {
+fn keyboard(ui: &mut egui::Ui, settings: &mut Settings) {
     section(ui, title(SettingsSection::Keyboard), |ui| {
         description(
             ui,
             "A key a focused field takes never reaches the mailbox, so these stay out of the way while you type. The single keys are Proton Mail's own.",
+        );
+        ui.add_space(6.0);
+        ui.add(widgets::Checkbox::new(
+            &mut settings.single_key_shortcuts,
+            "Single-key shortcuts",
+        ));
+        description(
+            ui,
+            "Letters and symbols act on mail, such as A to archive or / to search. Off, only the keys held with Command or Ctrl, the arrows, Enter, Delete and Escape do.",
         );
         ui.add_space(6.0);
         let width = keys_width(ui);
@@ -662,6 +671,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.check_for_updates != current.check_for_updates {
         messages.push(Message::SetCheckForUpdates(draft.check_for_updates));
+    }
+    if draft.single_key_shortcuts != current.single_key_shortcuts {
+        messages.push(Message::SetSingleKeyShortcuts(draft.single_key_shortcuts));
     }
     messages
 }
