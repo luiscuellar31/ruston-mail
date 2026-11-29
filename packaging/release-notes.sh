@@ -280,9 +280,12 @@ collect_commits() {
     done < <(printf '%s' "$commits")
   fi
 
+  # Scopes are words here, not patterns: `feat(*):` names no files.
+  set -f
   for scope in $UNLISTED_SCOPES; do
     warn "scope '${scope}' is not in release-note-areas.tsv; its changes are listed under Other"
   done
+  set +f
 }
 
 # Sets the caller's sha, subject and body from a git log record, and fails
