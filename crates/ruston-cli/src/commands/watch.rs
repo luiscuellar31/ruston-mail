@@ -2,7 +2,7 @@
 //! stopped.
 
 use crate::cli::Ctx;
-use crate::terminal;
+use crate::{render, terminal};
 use ruston_core::{Client, Error, Result, SyncReport};
 use std::time::Duration;
 
@@ -67,14 +67,19 @@ pub async fn run(ctx: &Ctx, interval: u64, folder: Option<String>) -> Result<()>
             Ok(r) => {
                 round = Round::Steady;
                 failures = 0;
-                let tag = if r.initialized {
-                    " (initialized)".to_string()
-                } else if let Some(rebuilt) = r.rebuilt {
-                    format!(" (rebuilt {rebuilt})")
+                if ctx.json {
+                    // An object a round, as `sync --json` reports one.
+                    render::json_out(&render::sync_report_json(&r));
                 } else {
-                    String::new()
-                };
-                terminal::println!("[sync] +{} ~{} -{}{tag}", r.created, r.updated, r.deleted);
+                    let tag = if r.initialized {
+                        " (initialized)".to_string()
+                    } else if let Some(rebuilt) = r.rebuilt {
+                        format!(" (rebuilt {rebuilt})")
+                    } else {
+                        String::new()
+                    };
+                    terminal::println!("[sync] +{} ~{} -{}{tag}", r.created, r.updated, r.deleted);
+                }
                 tokio::time::sleep(interval).await;
             }
             Err(error) if is_transient(&error) => {

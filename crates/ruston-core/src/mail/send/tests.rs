@@ -220,6 +220,7 @@ async fn invalid_attachments_are_rejected_before_draft_creation() {
     let client = Client {
         http: HttpClient::new(server.uri(), "Other"),
         keys: crypto::keys::KeyStore { addresses: vec![] },
+        sender_names: Default::default(),
         storage: crate::session::ProfileStorage::new(
             crate::session::Paths::with_base(path.with_extension("session")),
             "test",
@@ -545,6 +546,100 @@ async fn forwarded_attachments_are_keyed_for_every_recipient() {
         STANDARD.encode(original.material.key.as_slice())
     );
     assert_eq!(clear["Algorithm"], "aes256");
+}
+
+#[tokio::test]
+async fn a_forward_carries_the_files_inside_a_pgp_mime_original() {
+    use proton_crypto::crypto::{
+        DataEncoding, Encryptor, EncryptorSync, PGPMessage, PGPProviderSync,
+    };
+
+    let server = MockServer::start().await;
+    let (me, my_public) = test_address("me@proton.me", "address-1");
+    let provider = crypto::provider();
+    let my_public = provider
+        .public_key_import(my_public.as_bytes(), DataEncoding::Armor)
+        .unwrap();
+    // Proton sees one encrypted body, and lists none of the files in it.
+    let mime = b"Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+        --b\r\nContent-Type: text/plain\r\n\r\nSee the files.\r\n\
+        --b\r\nContent-Type: application/pdf; name=report.pdf\r\n\
+        Content-Disposition: attachment; filename=report.pdf\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+        --b\r\nContent-Type: text/csv; name=left.csv\r\n\
+        Content-Disposition: attachment; filename=left.csv\r\n\r\na;b\r\n\
+        --b\r\nContent-Type: text/csv; name=kept.csv\r\n\
+        Content-Disposition: attachment; filename=kept.csv\r\n\r\nc;d\r\n--b--\r\n";
+    let armored = provider
+        .new_encryptor()
+        .with_encryption_key(&my_public)
+        .encrypt(mime)
+        .unwrap()
+        .armor()
+        .unwrap();
+    let parent_id = format!("{}==", "p".repeat(60));
+    Mock::given(method("GET"))
+        .and(path(format!("/mail/v4/messages/{parent_id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000,
+            "Message": {
+                "ID": parent_id, "AddressID": "address-1", "Subject": "Report",
+                "Sender": {"Address": "friend@example.org"},
+                "MIMEType": "multipart/mixed",
+                "Body": String::from_utf8(armored).unwrap()
+            }
+        })))
+        .mount(&server)
+        .await;
+    mount_draft(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/mail/v4/attachments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000, "Attachment": {"ID": "uploaded"}
+        })))
+        .mount(&server)
+        .await;
+    mount_send(&server).await;
+
+    let client = test_support::client(&server, vec![me]);
+    let opts = SendOptions {
+        to: vec!["plain@example.com".into()],
+        body: "FYI".into(),
+        leave_out: vec!["mime-2".into()],
+        ..SendOptions::default()
+    };
+    client.forward(&parent_id, &opts).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let uploads: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/mail/v4/attachments")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    let names = ["report.pdf", "left.csv", "kept.csv"];
+    let uploaded: Vec<Vec<&str>> = uploads
+        .iter()
+        .map(|upload| {
+            names
+                .into_iter()
+                .filter(|name| upload.contains(name))
+                .collect()
+        })
+        .collect();
+    assert_eq!(uploaded, [["report.pdf"], ["kept.csv"]]);
+    assert!(uploads[0].contains("application/pdf"));
+    assert!(uploads[0].contains("draft-1"));
+    // Each goes out keyed, like a file attached from disk.
+    let sent = sent_body(&server).await;
+    let keys = &sent["Packages"][0]["AttachmentKeys"];
+    assert!(keys["uploaded"]["Key"].is_string(), "{sent}");
 }
 
 #[tokio::test]
@@ -1098,6 +1193,52 @@ fn replies_go_to_reply_to_or_the_sender_and_reply_all_skips_own_addresses() {
 }
 
 #[test]
+fn reply_all_names_nobody_in_both_to_and_cc() {
+    let own = vec!["me@proton.me".to_owned()];
+    // A mailing list's message, which asks for replies to the list.
+    let listed = MessageMetadata {
+        sender: Recipient::new("member@example.org"),
+        to_list: vec![Recipient::new("List@Groups.example")],
+        cc_list: vec![
+            Recipient::new("me@proton.me"),
+            Recipient::new("other@example.org"),
+        ],
+        ..Default::default()
+    };
+    let answer = reply_recipients(&listed, &[Recipient::new("list@groups.example")], &own);
+    assert_eq!(answer.to, ["list@groups.example"]);
+    assert_eq!(answer.cc, ["other@example.org"]);
+
+    // A sender who also wrote to themself.
+    let copied = MessageMetadata {
+        sender: Recipient::new("alex@corp.example"),
+        to_list: vec![
+            Recipient::new("alex@corp.example"),
+            Recipient::new("me@proton.me"),
+        ],
+        ..Default::default()
+    };
+    let answer = reply_recipients(&copied, &[], &own);
+    assert_eq!(answer.to, ["alex@corp.example"]);
+    assert!(answer.cc.is_empty());
+
+    // Mail the account sent, with one person in both of its fields.
+    let sent = MessageMetadata {
+        sender: Recipient::new("me@proton.me"),
+        to_list: vec![Recipient::new("bob@corp.example")],
+        cc_list: vec![
+            Recipient::new("Bob@corp.example"),
+            Recipient::new("carol@corp.example"),
+        ],
+        flags: crate::model::enums::message_flag::SENT,
+        ..Default::default()
+    };
+    let answer = reply_recipients(&sent, &[], &own);
+    assert_eq!(answer.to, ["bob@corp.example"]);
+    assert_eq!(answer.cc, ["carol@corp.example"]);
+}
+
+#[test]
 fn a_reply_to_your_own_sent_message_goes_to_its_recipients() {
     use crate::model::enums::message_flag::{RECEIVED, SENT};
 
@@ -1202,6 +1343,62 @@ async fn answers_leave_from_the_address_the_original_reached() {
         })
         .collect();
     assert_eq!(senders, ["work@acme.com", "work@acme.com", "me@proton.me"]);
+}
+
+#[tokio::test]
+async fn mail_goes_out_under_the_name_its_address_sends_under() {
+    let server = MockServer::start().await;
+    mount_draft(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/mail/v4/messages/draft-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"Code": 1000})))
+        .mount(&server)
+        .await;
+    let (me, _) = test_address("me@proton.me", "address-1");
+    let (alias, _) = test_address("alias@proton.me", "address-2");
+    let mut client = test_support::client(&server, vec![me, alias]);
+    client
+        .sender_names
+        .insert("address-1".into(), "Me Myself".into());
+    client
+        .sender_names
+        .insert("address-2".into(), String::new());
+
+    for from in [None, Some("alias@proton.me")] {
+        let opts = SendOptions {
+            to: vec!["friend@example.com".into()],
+            from: from.map(str::to_owned),
+            body: "Hello".into(),
+            ..SendOptions::default()
+        };
+        client.send(&opts).await.unwrap();
+    }
+
+    let senders: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/mail/v4/messages")
+        .map(|request| {
+            serde_json::from_slice::<Value>(&request.body).unwrap()["Message"]["Sender"].clone()
+        })
+        .collect();
+    assert_eq!(
+        senders,
+        [
+            json!({"Address": "me@proton.me", "Name": "Me Myself"}),
+            // An address with no display name goes out without one.
+            json!({"Address": "alias@proton.me", "Name": ""})
+        ]
+    );
 }
 
 #[tokio::test]

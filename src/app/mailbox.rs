@@ -1476,6 +1476,26 @@ impl Mailbox {
         self.cached_readers.push(CachedReader { stamp, reader });
     }
 
+    /// Shows `label` put on `row_id`, or taken off it, in the reader that
+    /// shows that row and in the one kept for it: each says which labels its
+    /// conversation carries, and its Labels menu offers to add or remove them
+    /// by that.
+    pub(super) fn show_label(&mut self, row_id: &str, label: &Folder, on: bool) {
+        let open = match &mut self.reader {
+            ReaderState::Loaded(reader) => Some(reader),
+            _ => None,
+        };
+        let kept = self
+            .cached_readers
+            .iter_mut()
+            .map(|cached| &mut cached.reader);
+        for reader in open.into_iter().chain(kept) {
+            if reader.conversation_id() == row_id {
+                reader.set_label(label, on);
+            }
+        }
+    }
+
     fn take_cached_reader(
         &mut self,
         conversation_id: &str,
@@ -1714,6 +1734,14 @@ impl Mailbox {
         } else {
             self.moved_out.insert(row_id.to_owned());
         }
+    }
+
+    /// The open conversation's row, when the list shows unread or read mail
+    /// alone and the row is no longer what it shows.
+    fn open_row_out_of_filter(&self) -> Option<ConversationSummary> {
+        let open = self.selected_conversation()?;
+        let row = self.conversations.iter().find(|row| row.id == open)?;
+        (!self.filter.shows(row)).then(|| row.clone())
     }
 
     /// Whether an explicit read or unread of `row_id` is on its way or waits.
@@ -2088,13 +2116,8 @@ impl Mailbox {
             }
             None
         };
-        // The reader shows which labels the open conversation carries, and it
-        // is the row that was just acted on.
-        if let (MailAction::SetLabel { label, on }, ReaderState::Loaded(reader)) =
-            (&request.action, &mut self.reader)
-            && reader.conversation_id() == request.row_id
-        {
-            reader.set_label(label, *on);
+        if let MailAction::SetLabel { label, on } = &request.action {
+            self.show_label(&request.row_id, label, *on);
         }
         ActionFinish {
             result: Ok(()),
@@ -2448,7 +2471,9 @@ impl Mailbox {
         // to true, and the app follows this response with one fresh request.
         self.active_dirty = false;
 
-        self.status = if self.conversations.is_empty() {
+        // A list loaded before, empty or not, stays as it is meanwhile: it
+        // takes actions, its Undo among them, and shows no skeleton.
+        self.status = if self.conversations.is_empty() && self.next_page == 0 {
             ListStatus::Loading(request)
         } else {
             ListStatus::Refreshing(request)
@@ -2568,9 +2593,18 @@ impl Mailbox {
         &mut self,
         folder: &Folder,
         conversation_id: &str,
-        split_rows: Vec<ConversationSummary>,
+        mut split_rows: Vec<ConversationSummary>,
     ) {
         if self.shows(folder) {
+            // Proton lists the conversation for one of its messages, as one
+            // unread; the others are not what the list shows. With none
+            // here, it stays whole.
+            let filter = self.filter;
+            split_rows.retain(|row| filter.shows(row));
+            if split_rows.is_empty() {
+                self.keep_whole(conversation_id);
+                return;
+            }
             if self.groups.apply_split(
                 &mut self.conversations,
                 self.order,
@@ -2788,6 +2822,7 @@ impl Mailbox {
                 .filter(|row| unseen.iter().any(|request| request.row_id == row.id))
                 .cloned()
                 .collect();
+            let open_out_of_filter = self.open_row_out_of_filter();
             self.conversations =
                 self.refreshed_rows(page.conversations, received >= self.page_size as usize);
             self.row_ids = collect_ids(&self.conversations);
@@ -2797,6 +2832,14 @@ impl Mailbox {
             self.recompute_visible();
             self.next_page = self.next_page.max(1);
             self.groups.retain_rows(&self.row_ids);
+            // Read under Unread, or made unread under Read, the conversation
+            // open stays listed while it is, though Proton lists it there no
+            // more: the reader's toolbar and the keys act on its row.
+            if let Some(row) = open_out_of_filter
+                && !self.row_ids.contains(&row.id)
+            {
+                self.list_by_date(row);
+            }
             self.show_again(&unseen, &before);
         }
         if !append

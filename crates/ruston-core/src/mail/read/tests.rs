@@ -574,6 +574,45 @@ fn every_part_of_a_mixed_body_shows_and_an_alternative_shows_once() {
 }
 
 #[test]
+fn a_pgp_mime_body_of_text_alone_reads_as_it_was_written() {
+    // What a GnuPG or Thunderbird user sends: text, in a body of one part.
+    let text = "Reset: https://example.org/reset?user=1&section=2&timestamp=3&region=eu\r\n\
+                Write &lt; for less-than; AT&amp;T said so.\r\n\
+                def f():\r\n    return 1   # aligned";
+    let mime = format!(
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+         --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{text}\r\n--b--\r\n"
+    );
+    let message = Message {
+        mime_type: "multipart/mixed".into(),
+        ..Message::default()
+    };
+    let full = read_body(
+        message,
+        zeroize::Zeroizing::new(mime.into_bytes()),
+        Verdict::Unsigned,
+    );
+    assert_eq!(full.mime_type, "text/plain");
+    assert_eq!(full.body, text);
+
+    // Beside an HTML part, a text part is HTML that reads the same.
+    let mixed = "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+            --b\r\nContent-Type: text/html\r\n\r\n<p>Rich part</p>\r\n\
+            --b\r\nContent-Type: text/plain\r\n\r\n\
+            a?b=1&section=2 <not a tag>\r\nnext line\r\n--b--\r\n";
+    let (body, mime_type, _) = extract_mime(mixed.as_bytes());
+    assert_eq!(mime_type, "text/html");
+    assert_eq!(
+        body,
+        "<p>Rich part</p>\na?b=1&amp;section=2 &lt;not a tag&gt;<br>next line"
+    );
+    assert_eq!(
+        crate::html::to_text(&crate::html::sanitize(&body)),
+        "Rich part\n\na?b=1&section=2 <not a tag>\nnext line"
+    );
+}
+
+#[test]
 fn a_pgp_mime_body_names_its_attachments_by_position() {
     let mixed = "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
     --b\r\nContent-Type: text/plain\r\n\r\nSee the report.\r\n\
@@ -619,6 +658,59 @@ fn a_pgp_mime_body_names_its_attachments_by_position() {
     );
     assert_eq!(part(0), None);
     assert_eq!(part(3), None);
+}
+
+#[test]
+fn a_text_file_inside_a_pgp_mime_body_keeps_its_bytes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    // "café;1" as a spreadsheet on Windows writes a CSV: one byte for "é".
+    let file: &[u8] = b"caf\xe9;1\r\nna\xefve;2\r\n";
+    let body = |content_type: &str, encoding: &str, encoded: &[u8]| {
+        let mut mime = format!(
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nSee the file.\r\n\
+             --b\r\nContent-Type: {content_type}\r\n\
+             Content-Disposition: attachment\r\n\
+             Content-Transfer-Encoding: {encoding}\r\n\r\n"
+        )
+        .into_bytes();
+        mime.extend_from_slice(encoded);
+        mime.extend_from_slice(b"\r\n--b--\r\n");
+        mime
+    };
+    let base64 = STANDARD.encode(file);
+    for (content_type, encoding, encoded) in [
+        ("text/csv; name=data.csv", "base64", base64.as_bytes()),
+        (
+            "text/csv; charset=windows-1252; name=data.csv",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "text/html; charset=utf-16le; name=page.html",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "application/octet-stream; name=data.csv",
+            "base64",
+            base64.as_bytes(),
+        ),
+        (
+            "text/csv; name=data.csv",
+            "quoted-printable",
+            b"caf=E9;1\r\nna=EFve;2\r\n",
+        ),
+        ("text/csv; name=data.csv", "8bit", file),
+    ] {
+        let mime = body(content_type, encoding, encoded);
+        let case = format!("{content_type}, {encoding}");
+        let (_, bytes) = mime_attachment(&mime, 1).unwrap();
+        assert_eq!(bytes, file, "{case}");
+        assert_eq!(mime_attachment_parts(&mime), [file], "{case}");
+        let (_, _, listed) = extract_mime(&mime);
+        assert_eq!(listed[0].size, file.len() as u64, "{case}");
+    }
 }
 
 #[tokio::test]

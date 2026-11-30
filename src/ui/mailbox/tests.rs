@@ -1800,6 +1800,38 @@ fn another_folder_or_a_search_opens_at_the_top_of_its_list() {
 }
 
 #[test]
+fn another_filter_or_order_opens_at_the_top_of_its_list() {
+    for by_order in [false, true] {
+        let mut mailbox = pagination_mailbox(false);
+        let (context, mut state, scrolled) = pagination_view(&mailbox);
+        assert!(scrolled.offset > 0.0, "the folder was scrolled down");
+
+        let request = if by_order {
+            mailbox.sort_by(ListOrder::OldestFirst, 10).unwrap()
+        } else {
+            mailbox.show_only(ListFilter::Unread, 10).unwrap()
+        };
+        // Another listing: other rows of the same folder.
+        mailbox.finish_page(request.id, Ok(pagination_page(200, 50, 120)));
+        let frame = pagination_frame(&context, &mailbox, &mut state, Default::default());
+        assert_eq!(frame.offset, 0.0, "by order: {by_order}");
+    }
+
+    // With every row of a folder loaded, the other order lists the same rows
+    // the other way round: it does not follow the row that was on top.
+    let (mut mailbox, first) = Mailbox::open(Folder::INBOX, 50, 1, 2);
+    mailbox.finish_page(first.id, Ok(pagination_page(0, 40, 40)));
+    let (context, mut state, scrolled) = pagination_view(&mailbox);
+    assert!(scrolled.offset > 0.0, "the folder was scrolled down");
+    let request = mailbox.sort_by(ListOrder::OldestFirst, 10).unwrap();
+    let mut oldest_first = pagination_page(0, 40, 40);
+    oldest_first.conversations.reverse();
+    mailbox.finish_page(request.id, Ok(oldest_first));
+    let frame = pagination_frame(&context, &mailbox, &mut state, Default::default());
+    assert_eq!(frame.offset, 0.0);
+}
+
+#[test]
 fn load_more_keeps_reader_and_viewport_while_waiting_and_after_success_or_failure() {
     for search in [false, true] {
         for failed in [false, true] {

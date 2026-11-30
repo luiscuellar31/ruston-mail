@@ -1,7 +1,9 @@
 //! The HTML of message bodies: made safe to show, and read as plain text.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use html5ever::tendril::StrTendril;
@@ -9,6 +11,10 @@ use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
+use html5ever::tree_builder::{
+    ElementFlags, NodeOrText, QuirksMode, TreeBuilder, TreeBuilderOpts, TreeSink,
+};
+use html5ever::{Attribute, ExpandedName, QualName, TokenizerResult, local_name, ns};
 
 /// Whether a MIME type describes HTML, including optional charset parameters.
 pub fn is_html_mime(mime_type: &str) -> bool {
@@ -86,33 +92,102 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
 /// hid stays, for the readers to tell.
 ///
 /// A body whose markup would cost too much to build a tree of, as elements
-/// opened tens of thousands deep do, is kept as its text alone: its words
-/// stay, with their line breaks, and its markup goes.
+/// opened tens of thousands deep do, or whose tree would hold far more than
+/// its tags name, is kept as its text alone: its words stay, with their line
+/// breaks, and its markup goes.
 pub fn sanitize(html: &str) -> String {
-    if tree_work(html) > MAX_TREE_WORK {
+    if tree_cost(html).is_too_much() {
         return escape_text(&to_text(html)).replace('\n', "<br>");
     }
     SANITIZER.clean(html).to_string()
 }
 
-/// The most the tree of a body may cost to build, in the steps [`tree_work`]
-/// counts. The parser walks the elements open around a tag for each tag it
-/// reads, so a body that opens `<div>` forty thousand times over takes
-/// eight hundred million steps, and seconds. A newsletter of a megabyte
-/// takes about a million.
+/// The most the tree of a body may cost to build, in the steps
+/// [`TreeCost::work`] counts. The parser walks the elements open around a
+/// tag for each tag it reads, so a body that opens `<div>` forty thousand
+/// times over takes eight hundred million steps, and seconds. A newsletter
+/// of a megabyte takes about a million.
 const MAX_TREE_WORK: usize = 20_000_000;
 
-/// What building the tree of `html` costs: for each tag, one step for every
-/// element still open around it. It counts no fewer elements open than the
-/// parser keeps, apart from the few it adds unasked, such as a table's body
-/// and rows: a tag closes an element only where the parser surely does.
-fn tree_work(html: &str) -> usize {
-    let tokenizer = Tokenizer::new(WorkSink::default(), TokenizerOpts::default());
+/// The most the tree of a body may hold, as [`TreeCost::size`] counts it. The
+/// parser gives each block a copy of every `<b>`, `<font>` and the like left
+/// open before it, so three thousand of those and two thousand paragraphs,
+/// fifty kilobytes in all, make six million elements, which took two seconds
+/// and over a gigabyte. A newsletter of a megabyte holds under a hundred
+/// thousand.
+const MAX_TREE_SIZE: usize = 250_000;
+
+/// Elements the parser keeps a list of, to open them again in each block
+/// that follows one they were left open in.
+const FORMATTING_ELEMENTS: &[&str] = &[
+    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
+];
+
+/// What one attribute costs, in steps, each time the parser compares two of
+/// [`FORMATTING_ELEMENTS`]. It compares each one it opens with those still
+/// open, to keep three at most that are alike, and copies and sorts the
+/// attributes of both to do so: six thousand `<b>`, each with eight
+/// attributes of its own, took six seconds.
+const FORMATTING_ATTRIBUTE_STEPS: usize = 6;
+
+/// What tells two of [`FORMATTING_ELEMENTS`] alike: the name, and the
+/// attributes in order.
+type Formatting = (html5ever::LocalName, Vec<Attribute>);
+
+/// How much of a body is read between two looks at what it has cost so far,
+/// in bytes.
+const TREE_PIECE_BYTES: usize = 1024;
+
+/// What the tree of a body costs, counted no further than a little past
+/// either limit.
+struct TreeCost {
+    /// For each tag, one step for every element still open around it. It
+    /// counts no fewer elements open than the parser keeps, apart from the
+    /// few it adds unasked, such as a table's body and rows: a tag closes an
+    /// element only where the parser surely does. A `<b>`, a `<font>` or the
+    /// like costs more: see [`FORMATTING_ATTRIBUTE_STEPS`].
+    work: usize,
+    /// The elements of the tree, each with its attributes.
+    size: usize,
+}
+
+impl TreeCost {
+    fn is_too_much(&self) -> bool {
+        self.work > MAX_TREE_WORK || self.size > MAX_TREE_SIZE
+    }
+}
+
+/// What building the tree of `html` costs. Nothing short of the parser tells
+/// how many elements it will make, so the sanitizer's own builds the tree
+/// here, as the sanitizer has it do, of elements that are counted and not
+/// kept.
+fn tree_cost(html: &str) -> TreeCost {
+    let tree = SizeSink::default();
+    let context = tree.create_element(
+        QualName::new(None, ns!(html), local_name!("div")),
+        Vec::new(),
+        ElementFlags::default(),
+    );
+    let sink = CostSink {
+        open: RefCell::default(),
+        formatting: RefCell::default(),
+        alike: RefCell::default(),
+        compared: Cell::default(),
+        work: Cell::default(),
+        builder: TreeBuilder::new_for_fragment(tree, context, None, TreeBuilderOpts::default()),
+    };
+    let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(html));
-    let _ = tokenizer.feed(&input);
+    let mut rest = html;
+    while !rest.is_empty() && !tokenizer.sink.cost().is_too_much() {
+        let (piece, after) = rest.split_at(rest.floor_char_boundary(TREE_PIECE_BYTES));
+        input.push_back(StrTendril::from_slice(piece));
+        // The parser stops at the end of each script, for one that runs them.
+        while !matches!(tokenizer.feed(&input), TokenizerResult::Done) {}
+        rest = after;
+    }
     tokenizer.end();
-    tokenizer.sink.work.get()
+    tokenizer.sink.cost()
 }
 
 /// Elements a sender may leave open: the next of the same name closes one,
@@ -123,58 +198,219 @@ const CLOSED_BY_THEIR_NEXT: &[&str] = &[
     "tr",
 ];
 
-#[derive(Default)]
-struct WorkSink {
+/// Counts what the tree of a body costs while the parser builds it.
+struct CostSink {
     open: RefCell<Vec<html5ever::LocalName>>,
-    work: std::cell::Cell<usize>,
+    /// Each of [`FORMATTING_ELEMENTS`] still open, or `None` for one that
+    /// took the place of an older one like it in the parser's list.
+    formatting: RefCell<Vec<Option<Rc<Formatting>>>>,
+    /// How many of `formatting` are alike, for each kind the parser lists.
+    alike: RefCell<BTreeMap<Rc<Formatting>, usize>>,
+    /// What the parser lists: how many elements, and their attributes.
+    compared: Cell<(usize, usize)>,
+    work: Cell<usize>,
+    /// The parser, which also tells the tokenizer where text is not markup,
+    /// as in a script or a style.
+    builder: TreeBuilder<Rc<Sized>, SizeSink>,
 }
 
-impl TokenSink for WorkSink {
-    type Handle = ();
+impl CostSink {
+    /// Notes one of [`FORMATTING_ELEMENTS`] opening, and tells the steps
+    /// comparing it with those the parser lists costs.
+    fn open_formatting(&self, tag: &Tag) -> usize {
+        let (listed, attributes) = self.compared.get();
+        let steps = (listed * tag.attrs.len() + attributes) * FORMATTING_ATTRIBUTE_STEPS;
+        let mut sorted = tag.attrs.clone();
+        sorted.sort();
+        let kind = Rc::new((tag.name.clone(), sorted));
+        let mut alike = self.alike.borrow_mut();
+        let count = alike.entry(kind.clone()).or_default();
+        // The parser lists three at most that are alike.
+        self.formatting.borrow_mut().push(if *count < 3 {
+            *count += 1;
+            self.compared
+                .set((listed + 1, attributes + tag.attrs.len()));
+            Some(kind)
+        } else {
+            None
+        });
+        steps
+    }
 
-    fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
-        let Token::TagToken(tag) = token else {
-            return TokenSinkResult::Continue;
+    /// Notes the last of [`FORMATTING_ELEMENTS`] left open ending.
+    fn close_formatting(&self) {
+        let Some(Some(kind)) = self.formatting.borrow_mut().pop() else {
+            return;
         };
-        let mut open = self.open.borrow_mut();
-        self.work.set(self.work.get().saturating_add(open.len()));
-        let name = &*tag.name;
-        match tag.kind {
-            TagKind::StartTag => {
-                if CLOSED_BY_THEIR_NEXT.contains(&name) {
-                    close(&mut open, &tag.name);
-                }
-                if !VOID_ELEMENTS.contains(&name) {
-                    open.push(tag.name.clone());
-                }
-                match name {
-                    "script" => TokenSinkResult::RawData(RawKind::ScriptData),
-                    "style" => TokenSinkResult::RawData(RawKind::Rawtext),
-                    "title" | "textarea" => TokenSinkResult::RawData(RawKind::Rcdata),
-                    _ => TokenSinkResult::Continue,
-                }
-            }
-            TagKind::EndTag => {
-                close(&mut open, &tag.name);
-                TokenSinkResult::Continue
+        let (listed, attributes) = self.compared.get();
+        self.compared.set((listed - 1, attributes - kind.1.len()));
+        let mut alike = self.alike.borrow_mut();
+        if let Some(count) = alike.get_mut(&kind) {
+            *count -= 1;
+            if *count == 0 {
+                alike.remove(&kind);
             }
         }
+    }
+
+    fn cost(&self) -> TreeCost {
+        TreeCost {
+            work: self.work.get(),
+            size: self.builder.sink.size.get(),
+        }
+    }
+}
+
+impl TokenSink for CostSink {
+    type Handle = Rc<Sized>;
+
+    fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<Rc<Sized>> {
+        if let Token::TagToken(tag) = &token {
+            let mut open = self.open.borrow_mut();
+            let mut steps = open.len();
+            let formats = FORMATTING_ELEMENTS.contains(&&*tag.name);
+            match tag.kind {
+                TagKind::StartTag => {
+                    if CLOSED_BY_THEIR_NEXT.contains(&&*tag.name) {
+                        close(&mut open, &tag.name);
+                    }
+                    if !VOID_ELEMENTS.contains(&&*tag.name) {
+                        open.push(tag.name.clone());
+                    }
+                    if formats {
+                        steps = steps.saturating_add(self.open_formatting(tag));
+                    }
+                }
+                // Nothing but its own end closes one of the formatting
+                // elements here, so the last one open is the one that ends.
+                TagKind::EndTag => {
+                    if close(&mut open, &tag.name) && formats {
+                        self.close_formatting();
+                    }
+                }
+            }
+            self.work.set(self.work.get().saturating_add(steps));
+        }
+        // The parser is what the limits spare, so it reads no more past one.
+        if self.cost().is_too_much() {
+            return TokenSinkResult::Continue;
+        }
+        self.builder.process_token(token, line_number)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder
+            .adjusted_current_node_present_but_not_in_html_namespace()
     }
 }
 
 /// Closes the nearest open `name`, with what is open inside it, when that is
 /// only elements a sender may leave open. Under anything else it stays open:
 /// the parser may keep it, as it keeps a `div` whose end comes inside a table.
-fn close(open: &mut Vec<html5ever::LocalName>, name: &html5ever::LocalName) {
+fn close(open: &mut Vec<html5ever::LocalName>, name: &html5ever::LocalName) -> bool {
     for index in (0..open.len()).rev() {
         if open[index] == *name {
             open.truncate(index);
-            return;
+            return true;
         }
         if !CLOSED_BY_THEIR_NEXT.contains(&&*open[index]) {
-            return;
+            return false;
         }
     }
+    false
+}
+
+/// What the parser asks about an element of a tree that is not kept.
+struct Sized {
+    name: QualName,
+    mathml_annotation_xml_integration_point: bool,
+}
+
+/// A tree that keeps none of its nodes, and counts the elements made for it
+/// with their attributes.
+#[derive(Default)]
+struct SizeSink {
+    size: Cell<usize>,
+}
+
+impl SizeSink {
+    /// A node the parser asks nothing about: the document, or a comment.
+    fn other_node() -> Rc<Sized> {
+        Rc::new(Sized {
+            name: QualName::new(None, ns!(), local_name!("")),
+            mathml_annotation_xml_integration_point: false,
+        })
+    }
+}
+
+impl TreeSink for SizeSink {
+    type Handle = Rc<Sized>;
+    type Output = ();
+    type ElemName<'a> = ExpandedName<'a>;
+
+    fn finish(self) {}
+
+    fn get_document(&self) -> Rc<Sized> {
+        Self::other_node()
+    }
+
+    fn elem_name<'a>(&'a self, target: &'a Rc<Sized>) -> ExpandedName<'a> {
+        target.name.expanded()
+    }
+
+    fn create_element(
+        &self,
+        name: QualName,
+        attributes: Vec<Attribute>,
+        flags: ElementFlags,
+    ) -> Rc<Sized> {
+        self.size
+            .set(self.size.get().saturating_add(1 + attributes.len()));
+        Rc::new(Sized {
+            name,
+            mathml_annotation_xml_integration_point: flags.mathml_annotation_xml_integration_point,
+        })
+    }
+
+    fn create_comment(&self, _text: StrTendril) -> Rc<Sized> {
+        Self::other_node()
+    }
+
+    fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Rc<Sized> {
+        Self::other_node()
+    }
+
+    fn get_template_contents(&self, target: &Rc<Sized>) -> Rc<Sized> {
+        target.clone()
+    }
+
+    fn same_node(&self, x: &Rc<Sized>, y: &Rc<Sized>) -> bool {
+        Rc::ptr_eq(x, y)
+    }
+
+    fn is_mathml_annotation_xml_integration_point(&self, target: &Rc<Sized>) -> bool {
+        target.mathml_annotation_xml_integration_point
+    }
+
+    fn parse_error(&self, _message: Cow<'static, str>) {}
+    fn set_quirks_mode(&self, _mode: QuirksMode) {}
+    fn append(&self, _parent: &Rc<Sized>, _child: NodeOrText<Rc<Sized>>) {}
+    fn append_before_sibling(&self, _sibling: &Rc<Sized>, _node: NodeOrText<Rc<Sized>>) {}
+    fn append_based_on_parent_node(
+        &self,
+        _element: &Rc<Sized>,
+        _previous: &Rc<Sized>,
+        _child: NodeOrText<Rc<Sized>>,
+    ) {
+    }
+    fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
+    fn add_attrs_if_missing(&self, _target: &Rc<Sized>, _attributes: Vec<Attribute>) {}
+    fn remove_from_parent(&self, _target: &Rc<Sized>) {}
+    fn reparent_children(&self, _node: &Rc<Sized>, _new_parent: &Rc<Sized>) {}
 }
 
 /// Elements whose content is never read.
@@ -651,15 +887,15 @@ mod tests {
         // Every tag makes the parser walk the elements open around it, so
         // forty thousand of them, one inside the other, took seconds.
         let hostile = format!("{}first<br>second &amp; third", "<div>".repeat(40_000));
-        assert!(tree_work(&hostile) > MAX_TREE_WORK);
+        assert!(tree_cost(&hostile).work > MAX_TREE_WORK);
         assert_eq!(sanitize(&hostile), "first<br>second &amp; third");
         // A deep run that stays shallow for long is counted too, and so is
         // what an end tag in the wrong place leaves open.
         let tail = format!("{}{}", "<div>".repeat(4_000), "<p>x".repeat(5_100));
-        assert!(tree_work(&tail) > MAX_TREE_WORK);
+        assert!(tree_cost(&tail).work > MAX_TREE_WORK);
         for left_open in ["<div><table><td></div>", "<b><div></b>", "<p><button></p>"] {
             let nested = left_open.repeat(20_000);
-            assert!(tree_work(&nested) > MAX_TREE_WORK, "{left_open}");
+            assert!(tree_cost(&nested).work > MAX_TREE_WORK, "{left_open}");
         }
 
         // What real mail nests and repeats is built as before: elements
@@ -673,11 +909,66 @@ mod tests {
             "<div><p>open</div>",
         ] {
             let body = unclosed.repeat(20_000);
-            assert!(tree_work(&body) < MAX_TREE_WORK / 10, "{unclosed}");
+            assert!(tree_cost(&body).work < MAX_TREE_WORK / 10, "{unclosed}");
         }
         let newsletter = "<table><tr><td><p><b>word</b></p></td></tr></table>".repeat(20_000);
-        assert!(tree_work(&newsletter) < MAX_TREE_WORK / 10);
+        assert!(tree_cost(&newsletter).work < MAX_TREE_WORK / 10);
         assert!(sanitize(&newsletter).contains("<b>word</b>"));
+    }
+
+    #[test]
+    fn a_tree_far_larger_than_its_markup_is_kept_as_its_text() {
+        // Each paragraph gets a copy of every `<b>` left open before it: a
+        // million elements from two thousand tags.
+        let mut hostile = String::from("<p>");
+        for id in 0..1_000 {
+            hostile.push_str(&format!("<b id={id}>"));
+        }
+        hostile.push_str(&"word</p><p>".repeat(1_000));
+        let cost = tree_cost(&hostile);
+        assert!(cost.work < MAX_TREE_WORK && cost.size > MAX_TREE_SIZE);
+        let kept = sanitize(&hostile);
+        assert!(kept.starts_with("word<br>"), "{}", &kept[..40]);
+        assert!(kept.len() < hostile.len());
+        // The copies are counted wherever the parser makes them, in a table
+        // as well, where it moves them out before the table.
+        let mut in_table = String::from("<table>");
+        for id in 0..1_000 {
+            in_table.push_str(&format!("<b id={id}>"));
+        }
+        in_table.push_str(&"<tr>word".repeat(1_000));
+        assert!(tree_cost(&in_table).size > MAX_TREE_SIZE);
+
+        // Telling whether two of them are alike costs the parser a copy of
+        // the attributes of both, for each pair.
+        let mut compared = String::new();
+        for id in 0..3_000 {
+            compared.push_str(&format!("<b id={id} a=1 b=2 c=3 d=4 e=5 f=6 g=7>"));
+        }
+        assert!(tree_cost(&compared).work > MAX_TREE_WORK);
+        assert_eq!(sanitize(&format!("{compared}word")), "word");
+
+        // What real mail leaves open is built as before: the parser keeps
+        // three copies at most of elements that are alike, and compares
+        // with no more.
+        let unclosed = "<p><b>title<font color=\"red\">word</p>".repeat(1_000);
+        assert!(tree_cost(&unclosed).size < MAX_TREE_SIZE / 10);
+        assert!(sanitize(&unclosed).ends_with("<b>titleword</b></b></b></b></p>"));
+        let newsletter = "<table><tr><td><p><b>word</b></p></td></tr></table>".repeat(20_000);
+        assert!(tree_cost(&newsletter).size < MAX_TREE_SIZE / 2);
+        let fonts = "<p><font face=\"a\" size=\"2\" color=\"red\">word</p>".repeat(1_500);
+        let (cost, before) = (
+            tree_cost(&fonts),
+            tree_cost(&"<p><b>word</p>".repeat(1_500)),
+        );
+        assert!(cost.work < before.work * 11 / 10);
+        let links: String = (0..20_000)
+            .map(|id| format!("<p><font face=\"a\" size=\"2\"><a href=\"https://e.x/{id}\" style=\"color: red\">link</a></font></p>"))
+            .collect();
+        let cost = tree_cost(&links);
+        assert!(cost.work < MAX_TREE_WORK / 10 && cost.size < MAX_TREE_SIZE);
+        // A character of several bytes may fall where two pieces meet.
+        assert!(sanitize(&"<p>añ€😀</p>".repeat(1_000)).ends_with("<p>añ€😀</p>"));
     }
 
     #[test]

@@ -426,7 +426,12 @@ impl Compose {
                 files.matches.clear();
             }
             several => {
-                files.path = Editor::with(&shared_start(several));
+                // Where the file system ignores case, names alike but for it
+                // begin alike for less than was typed: that stays.
+                let shared = shared_start(several);
+                if shared.chars().count() >= typed.chars().count() {
+                    files.path = Editor::with(&shared);
+                }
                 files.matches = several.to_vec();
             }
         }
@@ -845,6 +850,19 @@ mod tests {
         let mut reply = Compose::answer("me@example.test".into(), AnswerKind::Reply, unopened);
         ctrl(&mut reply, KeyCode::Char('q'));
         assert_eq!(reply.kind.quote(), Quote::Original);
+    }
+
+    #[test]
+    fn completing_never_takes_away_what_was_typed() {
+        let mut compose = Compose::new("me@example.test".into());
+        ctrl(&mut compose, KeyCode::Char('a'));
+        write(&mut compose, r"docs\pl");
+        // As Windows lists them for "pl", whatever their case.
+        let matches = vec![r"docs\Plans.txt".to_owned(), r"docs\plan.pdf".to_owned()];
+        compose.completed(r"docs\pl", matches);
+        let files = compose.files.as_ref().unwrap();
+        assert_eq!(files.path.text(), r"docs\pl");
+        assert_eq!(files.matches.len(), 2);
     }
 
     #[test]

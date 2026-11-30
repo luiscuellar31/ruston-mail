@@ -634,6 +634,64 @@ async fn messages_after_one_that_cannot_be_exported_are_still_exported() {
 }
 
 #[tokio::test]
+async fn an_export_goes_past_a_message_proton_refuses_a_request_for() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let provider = crypto::provider();
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&provider, address, "body").unwrap();
+    let message = |id: &str, sender: &str| {
+        let mut message = message_with_attachment(attachment.clone());
+        message.meta.id = id.into();
+        message.meta.sender = crate::model::message::Recipient::new(sender);
+        message.body = body.clone();
+        message.mime_type = "text/plain".into();
+        message
+    };
+    // The attachment is signed, so its sender's keys are asked for: Proton
+    // no longer has the first address, and refuses the session for the last.
+    for (email, status, code) in [("gone@proton.me", 422, 33102), ("later@proton.me", 403, 0)] {
+        Mock::given(method("GET"))
+            .and(path("/core/v4/keys/all"))
+            .and(query_param("Email", email))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({"Code": code, "Error": "refused"})),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    serve_folder(
+        &server,
+        &[
+            message("gone", "gone@proton.me"),
+            message("good", "sender@proton.me"),
+            message("later", "later@proton.me"),
+        ],
+    )
+    .await;
+    let folder = export_directory("export-refused");
+
+    let report = client.export_folder_report("inbox", &folder, 2).await;
+    let stopped = client.export_folder_report("inbox", &folder, 10).await;
+
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    std::fs::remove_dir_all(&folder).unwrap();
+    let report = report.unwrap();
+    assert_eq!(report.written, 1);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].meta.id, "gone");
+    assert!(matches!(&report.skipped[0].error, Error::Api(refusal) if refusal.code == 33102));
+    assert_eq!(files, ["message-676f6f64.eml"]);
+    // What is not about one message still stops the export.
+    assert!(matches!(stopped, Err(Error::Api(refusal)) if refusal.http_status == 403));
+}
+
+#[tokio::test]
 async fn an_export_goes_through_each_message_once_while_the_folder_changes() {
     let server = MockServer::start().await;
     let (client, attachment) = attachment_client(&server).await;

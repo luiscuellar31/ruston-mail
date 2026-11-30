@@ -216,7 +216,14 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   key means: the arrows and the Command or Ctrl keys, and Proton Mail's single
   keys, which the terminal interface takes too. A single key is read from the
   text typed, so a symbol is the same key on every keyboard layout, and only
-  while no text field has the keyboard and no menu is open.
+  while no text field has the keyboard and no menu is open; `App::handle_key`
+  drops it while `Settings::single_key_shortcuts`, Settings › Keyboard's switch,
+  is off. A single-line
+  field, the search's or one of the composer's, takes the keyboard back on
+  the Enter that egui gives it up on, so letters typed after it stay text.
+  The search field is one editor for every session, so the shell drops its
+  memory, whose undo history holds what was searched for, whenever no
+  mailbox is open; each draft's fields are editors of its own.
 - [`src/app/`](../src/app/) owns application state and decisions. `App::update`
   consumes messages and returns `Effects`; [`effect.rs`](../src/app/effect.rs)
   defines the work requested by the state machine. Its dispatch only names
@@ -234,8 +241,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   Waiting IDs retain no backend or task; completion admits the next candidate.
   Only accepted page responses enqueue work, including already displayed splits;
   targets removed before admission are skipped. Folder changes, server search,
-  accepted refreshes, and sign-out cancel running futures and clear waiting IDs;
-  dropping the owner does too.
+  another filter or order, accepted refreshes, and sign-out cancel running
+  futures and clear waiting IDs; dropping the owner does too. A split lists
+  only the messages the list's filter shows (`ListFilter::shows`), since Proton
+  lists a conversation under Unread for one unread message; with none of them,
+  the conversation is kept whole.
   Completion must match its session, folder, and unique running request before
   applying results or releasing a slot. Each inspection is registered under
   the request ID `App` hands out for it, asked for only when
@@ -280,7 +290,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   `ListOrder::rank` of their dates, higher for the row that goes first, so
   one code path serves both orders. A row read under the unread filter, or
   made unread under the read one, stays until the list loads again, but counts
-  as gone from Proton's pages the same way. Another folder opens unfiltered,
+  as gone from Proton's pages the same way; the one open in the reader is
+  listed again after each first page while it is open, so the reader's
+  toolbar and the keys, which act on the open row, still find it. Another folder opens unfiltered,
   newest first. The demo, which lists from a snapshot after each change, keeps
   the rows already listed the same way.
   Page responses preserve the open reader, including expansion and quote state.
@@ -305,14 +317,17 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   existing selection behavior. Reader scroll resets only when opening another row.
   Readers left behind stay in a memory-only cache of eight, each with the
   stamp of its row (kind, time, message count), and reopen from it while the
-  row still has that stamp. Once the open conversation shows, from the network
+  row still has that stamp. A label put on a row or taken off it, confirmed or
+  in the demo, reaches the reader of that row, open or kept, since its Labels
+  menu offers to add or remove each by what it holds. Once the open conversation shows, from the network
   or that cache, `App` preloads into the cache the row a move out of the view
   would open in its place: the one below, or the one above at the end of the
   list. It keeps the stamp its row had when asked for, so a row changed since
   loads afresh; one preload runs at a time, a newer one or the reader's next
   load stops it, and nothing marks a preloaded conversation read until it opens.
   [`ui/mailbox.rs`](../src/ui/mailbox.rs) keeps two visible row IDs, their parent
-  conversation, indices, and the scroll offset for the current folder and search.
+  conversation, indices, and the scroll offset for the current folder, filter,
+  order and search.
   Appends with unchanged
   indices take a constant-time check. When a merge, refresh, or inspection moves
   those rows, the next frame restores the exact message or its conversation's
@@ -320,8 +335,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   state. A message anchor survives a temporary grouped parent. A list at offset
   zero stays at the top during startup and inspection. A new mailbox view resets
   native scroll and animation state left by a previous session, and another
-  folder or search opens at the top of its list rather than at the offset the
-  last one was left at. Explicit reveal
+  folder, filter, order or search opens at the top of its list rather than at
+  the offset the last one was left at. Explicit reveal
   requests take precedence, and sign-out clears the anchors. No complete listing snapshot or
   persistent scroll data is added.
   The reader's buttons act on the rows chosen (`Message::ApplyAction`); a row's
@@ -377,7 +392,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   which `App` reloads. A confirmation applies its flag again, over a confirmed
   automatic read, and takes out again a row that a search brought back while
   its move was on the way. Actions start while a refresh leaves the rows on
-  screen, but not while a folder first loads, a search's answer is on its way
+  screen, as it does once the list has loaded, even with no rows (so a
+  refresh of an emptied list neither draws skeletons nor stops its Undo),
+  but not while a folder first loads, a search's answer is on its way
   or Load more asks Proton by position (`Mailbox::takes_actions`). Proton may
   have read a folder's first page before applying the actions still on their
   way or those confirmed since the page was asked for, an automatic read among
@@ -451,7 +468,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   mailbox replaces them.
 - [`src/settings.rs`](../src/settings.rs) stores desktop preferences, a demo
   process in a file of its own, and moves a file it cannot read aside before
-  saving defaults in its place. `App` writes settled settings off the
+  saving defaults in its place. A first run, with no file yet, starts from
+  `Settings::first_run`: it follows the system's light or dark mode and takes
+  the system's font; `Settings::default()`, which the rest of the code and the
+  tests build on, keeps Dark and the bundled fonts, and a field a saved file
+  lacks reads as off. `App` writes settled settings off the
   interface's thread, one write at a time, and counts a write only once it
   succeeds: one that fails is tried again with the next change and on
   quitting, not on every frame. The write on quitting waits for one still
@@ -485,16 +506,22 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   `ThemePreference::System`, which tracks the theme winit reports, with the
   stored scheme as its fallback; settings keep that choice in a field of its
   own, so an older version still reads a scheme it knows. winit 0.30 reports
-  no system theme on Linux, so Settings offers the choice on macOS and Windows.
+  no system theme on Linux, where the look the desktop's settings portal says
+  it prefers is the fallback, ahead of the stored scheme. There `theme::TitleBar`
+  tells each window the theme it is drawn in, in place of egui, which would ask
+  for the system's: winit makes that a dark frame on X11, and Wayland's frame
+  reads the desktop's look only when asked.
   With Windows' Animation effects off, or macOS's Reduce motion on
   (`NSWorkspace`'s `accessibilityDisplayShouldReduceMotion`), each read on
   every pass, `theme` sets egui's animation time to zero and scrolls without
   gliding, so loading pulses keep the still picture of an unfocused window.
-  On Linux [`ui/reduced_motion.rs`](../src/ui/reduced_motion.rs) asks the
-  desktop's settings portal on a thread of its own, and follows its changes:
-  `reduced-motion` where the portal has that setting, and GNOME's
-  `enable-animations` where it does not yet. winit gives a Windows title bar
-  the Windows theme again whenever Windows announces a changed setting, so
+  On Linux [`ui/portal.rs`](../src/ui/portal.rs) asks the desktop's settings
+  portal on a thread of its own and follows its changes, asking for a pass
+  after each: `color-scheme`, and `reduced-motion` where the portal has that
+  setting, GNOME's `enable-animations` where it does not yet. Only its first
+  call waits for the portal, at most 100 ms, so the first frame already has
+  the desktop's look. winit gives a Windows title bar the Windows theme again
+  whenever Windows announces a changed setting, so
   `theme::TitleBar` repeats egui's request for the main and composer windows
   when the Windows theme changes or the window comes back to the front. A
   change announced while the window keeps focus shows until then. The shell
@@ -674,9 +701,13 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag, and keeps a
-body over the limit (`MAX_TREE_WORK`) as its text alone, since elements opened
-tens of thousands deep would take seconds to parse. The sanitizer keeps, of styles, only `display` and
+tree would cost, a step for each element open around each tag, and how many
+elements and attributes the tree would hold, running html5ever's tree builder
+over a tree that keeps nothing, and keeps a body over either limit
+(`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
+thousands deep would take seconds to parse, and the parser gives each block a
+copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
+make millions of elements. The sanitizer keeps, of styles, only `display` and
 `visibility`, and the `hidden` attribute, so `html::hides` can tell text the
 sender hid: the model keeps it, marked on its spans and blocks, and an
 element of the same name within the hidden one does not end it. It also keeps
@@ -754,7 +785,8 @@ does not fit. The pictures of the open conversation live in `App`, at most
 go of those `App` no longer has. The terminal shows none. The reader
 leaves it out, or draws it in grey with **Show text the sender hid**
 (`Reading::show_hidden_text`); the CLI, plain text and the search index always
-leave it out. It appends visible text in runs instead
+leave it out. A preformatted block has no runs to set text apart, so what the
+sender hid within one is left out even then; one hidden whole is a hidden block. It appends visible text in runs instead
 of comparing styles and link targets for every character. Styled spans share
 each normalized target as `Arc<str>`, keeping the body safe to send between
 workers and the UI. When equal adjacent anchors merge, the stored span adopts
@@ -850,7 +882,10 @@ operations stay on a blocking worker. macOS uses UserNotifications authorization
 only with the matching `.app` bundle; it rereads authorization for each arrival
 and submits local notifications through completion blocks, under one
 identifier, so a new one replaces the last, and when notifications stop for an
-account it removes what it delivered from Notification Center. Native errors
+account it removes what it delivered from Notification Center. With the first
+authorization request it sets the notification center's delegate, which
+answers a click by restoring and focusing the mailbox window, as on Windows;
+the center holds it weakly, so it stays for the life of the process. Native errors
 update status without interrupting mail operations. Already delivered OS
 notifications are outside pending-work cancellation. Demo mode never requests OS authorization
 or delivers notifications.
@@ -869,7 +904,10 @@ addresses mail can go out from, in Proton's order, and the one it goes out
 from: an answer starts with the address the original reached, found by the
 message's `address_id` as the terminal interface finds it, and a new message,
 or an answer to an address that can no longer send, leaves the choice to core,
-which sends from the first. One draft is open at a time: asking
+which sends from the first. Core writes the draft under the display name the
+address's settings give it, as Proton's own apps do, read with the account's
+addresses when the session opens and kept in the client; without one, the
+draft names none. One draft is open at a time: asking
 for a new message, a reply or a forward while one is open leaves it as it is,
 marks it so the composer says why, and, in its own window, returns
 `UiEffect::RaiseComposer`, which the shell turns into un-minimizing and
@@ -989,8 +1027,9 @@ instead of an unknown outcome.
   `messages list --cached` reads offline and resolves only what core does
   without asking.
 - [`interrupt.rs`](../crates/ruston-cli/src/interrupt.rs) handles Ctrl+C in
-  every command but the terminal interface, which reads it as a key, and the
-  demo, which has no session. Ctrl+C waits through core's
+  every command, and in the terminal interface until it opens, while it signs
+  in or resumes the session; once open, the interface reads it as a key. The
+  demo, which has no session, leaves it at its default. Ctrl+C waits through core's
   `Client::settle_session` for any token refresh of the profile to be saved,
   saying so after a quarter of a second, and then ends the program as its
   default would: by SIGINT on Unix, with `STATUS_CONTROL_C_EXIT` on Windows.
@@ -1007,7 +1046,9 @@ instead of an unknown outcome.
   conversations. It owns
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, or
-  while Ctrl+Z suspends it where the shell has job control, and an async
+  while Ctrl+Z suspends it where the shell has job control; on Unix,
+  SIGTERM and SIGHUP end it as quitting does, rather than as their default,
+  which would leave all of that on, and an async
   loop over crossterm's event stream, less the mouse moving, which asks for
   nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
@@ -1076,12 +1117,14 @@ instead of an unknown outcome.
   conversations marked with Space or `x`, from the list, or else on its selection or
   the conversation the reader shows, through `Mailbox::change`, one request
   for all, and then load the list and the counts again, which Proton owns, as
-  the desktop does. The reader names the labels the conversation bears from
+  the desktop does. The list loads as far down as it was, its pages asked
+  together and taken as one, so the selection stays on its conversation
+  rather than on a row in its place. The reader names the labels the conversation bears from
   its row in that list, so they follow each change, and Tab after `:unlabel`
   offers only those. When a change took the conversation the reader shows out
   of the place listed, the reader puts it away; the answer names the
-  conversations changed, since a list loaded again holds only its first
-  page and cannot tell, and the place they were listed in. A move out of
+  conversations changed, since a list loaded again cannot tell, and the
+  place they were listed in. A move out of
   that place, while it is listed still and is a folder mail lives in, is
   what `Z` and `:undo` take back, as the desktop's Undo does, with a move
   to it; another change, or another place listed, lets it go. Under a label,
@@ -1211,8 +1254,12 @@ instead of an unknown outcome.
   errors, and diagnostics use its shared control filter. It processes formatted
   text in one pass, removing C0/C1 controls and DEL except line feeds and tabs,
   and the invisible direction and zero-width marks that core's
-  `text::is_invisible_mark` names. Human-readable output is filtered even when
-  redirected. JSON escapes these characters without changing the decoded
+  `text::is_invisible_mark` names. Line feeds stay for the layout; a field
+  that is one line in a listing, as a subject, a person's name, an
+  attachment's name or an entry of what a permanent delete is about to
+  remove, goes through `screen_line`, so a line break a sender put in it
+  cannot start a line that passes for another. Human-readable output is
+  filtered even when redirected. JSON escapes these characters without changing the decoded
   values, and goes out while it serializes, so a large thread is not held a
   second time as text. Explicit `raw` and `html` bodies retain
   their contents when redirected, but are filtered on a terminal. File exports,
@@ -1283,7 +1330,10 @@ instead of an unknown outcome.
   decrypting it, which the composer's quote choice and the CLI's `--no-quote`
   ask for. A forward re-keys the original's attachments for the draft, except
   those `SendOptions::leave_out` names by ID, which the composer's Remove and
-  the CLI's `--leave-out` fill. One function,
+  the CLI's `--leave-out` fill. The files inside a PGP/MIME original are not
+  Proton's to copy: the forward opens the body once more for them and uploads
+  each to the draft as a new attachment, within the limits of new files and
+  with the same exceptions. One function,
   `reply_recipients`, decides where an answer goes when `Client::reply` is
   given no recipients; mail the account sent, without also receiving it, is
   answered to its recipients rather than to the account itself. Given any
@@ -1363,7 +1413,9 @@ instead of an unknown outcome.
   links rename it once the name is checked free. A message whose file already
   exists counts as exported, so a rerun resumes. `export_folder_report` lists
   the messages it skipped because they, or their attachments, could not be
-  opened; a failed request or write stops the export. It goes through each
+  opened, or because Proton refused a request for what it asked (a 4xx other
+  than 401, 403 and 429); any other failed request, or a failed write, stops
+  the export. It goes through each
   message once while the folder changes: one that mail arriving meanwhile
   pushes onto the next page is passed over there, and a total that shrinks
   lists the pages already gone through again, where deleted or moved mail

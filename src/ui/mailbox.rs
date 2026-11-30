@@ -1255,7 +1255,7 @@ fn conversation_pane(
         ));
         let response = ui.add(
             widgets::text_field(ui, &mut query)
-                .id(egui::Id::new("mail-search"))
+                .id(egui::Id::new(SEARCH_FIELD))
                 .hint_text("Search mail…")
                 .frame(frame)
                 .desired_width(f32::INFINITY),
@@ -1270,8 +1270,11 @@ fn conversation_pane(
         if response.changed() {
             messages.push(Message::SearchChanged(query.clone()));
         }
-        // A single-line field gives up focus on the Enter that submits it.
+        // A single-line field gives up focus on the Enter that submits it. It
+        // takes it back, as a search box does, so that typing on to narrow
+        // the search types in it rather than pressing the single keys.
         if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            response.request_focus();
             messages.push(Message::SearchSubmitted);
         }
     });
@@ -1756,6 +1759,8 @@ struct RowAnchor {
 pub(super) struct ConversationScroll {
     scroll_id: egui::Id,
     folder: Folder,
+    filter: ListFilter,
+    order: ListOrder,
     search_query: String,
     shown_search_query: Option<String>,
     offset: f32,
@@ -1778,6 +1783,8 @@ impl ConversationScroll {
         Self {
             scroll_id,
             folder: mailbox.folder().clone(),
+            filter: mailbox.filter(),
+            order: mailbox.order(),
             search_query: mailbox.search_query().to_owned(),
             shown_search_query: mailbox.shown_search_query().map(str::to_owned),
             offset,
@@ -1803,9 +1810,13 @@ impl ConversationScroll {
         }
     }
 
+    /// Whether `mailbox` lists what the offset was taken in: the same folder,
+    /// filtered and ordered the same, and the same search.
     fn same_view(&self, mailbox: &Mailbox, scroll_id: egui::Id) -> bool {
         self.scroll_id == scroll_id
             && &self.folder == mailbox.folder()
+            && self.filter == mailbox.filter()
+            && self.order == mailbox.order()
             && self.search_query == mailbox.search_query()
             && self.shown_search_query.as_deref() == mailbox.shown_search_query()
     }
@@ -2416,6 +2427,17 @@ fn format_time(timestamp: i64, now: &ZonedDateTime) -> String {
         "%Y-%m-%d"
     };
     time.strftime(format).to_string()
+}
+
+/// The search field's editor: one for every session in the window.
+const SEARCH_FIELD: &str = "mail-search";
+
+/// Drops the search field's editor memory, whose undo history holds what was
+/// searched for, so that it reaches no session after the one that closed.
+pub(super) fn forget_search(context: &egui::Context) {
+    context.data_mut(|data| {
+        data.remove::<egui::text_edit::TextEditState>(egui::Id::new(SEARCH_FIELD));
+    });
 }
 
 #[cfg(test)]

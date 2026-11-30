@@ -4,11 +4,11 @@
 Mailbox and reading	mailbox reader labels html search
 Writing and sending	compose send drafts mailto
 Attachments	attachments downloads
-Sign-in and accounts	auth login session
+Sign-in and accounts	auth login session accounts
 Notifications	notifications
 Desktop app	app ui settings shortcuts demo
-Command line	cli
-Mail engine, in both apps	core mail proton
+Command line	cli tui
+Mail engine, in both apps	core mail proton transport
 Installation and platforms	packaging windows macos linux
 # Work that users do not see. Its commits go to Maintenance whatever their type.
 internal	ci build release test tests deps workspace git rust dev readme security

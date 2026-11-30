@@ -11,6 +11,7 @@ use crate::model::{Conversation, MimeType};
 use crate::transport::Doer;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use jiff::civil::Date;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Keep conversation reads responsive without flooding Proton or buffering many bodies.
@@ -165,7 +166,14 @@ fn looks_like_id(reference: &str) -> bool {
 /// of several parts, such as text, an image and more text, is all of them.
 /// It is parsed from its bytes, so each part is decoded in its own charset.
 /// The attachments inside it come along, as [`mime_attachments`] names them.
+///
+/// A body with no HTML part is text, and stays as it was written. The parser
+/// also lists a text part in the HTML version where no HTML part stands in
+/// for it, and would hand it over as HTML with `&` as it was: a link's
+/// `&section=2` would then read `§ion=2`.
 fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
+    use mail_parser::PartType;
+
     let Some(msg) = mail_parser::MessageParser::default().parse(raw) else {
         return (
             String::from_utf8_lossy(raw).into_owned(),
@@ -173,11 +181,23 @@ fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
             Vec::new(),
         );
     };
-    let attachments = mime_attachments(&msg);
-    let html: Vec<_> = (0..msg.html_body_count())
-        .filter_map(|part| msg.body_html(part))
-        .collect();
-    if !html.is_empty() {
+    let attachments = mime_attachments(raw, &msg);
+    let parts: Vec<_> = msg.html_bodies().collect();
+    if parts
+        .iter()
+        .any(|part| matches!(part.body, PartType::Html(_)))
+    {
+        let html: Vec<_> = parts
+            .iter()
+            .filter_map(|part| match &part.body {
+                PartType::Html(html) => Some(html.to_string()),
+                // Text beside an HTML part, as before or after an image.
+                PartType::Text(text) => Some(
+                    crate::html::escape_text(&text.replace("\r\n", "\n")).replace('\n', "<br>"),
+                ),
+                _ => None,
+            })
+            .collect();
         return (
             html.join("\n"),
             MimeType::Html.as_str().to_string(),
@@ -204,14 +224,14 @@ fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
 /// The attachments inside a PGP/MIME body, which Proton cannot see, named by
 /// their position in it: `mime-1`, `mime-2` and on. They have no key packets
 /// or signature of their own; the body's signature covers them.
-fn mime_attachments(msg: &mail_parser::Message) -> Vec<Attachment> {
+fn mime_attachments(raw: &[u8], msg: &mail_parser::Message) -> Vec<Attachment> {
     use mail_parser::MimeHeaders as _;
     msg.attachments()
         .enumerate()
         .map(|(index, part)| Attachment {
             id: super::attachments::mime_attachment_id(index + 1),
             name: mime_attachment_name(part, index + 1),
-            size: part.contents().len() as u64,
+            size: part_bytes(raw, part).len() as u64,
             mime_type: part.content_type().map(|kind| match kind.subtype() {
                 Some(subtype) => format!("{}/{subtype}", kind.ctype()),
                 None => kind.ctype().to_owned(),
@@ -236,7 +256,7 @@ fn mime_attachment_parts(raw: &[u8]) -> Vec<Vec<u8>> {
         .parse(raw)
         .map_or_else(Vec::new, |msg| {
             msg.attachments()
-                .map(|part| part.contents().to_vec())
+                .map(|part| part_bytes(raw, part).into_owned())
                 .collect()
         })
 }
@@ -248,8 +268,30 @@ pub(super) fn mime_attachment(raw: &[u8], position: usize) -> Option<(String, Ve
     let part = msg.attachment(u32::try_from(position.checked_sub(1)?).ok()?)?;
     Some((
         mime_attachment_name(part, position),
-        part.contents().to_vec(),
+        part_bytes(raw, part).into_owned(),
     ))
+}
+
+/// The bytes of a part of the body `raw`, as its sender attached them. The
+/// parser keeps a part of text as text, read in its charset into UTF-8,
+/// which is no longer the file: a CSV in Latin-1 would be saved with other
+/// bytes, or with `U+FFFD` where it names no charset. Such a part is read
+/// again from the body, with only its transfer encoding undone.
+fn part_bytes<'a>(raw: &'a [u8], part: &'a mail_parser::MessagePart) -> Cow<'a, [u8]> {
+    use mail_parser::decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode};
+    use mail_parser::{Encoding, PartType};
+    let written = match part.body {
+        PartType::Text(_) | PartType::Html(_) => {
+            raw.get(part.raw_body_offset() as usize..part.raw_end_offset() as usize)
+        }
+        _ => None,
+    };
+    let decoded = written.and_then(|written| match part.encoding {
+        Encoding::None => Some(Cow::Borrowed(written)),
+        Encoding::Base64 => base64_decode(written).map(Cow::Owned),
+        Encoding::QuotedPrintable => quoted_printable_decode(written).map(Cow::Owned),
+    });
+    decoded.unwrap_or_else(|| Cow::Borrowed(part.contents()))
 }
 
 /// A part's file name, or one made from its position when it has none.

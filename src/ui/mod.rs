@@ -12,11 +12,11 @@ mod login;
 mod macos;
 mod mailbox;
 mod notifications;
+#[cfg(any(target_os = "linux", test))]
+mod portal;
 mod reader;
 #[cfg(feature = "readme-screenshots")]
 mod readme_screenshots;
-#[cfg(any(target_os = "linux", test))]
-mod reduced_motion;
 mod settings;
 #[cfg(target_os = "windows")]
 mod taskbar;
@@ -31,7 +31,7 @@ use eframe::egui;
 use crate::app::{App, AuthState, Effects, Key, KeyPress, Message, UiEffect};
 use crate::mail::Folder;
 use crate::runtime::Runtime;
-use crate::settings::{ComposePlacement, MIN_WINDOW_SIZE, Settings, Window};
+use crate::settings::{Appearance, ComposePlacement, MIN_WINDOW_SIZE, Settings, Window};
 use auto_refresh::AutoRefresh;
 
 /// Debounces settings writes while a window or divider is dragged.
@@ -356,6 +356,7 @@ impl DesktopApp {
         if self.app.mailbox().is_none() {
             self.ui.conversation_scroll = None;
             self.ui.compact_view = mailbox::CompactView::default();
+            mailbox::forget_search(context);
         }
         if submitted_or_cancelled
             || !matches!(
@@ -1099,7 +1100,7 @@ impl eframe::App for DesktopApp {
     fn logic(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
         self.runtime.attach(context);
         apply_appearance(context, self.app.settings());
-        theme::reduce_motion(context, system_reduces_motion());
+        theme::reduce_motion(context, system_reduces_motion(context));
         self.root_title_bar.keep(context);
         self.apply_zoom(context);
         theme::set_text_scale(context, self.app.settings().text_scale);
@@ -1327,10 +1328,26 @@ fn ctrl_alt_types(modifiers: egui::Modifiers) -> bool {
 
 fn apply_appearance(context: &egui::Context, settings: &Settings) {
     if settings.follow_system_appearance {
-        theme::follow_system(context, settings.appearance);
+        // Where winit tells no system mode, as on Linux, the look the
+        // desktop prefers comes before the scheme last chosen.
+        let fallback = desktop_appearance(context).unwrap_or(settings.appearance);
+        theme::follow_system(context, fallback);
     } else {
         theme::apply(context, settings.appearance);
     }
+}
+
+/// The look a Linux desktop prefers, which its settings portal tells and a
+/// thread of its own follows; winit tells none there.
+#[cfg(target_os = "linux")]
+fn desktop_appearance(context: &egui::Context) -> Option<Appearance> {
+    portal::color_scheme(context)
+}
+
+/// winit tells the system's own mode on the other systems.
+#[cfg(not(target_os = "linux"))]
+fn desktop_appearance(_context: &egui::Context) -> Option<Appearance> {
+    None
 }
 
 /// Asks Linux to mark `target` for attention when an activation may not
@@ -1358,7 +1375,7 @@ fn has_keyboard(input: &egui::InputState) -> bool {
 /// Visual effects. Read on every pass, which costs one call, so a change
 /// shows on the next frame.
 #[cfg(target_os = "windows")]
-fn system_reduces_motion() -> bool {
+fn system_reduces_motion(_context: &egui::Context) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -1378,19 +1395,19 @@ fn system_reduces_motion() -> bool {
 /// Whether macOS's "Reduce motion" is on, under Accessibility › Display.
 /// Read on every pass, as Windows' is, so a change shows on the next frame.
 #[cfg(target_os = "macos")]
-fn system_reduces_motion() -> bool {
+fn system_reduces_motion(_context: &egui::Context) -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 /// Whether a Linux desktop asks for less motion, which its settings portal
 /// tells and a thread of its own follows.
 #[cfg(target_os = "linux")]
-fn system_reduces_motion() -> bool {
-    reduced_motion::asked()
+fn system_reduces_motion(context: &egui::Context) -> bool {
+    portal::reduces_motion(context)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-fn system_reduces_motion() -> bool {
+fn system_reduces_motion(_context: &egui::Context) -> bool {
     false
 }
 

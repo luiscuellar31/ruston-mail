@@ -63,6 +63,75 @@ fn the_mailbox_keys_leave_a_draft_in_its_own_window_alone() {
 }
 
 #[test]
+fn the_mailbox_keys_act_on_the_reader_beside_a_draft_in_its_own_window() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::SetComposePlacement(ComposePlacement::Window));
+    let _ = app.update(Message::OpenCompose);
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, "Plans".into()));
+    open_conversation(&mut app, "demo-3");
+
+    let starred = |app: &App| {
+        app.mailbox()
+            .unwrap()
+            .conversations()
+            .iter()
+            .any(|row| row.id == "demo-3" && row.starred)
+    };
+    assert!(!starred(&app));
+    press(&mut app, Key::Character('*'));
+    assert!(starred(&app));
+    press(&mut app, Key::Character('a'));
+    assert!(!is_listed(&app, "demo-3"));
+    let _ = app.update(Message::UndoMove);
+    open_conversation(&mut app, "demo-3");
+    press(&mut app, Key::Delete);
+    assert!(!is_listed(&app, "demo-3"));
+    // The draft stays as it was written.
+    let draft = app.compose().unwrap();
+    assert_eq!(draft.sending(), Sending::Writing);
+    assert!(!draft.confirming_discard());
+}
+
+#[test]
+fn single_keys_turned_off_act_on_nothing_while_the_other_keys_do() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::SetSingleKeyShortcuts(false));
+    open_conversation(&mut app, "demo-3");
+
+    // Letters and symbols do nothing: no archive, no step, no search.
+    for typed in ['a', 't', 'j', '/', '?'] {
+        press(&mut app, Key::Character(typed));
+    }
+    let shift_r = KeyPress::with_shift(Key::Character('r'));
+    let _ = app.update(Message::KeyPressed(shift_r));
+    assert!(is_listed(&app, "demo-3"));
+    assert_eq!(
+        app.mailbox().unwrap().selected_conversation(),
+        Some("demo-3")
+    );
+    assert!(app.compose().is_none());
+    assert!(!app.showing_settings());
+
+    // The arrows, Delete and the Command or Ctrl keys still answer.
+    press(&mut app, Key::ArrowDown);
+    assert_eq!(
+        app.mailbox().unwrap().selected_conversation(),
+        Some("demo-4")
+    );
+    press(&mut app, Key::Delete);
+    assert!(!is_listed(&app, "demo-4"));
+    press_command(&mut app, Key::Character('n'));
+    assert!(app.compose().is_some());
+
+    // Turned on again, they answer.
+    let _ = app.update(Message::CloseCompose);
+    let _ = app.update(Message::SetSingleKeyShortcuts(true));
+    open_conversation(&mut app, "demo-5");
+    press(&mut app, Key::Character('a'));
+    assert!(!is_listed(&app, "demo-5"));
+}
+
+#[test]
 fn trash_shortcuts_move_selected_conversation() {
     let mut app = loaded_demo_app();
     open_conversation(&mut app, "demo-3");

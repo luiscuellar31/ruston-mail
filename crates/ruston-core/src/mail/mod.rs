@@ -20,7 +20,7 @@ pub use login::{LoginOptions, LoginPrompts, MailboxPasswordPrompt};
 
 use crate::api;
 use crate::cache::CacheIdentity;
-use crate::crypto::keys::KeyStore;
+use crate::crypto::keys::{AddressKeys, KeyStore};
 use crate::error::{Error, Result};
 use crate::model::enums::key_flag;
 use crate::session::ProfileStorage;
@@ -78,6 +78,9 @@ impl SenderKeyCache {
 pub struct Client {
     http: HttpClient,
     keys: KeyStore,
+    /// The name mail from each address goes out under, by address ID, as
+    /// its settings had it when the session opened: empty where none is set.
+    sender_names: HashMap<String, String>,
     /// Where the session it runs on is saved.
     storage: ProfileStorage,
     session_uid: String,
@@ -91,6 +94,14 @@ impl Client {
     }
     pub(crate) fn keys(&self) -> &KeyStore {
         &self.keys
+    }
+
+    /// The name mail from `address` goes out under, as Proton's own apps
+    /// send it: the display name the address's settings give it.
+    pub(crate) fn sender_name(&self, address: &AddressKeys) -> &str {
+        self.sender_names
+            .get(&address.address_id)
+            .map_or("", String::as_str)
     }
 
     /// The email of the account's primary address, which new mail is sent

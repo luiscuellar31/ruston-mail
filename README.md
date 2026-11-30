@@ -38,8 +38,8 @@ rough edges.
   move, star, or mark them read together.
 - **Staying informed:** notifications for new mail, and an unread count on the
   app's icon.
-- **Making it yours:** a light or dark look, or your system's on macOS and
-  Windows, interface zoom, and keyboard shortcuts.
+- **Making it yours:** a light or dark look, or your system's, interface zoom,
+  and keyboard shortcuts.
 - **Private by default:** mail stays in memory, pictures from the web are never
   loaded, and links ask before they open. The app talks only to Proton, and to
   GitHub only if you turn on update checks.

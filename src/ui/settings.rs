@@ -130,7 +130,7 @@ fn page(
         SettingsSection::Appearance => appearance(ui, settings, messages),
         SettingsSection::General => general(ui, settings, notification_status),
         SettingsSection::Advanced => advanced(ui, settings),
-        SettingsSection::Keyboard => keyboard(ui),
+        SettingsSection::Keyboard => keyboard(ui, settings),
         SettingsSection::About => {
             about(ui, settings, messages, third_party_notices, update_status);
         }
@@ -381,19 +381,16 @@ fn general(
     });
 }
 
-/// Dark, light or, where the system tells which it is in, the system's own.
-/// Choosing a scheme stops following the system.
+/// Dark, light or the system's own. Choosing a scheme stops following the
+/// system.
 fn appearance_choice(ui: &mut egui::Ui, settings: &mut Settings) {
     ui.label("Theme");
-    // winit tells the system's mode on macOS and Windows, not on Linux.
-    let offer_system = !cfg!(target_os = "linux");
     ui.horizontal_wrapped(|ui| {
         // Following the system keeps the scheme last chosen, for where
         // the system tells none.
-        if offer_system
-            && ui
-                .selectable_label(settings.follow_system_appearance, "System")
-                .clicked()
+        if ui
+            .selectable_label(settings.follow_system_appearance, "System")
+            .clicked()
         {
             settings.follow_system_appearance = true;
         }
@@ -405,9 +402,7 @@ fn appearance_choice(ui: &mut egui::Ui, settings: &mut Settings) {
             }
         }
     });
-    if offer_system {
-        description(ui, "System follows your computer's light or dark mode.");
-    }
+    description(ui, "System follows your computer's light or dark mode.");
 }
 
 /// What the unread count on the app's icon is called on this system and what
@@ -468,11 +463,20 @@ fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
 }
 
 /// The keys the mailbox answers to.
-fn keyboard(ui: &mut egui::Ui) {
+fn keyboard(ui: &mut egui::Ui, settings: &mut Settings) {
     section(ui, title(SettingsSection::Keyboard), |ui| {
         description(
             ui,
             "A key a focused field takes never reaches the mailbox, so these stay out of the way while you type. The single keys are Proton Mail's own.",
+        );
+        ui.add_space(6.0);
+        ui.add(widgets::Checkbox::new(
+            &mut settings.single_key_shortcuts,
+            "Single-key shortcuts",
+        ));
+        description(
+            ui,
+            "Letters and symbols act on mail, such as A to archive or / to search. Off, only the keys held with Command or Ctrl, the arrows, Enter, Delete and Escape do.",
         );
         ui.add_space(6.0);
         let width = keys_width(ui);
@@ -662,6 +666,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.check_for_updates != current.check_for_updates {
         messages.push(Message::SetCheckForUpdates(draft.check_for_updates));
+    }
+    if draft.single_key_shortcuts != current.single_key_shortcuts {
+        messages.push(Message::SetSingleKeyShortcuts(draft.single_key_shortcuts));
     }
     messages
 }

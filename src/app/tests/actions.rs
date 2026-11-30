@@ -312,3 +312,36 @@ fn moving_only_conversation_closes_reader_cleanly() {
     assert!(mailbox.reader().is_none());
     assert_eq!(mailbox.selected_conversation(), None);
 }
+
+#[test]
+fn a_label_given_in_the_demo_reader_shows_there() {
+    let mut app = loaded_demo_app();
+    deliver_folders(&mut app, Ok(demo::own_places().folders));
+    let label = app
+        .folders()
+        .iter()
+        .find(|place| place.kind() == Some(crate::mail::CustomKind::Label))
+        .cloned()
+        .expect("the demo account has labels");
+    open_conversation(&mut app, "demo-3");
+    let carried = |app: &App| {
+        let reader = app.mailbox().unwrap().reader().unwrap();
+        reader
+            .detail()
+            .labels
+            .iter()
+            .any(|id| Some(id.as_str()) == label.custom_id())
+    };
+    let before = carried(&app);
+    let _ = app.update(Message::ApplyAction(MailAction::SetLabel {
+        label: label.clone(),
+        on: !before,
+    }));
+    assert_eq!(carried(&app), !before);
+    let row = app.mailbox().unwrap().selected_summary().unwrap();
+    let on_row = row
+        .labels
+        .iter()
+        .any(|id| Some(id.as_str()) == label.custom_id());
+    assert_eq!(on_row, !before);
+}

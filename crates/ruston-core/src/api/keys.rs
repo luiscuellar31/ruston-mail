@@ -6,6 +6,7 @@ use crate::error::Result;
 use crate::transport::{Doer, Request};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 struct SaltsResp {
@@ -22,7 +23,17 @@ struct UserResp {
 #[derive(Deserialize)]
 struct AddressesResp {
     #[serde(rename = "Addresses", default)]
-    addresses: Vec<Address>,
+    addresses: Vec<ListedAddress>,
+}
+
+/// An address as Proton lists it, with the name mail from it goes out
+/// under, which [`Address`] leaves out.
+#[derive(Deserialize)]
+struct ListedAddress {
+    #[serde(flatten)]
+    address: Address,
+    #[serde(rename = "DisplayName", default)]
+    display_name: String,
 }
 
 /// One of a recipient's public keys, as `/core/v4/keys/all` lists them.
@@ -93,8 +104,21 @@ pub async fn get_user<D: Doer>(d: &D) -> Result<User> {
 
 /// The account's addresses, with their address keys still locked.
 pub async fn get_addresses<D: Doer>(d: &D) -> Result<Vec<Address>> {
+    Ok(get_addresses_and_names(d).await?.0)
+}
+
+/// [`get_addresses`], with the display name each address sends under, by
+/// address ID: empty where none is set.
+pub(crate) async fn get_addresses_and_names<D: Doer>(
+    d: &D,
+) -> Result<(Vec<Address>, HashMap<String, String>)> {
     let AddressesResp { addresses } = d.decode(Request::get("/core/v4/addresses")).await?;
-    Ok(addresses)
+    let names = addresses
+        .iter()
+        .map(|listed| (listed.address.id.clone(), listed.display_name.clone()))
+        .collect();
+    let addresses = addresses.into_iter().map(|listed| listed.address).collect();
+    Ok((addresses, names))
 }
 
 /// An SRP modulus Proton hands out, from which a verifier is made.
@@ -188,6 +212,37 @@ mod tests {
     /// The name of the key mail would be encrypted to, among `keys`.
     fn picked(keys: &[ApiPublicKey]) -> Option<&str> {
         pick_encryption_key(keys).map(|key| key.public_key.as_str())
+    }
+
+    #[test]
+    fn an_address_comes_with_the_name_it_sends_under() {
+        let response: AddressesResp = serde_json::from_value(serde_json::json!({
+            "Addresses": [
+                {"ID": "a1", "Email": "me@proton.me", "DisplayName": "Me Myself", "Order": 1},
+                {"ID": "a2", "Email": "alias@proton.me", "Send": 0}
+            ]
+        }))
+        .unwrap();
+        let listed: Vec<(&str, &str, u8, &str)> = response
+            .addresses
+            .iter()
+            .map(|listed| {
+                let address = &listed.address;
+                (
+                    address.id.as_str(),
+                    address.email.as_str(),
+                    address.send,
+                    listed.display_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("a1", "me@proton.me", 1, "Me Myself"),
+                ("a2", "alias@proton.me", 0, "")
+            ]
+        );
     }
 
     #[test]

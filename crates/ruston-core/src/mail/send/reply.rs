@@ -1,6 +1,7 @@
 //! Answering a message: whom a reply goes to, the subjects of replies and
 //! forwards, the quote under them and the attachments a forward carries.
 
+use super::attachments::HeldFile;
 use crate::crypto;
 use crate::crypto::keys::{AddressKeys, KeyStore};
 use crate::error::Result;
@@ -38,37 +39,44 @@ pub fn reply_recipients(
     reply_tos: &[Recipient],
     own: &[String],
 ) -> ReplyRecipients {
-    let not_own = |address: &String| {
-        !own.iter()
-            .any(|mine| mine.trim().eq_ignore_ascii_case(address.trim()))
-    };
+    let not_own = |address: &String| !names(own, address);
     // Answering mail the account sent continues with the people it went to;
     // its sender and Reply-To are the account itself.
     if sent_by_account(meta) {
-        return ReplyRecipients {
-            to: meta.to_list.iter().map(|r| r.address.clone()).collect(),
-            cc: meta
-                .cc_list
-                .iter()
-                .map(|r| r.address.clone())
-                .filter(not_own)
-                .collect(),
-        };
+        let to: Vec<String> = meta.to_list.iter().map(|r| r.address.clone()).collect();
+        let cc = meta
+            .cc_list
+            .iter()
+            .map(|r| r.address.clone())
+            .filter(not_own)
+            .filter(|address| !names(&to, address))
+            .collect();
+        return ReplyRecipients { to, cc };
     }
 
-    let to = if reply_tos.is_empty() {
+    let to: Vec<String> = if reply_tos.is_empty() {
         vec![meta.sender.address.clone()]
     } else {
         reply_tos.iter().map(|r| r.address.clone()).collect()
     };
+    // A list that asks for replies to itself, or a sender who also wrote to
+    // themself, is in To already.
     let cc = meta
         .to_list
         .iter()
         .chain(&meta.cc_list)
         .map(|r| r.address.clone())
         .filter(not_own)
+        .filter(|address| !names(&to, address))
         .collect();
     ReplyRecipients { to, cc }
+}
+
+/// Whether `addresses` names `address`, compared without case.
+fn names(addresses: &[String], address: &str) -> bool {
+    addresses
+        .iter()
+        .any(|named| named.trim().eq_ignore_ascii_case(address.trim()))
 }
 
 /// Whether the message's Reply-To sends replies somewhere other than its
@@ -93,10 +101,13 @@ pub(super) struct Answering<'a> {
 }
 
 /// Attachments a forward carries from the original: each one's ID and key
-/// packets, which the keys of the address the original reached open.
+/// packets, which the keys of the address the original reached open, and
+/// the files inside a PGP/MIME original, which Proton cannot see and so
+/// cannot copy into the draft: they are uploaded to it anew.
 pub(super) struct Carried {
     pub(super) address_id: String,
     pub(super) key_packets: Vec<(String, String)>,
+    pub(super) inside: Vec<HeldFile>,
 }
 
 impl Carried {

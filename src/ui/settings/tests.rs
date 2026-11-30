@@ -249,6 +249,39 @@ fn about_offers_no_notices_the_app_did_not_come_with() {
 }
 
 #[test]
+fn keyboard_turns_the_single_keys_off_in_the_copy_the_page_edits() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut settings = Settings::default();
+    let mut draw = |events| {
+        context.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| keyboard(ui, &mut settings),
+        )
+    };
+    draw(Vec::new()).drop_without_applying_deltas();
+    let output = draw(Vec::new());
+    let checkbox = text_rect(&output.shapes, "Single-key shortcuts");
+    output.drop_without_applying_deltas();
+    for pressed in [true, false] {
+        draw(vec![
+            egui::Event::PointerMoved(checkbox.center()),
+            egui::Event::PointerButton {
+                pos: checkbox.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ])
+        .drop_without_applying_deltas();
+    }
+    assert!(!settings.single_key_shortcuts);
+}
+
+#[test]
 fn about_offers_to_check_for_updates_and_says_what_the_last_check_found() {
     let newer = crate::releases::Version::parse("999.0.0").unwrap();
     let lines = [
@@ -413,8 +446,14 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.show_inline_images = false;
     draft.check_for_updates = true;
     draft.notice_seconds = 8;
+    draft.single_key_shortcuts = false;
     let changes = preference_changes(&current, &draft);
-    assert_eq!(changes.len(), 16);
+    assert_eq!(changes.len(), 17);
+    assert!(
+        changes
+            .iter()
+            .any(|message| matches!(message, Message::SetSingleKeyShortcuts(false)))
+    );
     assert!(
         changes
             .iter()
@@ -507,6 +546,14 @@ fn following_the_system_and_choosing_a_scheme_again_reach_apply() {
             Message::SetFollowSystemAppearance(true)
         ]
     ));
+}
+
+#[test]
+fn the_theme_offers_the_system_s_and_both_schemes_on_every_system() {
+    let shapes = drawn(SettingsSection::Appearance);
+    for label in ["System", "Dark", "Light"] {
+        assert!(visible_text_rect(&shapes, label).is_some(), "{label}");
+    }
 }
 
 #[test]

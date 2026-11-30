@@ -88,6 +88,15 @@ impl App {
     /// Lists only the open folder's conversations that `filter` shows, or all
     /// of them again.
     pub(super) fn show_only(&mut self, filter: ListFilter) -> Effects {
+        if self
+            .mailbox
+            .as_ref()
+            .is_some_and(|mailbox| mailbox.filter() != filter)
+        {
+            // What inspections would say of the rows listed is not wanted
+            // by another listing.
+            self.inspections.cancel();
+        }
         let request = self.next_request();
         let page = self
             .active_mailbox()
@@ -97,6 +106,13 @@ impl App {
 
     /// Lists the open folder's conversations in `order`.
     pub(super) fn sort_by(&mut self, order: ListOrder) -> Effects {
+        if self
+            .mailbox
+            .as_ref()
+            .is_some_and(|mailbox| mailbox.order() != order)
+        {
+            self.inspections.cancel();
+        }
         let request = self.next_request();
         let page = self
             .active_mailbox()

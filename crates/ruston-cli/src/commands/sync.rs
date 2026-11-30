@@ -5,7 +5,6 @@ use crate::cli::Ctx;
 use crate::render;
 use crate::terminal;
 use ruston_core::{Client, Result, SyncReport};
-use serde_json::json;
 
 /// Brings the local cache up to date with Proton's event stream, then, with
 /// `backfill`, caches up to `max_pages` pages of that folder too.
@@ -28,15 +27,9 @@ pub async fn run(
         None => 0,
     };
     if ctx.json {
-        render::json_out(&json!({
-            "initialized": report.initialized,
-            "created": report.created,
-            "updated": report.updated,
-            "deleted": report.deleted,
-            "event_id": report.event_id,
-            "rebuilt": report.rebuilt,
-            "backfilled": backfilled,
-        }));
+        let mut reported = render::sync_report_json(&report);
+        reported["backfilled"] = backfilled.into();
+        render::json_out(&reported);
     } else {
         for line in summary(&report, backfilled) {
             terminal::println!("{line}");
