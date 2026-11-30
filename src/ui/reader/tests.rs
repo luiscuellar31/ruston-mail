@@ -482,6 +482,47 @@ fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
 }
 
 #[test]
+fn a_table_of_data_keeps_each_cells_text_on_one_line() {
+    // Cells wider than the least a grid gives a column, as an order's are.
+    let body = ruston_core::html::rich::parse(
+        "<table><tr><td>Model&nbsp;#:</td><td>ZX-4471-B</td></tr>\
+         <tr><td>Qty:</td><td>1</td></tr></table>",
+    );
+    let table = body.blocks[0].clone();
+    assert!(matches!(table.kind, BlockKind::Table(_)));
+    let context = egui::Context::default();
+    theme::install(&context);
+    // A grid settles its columns over a frame or two.
+    for frame in 0..3 {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(600.0);
+            block(
+                ui,
+                &table,
+                no_pictures(),
+                Reading::default(),
+                &mut Vec::new(),
+            );
+        });
+        let lines: Vec<(String, usize)> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.galley.rows.len()))
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(lines.len(), 4, "frame {frame}: every cell is drawn");
+        for (text, rows) in lines {
+            assert_eq!(rows, 1, "frame {frame}: {text:?} keeps to one line");
+        }
+    }
+}
+
+#[test]
 fn columns_sit_side_by_side_where_they_fit_and_stack_where_they_do_not() {
     let body = ruston_core::html::rich::parse(
         "<table><tr><td><p style='margin:0'>Check-in</p><p style='margin:0'>Thu, Dec 4</p></td>\

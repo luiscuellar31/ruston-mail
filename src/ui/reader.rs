@@ -2355,7 +2355,9 @@ fn rich_spans(
             let response = ui.add(egui::Link::new(job));
             follow_link(response, link, messages);
         } else {
-            ui.add(egui::Label::new(job).selectable(true).wrap());
+            // It wraps where the line it is in wraps; a table's cell keeps it
+            // whole, as a grid gives an unknown column the least it can.
+            ui.add(egui::Label::new(job).selectable(true));
         }
     }
 }
