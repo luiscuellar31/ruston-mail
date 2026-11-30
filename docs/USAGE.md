@@ -119,8 +119,9 @@ periodic, best-effort detection rather than push delivery; large bursts,
 backdated messages, or mail already read elsewhere can be omitted.
 
 Notifications use the Linux desktop notification service, Windows native
-toasts under Ruston's identity, and UserNotifications on macOS. Use the installed
-macOS `.app` bundle and allow the system permission prompt. Settings shows the
+toasts under Ruston's identity, and UserNotifications on macOS. On macOS, run
+Ruston Mail.app from the Applications folder and allow the system permission
+prompt; anywhere else, macOS can refuse that permission without asking. Settings shows the
 permission/service status. System notification preferences and Do Not Disturb
 still determine presentation; macOS normally suppresses banners while Ruston
 is in the foreground. A new notification replaces the previous one, and

@@ -21,11 +21,12 @@ const MAX_SENDER_CHARS: usize = 160;
 /// The most characters of a subject a notification shows.
 const MAX_SUBJECT_CHARS: usize = 240;
 
-/// Why notifications cannot be shown here: macOS sends them only from the
-/// installed app.
+/// Why notifications cannot be shown here: macOS sends them only for the app
+/// bundle, and outside the Applications folder it refuses an ad-hoc signed
+/// one their permission, without asking.
 #[cfg(target_os = "macos")]
-const UNAVAILABLE: &str =
-    "Notifications need the installed Ruston Mail.app and an available system service.";
+const UNAVAILABLE: &str = "Notifications need Ruston Mail.app in the Applications folder and \
+                           an available system service.";
 /// Why notifications cannot be shown here.
 #[cfg(not(target_os = "macos"))]
 const UNAVAILABLE: &str =
