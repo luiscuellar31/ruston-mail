@@ -882,7 +882,10 @@ operations stay on a blocking worker. macOS uses UserNotifications authorization
 only with the matching `.app` bundle; it rereads authorization for each arrival
 and submits local notifications through completion blocks, under one
 identifier, so a new one replaces the last, and when notifications stop for an
-account it removes what it delivered from Notification Center. Native errors
+account it removes what it delivered from Notification Center. With the first
+authorization request it sets the notification center's delegate, which
+answers a click by restoring and focusing the mailbox window, as on Windows;
+the center holds it weakly, so it stays for the life of the process. Native errors
 update status without interrupting mail operations. Already delivered OS
 notifications are outside pending-work cancellation. Demo mode never requests OS authorization
 or delivers notifications.

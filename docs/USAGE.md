@@ -126,8 +126,8 @@ still determine presentation; macOS normally suppresses banners while Ruston
 is in the foreground. A new notification replaces the previous one, and
 signing out or turning notifications off takes Ruston's away.
 On Windows, Ruston creates a per-user Start menu shortcut if needed. Clicking a
-transient toast while Ruston is running restores and focuses the mailbox
-window.
+transient toast on Windows, or a notification on macOS, while Ruston is running
+restores and focuses the mailbox window.
 
 Typing in the search field narrows the conversations already loaded, and the
 open conversation stays open even when it no longer matches. Press `Enter` to

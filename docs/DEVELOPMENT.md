@@ -321,8 +321,10 @@ harmless messages; the demo deliberately sends no notifications.
   in-memory activation handler; reopening the app through notification history
   after exit is not implemented. Test current Windows 10/11 and system blocking.
 - On macOS, build the `.app` bundle and verify allow/deny authorization, a later
-  change through System Settings, and delivery without focus. A bare `cargo run`
-  executable must report unavailable without invoking UserNotifications.
+  change through System Settings, and delivery without focus. Minimize the
+  mailbox and verify clicking a notification restores/focuses it while running.
+  A bare `cargo run` executable must report unavailable without invoking
+  UserNotifications.
 - Establish a silent first snapshot; then receive a new message while reading
   another elsewhere, leaving the unread count unchanged. It should still
   notify. Mark an old message unread and verify it does not notify. Check a
