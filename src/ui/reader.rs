@@ -2293,6 +2293,16 @@ fn rich_line(
             .iter()
             .filter(|span| !span.hidden || reading.show_hidden_text)
             .collect();
+        // Each line a break ends is centered on its own, as in a browser.
+        if shown.iter().any(|span| span.text.contains('\n')) {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for line in broken_lines(&shown) {
+                    rich_line(ui, &line, heading, true, reading, messages);
+                }
+            });
+            return;
+        }
         let text: f32 = shown
             .iter()
             .map(|span| {
@@ -2319,6 +2329,36 @@ fn rich_line(
         }
     }
     ui.horizontal_wrapped(|ui| rich_spans(ui, spans, heading, reading, messages));
+}
+
+/// The lines `spans` make, split where a line break ends one; an empty line
+/// keeps a space, so it is as tall as the others.
+fn broken_lines(spans: &[&RichSpan]) -> Vec<Vec<RichSpan>> {
+    let mut lines = vec![Vec::new()];
+    for span in spans {
+        for (index, piece) in span.text.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut()
+                && !piece.is_empty()
+            {
+                line.push(RichSpan {
+                    text: piece.to_owned(),
+                    ..(*span).clone()
+                });
+            }
+        }
+    }
+    for line in &mut lines {
+        if line.is_empty() {
+            line.push(RichSpan {
+                text: " ".to_owned(),
+                ..RichSpan::default()
+            });
+        }
+    }
+    lines
 }
 
 fn rich_spans(

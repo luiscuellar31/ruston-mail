@@ -433,6 +433,64 @@ fn the_senders_style_counts_unless_settings_leave_it_out() {
 }
 
 #[test]
+fn each_line_of_a_centered_block_is_centered_on_its_own() {
+    // A footer's lines, a link after a line break, as `<br>` sets them.
+    let centered = RichBlock {
+        kind: BlockKind::Paragraph(vec![
+            RichSpan {
+                text: "Care plan for two years\n".into(),
+                ..RichSpan::default()
+            },
+            RichSpan {
+                text: "Learn more".into(),
+                link: Some("https://example.com/".into()),
+                ..RichSpan::default()
+            },
+        ]),
+        quote_depth: 0,
+        hidden: false,
+        centered: true,
+        joined: false,
+    };
+    let context = egui::Context::default();
+    theme::install(&context);
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(600.0);
+        block(
+            ui,
+            &centered,
+            no_pictures(),
+            Reading::default(),
+            &mut Vec::new(),
+        );
+    });
+    // Where the first line of the text that starts with `word` is drawn.
+    let line = |word: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(word) => {
+                    Some(text.galley.rows[0].rect().translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("the line is drawn")
+    };
+    let (first, link) = (line("Care plan"), line("Learn more"));
+    output.drop_without_applying_deltas();
+    assert!(
+        link.top() >= first.bottom() - 1.0,
+        "the link starts the next line: {first:?} {link:?}"
+    );
+    assert!(
+        (first.center().x - link.center().x).abs() < 1.0,
+        "both lines are centered: {first:?} {link:?}"
+    );
+    assert!(first.left() > 100.0, "a short line is centered: {first:?}");
+}
+
+#[test]
 fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
     let body = ruston_core::html::rich::parse(
         "<table><tr><th>Item</th><th>Price</th></tr>\

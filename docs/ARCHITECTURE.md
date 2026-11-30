@@ -752,7 +752,8 @@ follow one another. The reader sets them side by side with egui's `columns`
 where each gets 150 points, else one under the other; plain text and the CLI
 write them one after the other. The
 reader counts them unless **Use the sender's text styles** is off
-(`Reading::sender_text_styles`), centering a line that fits on one; the CLI
+(`Reading::sender_text_styles`), centering a line that fits on one, and each
+line a line break ends on its own; the CLI
 always writes them as Markdown markers. The same stack notes an element with a
 background of its own, `background-color` or a cell's `bgcolor`, white aside:
 when it ends having held nothing but one link of at most 60 characters, the

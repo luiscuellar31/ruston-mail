@@ -218,7 +218,8 @@ checkout, stay side by side where the reader is wide enough and one under the
 other where it is not; the command line writes them one after the other. Bold,
 italic, struck-through and centered text count whether the sender marked them
 with tags, with `align`, or set them with styles, as newsletters often do; a short centered
-line is centered, a longer one starts at the left. As in a browser, a `center`
+line is centered, a longer one starts at the left, and each line a line break
+ends is centered on its own. As in a browser, a `center`
 element or an `align` around a table set across the page centers the table, not
 its text. A link the sender drew as a
 button, alone on a background of its own, is a button, and still asks where it
