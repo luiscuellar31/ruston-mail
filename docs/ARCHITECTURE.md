@@ -714,7 +714,11 @@ element of the same name within the hidden one does not end it. It also keeps
 `font-weight`, `font-style`, `text-decoration` and `text-align`: the parser
 follows them, `center` elements and the `align` of a paragraph, a heading, a
 cell or a row, through a bounded stack of styled elements, as a browser lets them apply within, and records them on each run's
-`SenderStyle` and each block's `centered`, apart from what tags did.
+`SenderStyle` and each block's `centered`, apart from what tags did. As
+WebKit and Blink do, a table set across the page (`width="100%"`; the
+sanitizer keeps a table's `width` for this) drops the centering a
+`center` element, an `align` or `-webkit-center` gives what holds it, while a
+style's `text-align: center` still reaches its cells.
 Margins, padding and borders it rewrites first, in
 [`html/spacing.rs`](../crates/ruston-core/src/html/spacing.rs), through
 ammonia's `attribute_filter`, which runs before its property filter. Read

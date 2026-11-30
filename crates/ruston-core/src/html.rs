@@ -74,8 +74,10 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_tag_attributes("h4", &["align"])
         .add_tag_attributes("h5", &["align"])
         .add_tag_attributes("h6", &["align"])
-        // The background of a cell is what draws a link as a button.
-        .add_tag_attributes("table", &["bgcolor"])
+        // The background of a cell is what draws a link as a button, and a
+        // table set across the page does not center its text as `center`
+        // and `align` around it would.
+        .add_tag_attributes("table", &["bgcolor", "width"])
         .add_tag_attributes("td", &["bgcolor"])
         .add_tag_attributes("th", &["bgcolor"])
         // A link may lead to the web or to an address, and nowhere else. Every

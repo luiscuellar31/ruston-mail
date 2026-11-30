@@ -321,6 +321,9 @@ struct StyleFrame {
     /// A line through text goes through all of it, whatever lies within.
     struck: bool,
     centered: Option<bool>,
+    /// Whether that came from a `center` element, an `align` or
+    /// `-webkit-center`, which a table set across the page keeps none of.
+    loose: bool,
     /// Whether it has a background of its own, as a button does.
     background: bool,
     /// How many blocks, and runs of the block being read, came before it.
@@ -330,19 +333,29 @@ struct StyleFrame {
 impl StyleFrame {
     /// What `tag`'s style, its `align` or its being `center` says of the
     /// text within it, if anything. A table's `align` places the table, not
-    /// its text, and the style has the last word.
-    fn of(name: &str, tag: &Tag) -> Option<Self> {
+    /// its text, and the style has the last word. Browsers center a table
+    /// that `center` or an `align` holds, not its text, so one set across
+    /// the page drops that centering when `loosely_centered` says it holds.
+    fn of(name: &str, tag: &Tag, loosely_centered: bool) -> Option<Self> {
+        let align = attribute(tag, "align").filter(|_| name != "table");
+        let across = name == "table"
+            && loosely_centered
+            && attribute(tag, "width").is_some_and(|width| width.trim() == "100%");
         let mut frame = Self {
             name: name.to_owned(),
             nested: 0,
             strong: None,
             emphasis: None,
             struck: false,
-            centered: (name == "center").then_some(true).or_else(|| {
-                attribute(tag, "align")
-                    .filter(|_| name != "table")
-                    .map(|align| align.trim().eq_ignore_ascii_case("center"))
-            }),
+            centered: (name == "center")
+                .then_some(true)
+                .or_else(|| across.then_some(false))
+                .or_else(|| {
+                    align
+                        .as_ref()
+                        .map(|align| align.trim().eq_ignore_ascii_case("center"))
+                }),
+            loose: name == "center" || align.is_some(),
             background: attribute(tag, "bgcolor")
                 .is_some_and(|color| colors(&color.to_ascii_lowercase())),
             start: (0, 0),
@@ -366,6 +379,7 @@ impl StyleFrame {
                 }
                 "text-align" => {
                     frame.centered = Some(matches!(value.as_str(), "center" | "-webkit-center"));
+                    frame.loose = value == "-webkit-center";
                 }
                 _ => {}
             }
@@ -710,7 +724,10 @@ impl Builder {
         if VOID_ELEMENTS.contains(&name) {
             return;
         }
-        match StyleFrame::of(name, tag).filter(|_| self.frames.len() < MAX_STYLE_DEPTH) {
+        let loosely_centered = self.loosely_centered();
+        match StyleFrame::of(name, tag, loosely_centered)
+            .filter(|_| self.frames.len() < MAX_STYLE_DEPTH)
+        {
             Some(mut frame) => {
                 frame.start = (self.blocks.len(), self.spans.len());
                 self.frames.push(frame);
@@ -1542,6 +1559,17 @@ impl Builder {
             .rev()
             .find_map(|frame| frame.centered)
             .unwrap_or(false)
+    }
+
+    /// Whether what centers what is read now is a `center` element, an
+    /// `align` or `-webkit-center`, the centering a table across the page
+    /// keeps none of.
+    fn loosely_centered(&self) -> bool {
+        self.frames
+            .iter()
+            .rev()
+            .find(|frame| frame.centered.is_some())
+            .is_some_and(|frame| frame.centered == Some(true) && frame.loose)
     }
 
     fn push_block(&mut self, kind: BlockKind, hidden: bool, centered: bool, joined: bool) {
