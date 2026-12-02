@@ -793,7 +793,10 @@ message asks for all its pictures as it opens, so they take
 turns, two fetched and decoded at once, and none starts after the first that
 does not fit. The pictures of the open conversation live in `App`, at most
 96 MiB decoded, and go with it; the reader keeps one texture for each and lets
-go of those `App` no longer has. The terminal shows none. The reader
+go of those `App` no longer has. Both keep them by message and then by
+attachment, as a saving file's row names its message too: a PGP/MIME body
+names its parts by their place in it, so two messages may each have a
+`mime-1`. The terminal shows none. The reader
 leaves it out, or draws it in grey with **Show text the sender hid**
 (`Reading::show_hidden_text`); the CLI, plain text and the search index always
 leave it out. A preformatted block has no runs to set text apart, so what the

@@ -2591,7 +2591,11 @@ fn a_failed_save_is_told_beside_its_own_file() {
     theme::install(&context);
     let saves = AttachmentSaves {
         saving: None,
-        failed: Some(("photo.jpg", crate::downloads::SaveError::Failed)),
+        failed: Some((
+            reader.detail().messages[0].id.as_str(),
+            "photo.jpg",
+            crate::downloads::SaveError::Failed,
+        )),
         images: None,
     };
     let output = context.run_ui(egui::RawInput::default(), |ui| {
@@ -2894,7 +2898,8 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     });
     let context = egui::Context::default();
     theme::install(&context);
-    let frame = |images: &HashMap<String, InlineImage>, reading: Reading| {
+    let frame = |images: &MessagePictures, reading: Reading| {
+        let images = HashMap::from([(message_id.clone(), images.clone())]);
         let mut messages = Vec::new();
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
@@ -2904,7 +2909,7 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
                 reader.preview_at(0),
                 &reader,
                 AttachmentSaves {
-                    images: Some(images),
+                    images: Some(&images),
                     ..AttachmentSaves::default()
                 },
                 reading,
@@ -2964,8 +2969,78 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     assert!(says(&shapes, "Image not loaded: Logo"));
     // The picture left with its conversation, and so does its texture, at
     // the window's next frame.
-    forget_textures(&context, &none);
+    forget_textures(&context, &HashMap::new());
     assert!(!has_texture());
+}
+
+#[test]
+fn a_part_of_the_same_id_in_another_message_is_that_message_s_own() {
+    // A PGP/MIME body names its parts by their place in it, so two such
+    // messages each have a `mime-1`.
+    let message = |id: &str| {
+        let mut message = header_message(Some("Alex Rivera"));
+        message.id = id.into();
+        message.body = MessageBody::Rich(ruston_core::html::rich::parse(
+            "<img src='cid:photo@example.com' alt='Photo'>",
+        ));
+        message.attachments = vec![MailAttachment {
+            id: "mime-1".into(),
+            name: "photo.png".into(),
+            size: 2_048,
+            inline: true,
+            content_id: Some("photo@example.com".into()),
+        }];
+        message
+    };
+    let reader = ConversationReader::new(ConversationDetail {
+        id: "conversation".into(),
+        subject: None,
+        labels: Vec::new(),
+        messages: vec![message("first"), message("second")],
+    });
+    // The first message's picture is here, and its part is being saved.
+    let images = HashMap::from([(
+        "first".to_owned(),
+        HashMap::from([(
+            "mime-1".to_owned(),
+            InlineImage::Shown(std::sync::Arc::new(crate::pictures::Picture {
+                size: [2, 2],
+                rgba: vec![255; 16],
+            })),
+        )]),
+    )]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut messages = Vec::new();
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(680.0);
+        message_card(
+            ui,
+            &reader.detail().messages[1],
+            reader.preview_at(1),
+            &reader,
+            AttachmentSaves {
+                saving: Some(("first", "mime-1")),
+                failed: None,
+                images: Some(&images),
+            },
+            Reading::default(),
+            &mut messages,
+        );
+    });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+
+    // The second message asks for its own picture rather than draw the
+    // first one's, and its file is not the one being saved.
+    assert!(
+        matches!(&messages[..], [Message::LoadInlineImage(message, attachment)]
+            if message == "second" && attachment == "mime-1"),
+        "{}",
+        messages.len()
+    );
+    assert!(visible_text_rect(&shapes, "Loading picture: Photo").is_some());
+    assert!(visible_text_rect(&shapes, "Saving…").is_none());
 }
 
 #[test]
@@ -2979,6 +3054,8 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
     context.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
+            .entry("message".into())
+            .or_default()
             .insert("logo".into(), (0, texture));
     });
     let kept = |context: &egui::Context| {
@@ -2988,7 +3065,10 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
         })
     };
 
-    let images = HashMap::from([("logo".to_owned(), InlineImage::Loading)]);
+    let images = HashMap::from([(
+        "message".to_owned(),
+        HashMap::from([("logo".to_owned(), InlineImage::Loading)]),
+    )]);
     forget_textures(&context, &images);
     assert_eq!(kept(&context), 1);
     // Nothing open, as after closing the reader or signing out.

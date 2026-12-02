@@ -59,6 +59,10 @@ impl Turns {
     }
 }
 
+/// The pictures of one message asked for so far, by the ID of the
+/// attachment each is.
+pub type MessagePictures = HashMap<String, InlineImage>;
+
 /// Where showing a picture stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InlineImage {
@@ -70,10 +74,25 @@ pub enum InlineImage {
 }
 
 impl App {
-    /// The pictures of the open conversation asked for so far, by the ID of
-    /// the attachment each is.
-    pub fn inline_images(&self) -> &HashMap<String, InlineImage> {
+    /// The pictures of the open conversation asked for so far, by message.
+    /// An attachment's ID alone could name another message's: a PGP/MIME
+    /// body names its parts by their place in it, so each has a `mime-1`.
+    pub fn inline_images(&self) -> &HashMap<String, MessagePictures> {
         &self.inline_images
+    }
+
+    /// Where showing the picture `attachment_id` of `message_id` stands.
+    fn inline_image(&self, message_id: &str, attachment_id: &str) -> Option<&InlineImage> {
+        self.inline_images
+            .get(message_id)
+            .and_then(|pictures| pictures.get(attachment_id))
+    }
+
+    fn set_inline_image(&mut self, message_id: &str, attachment_id: &str, image: InlineImage) {
+        self.inline_images
+            .entry(message_id.to_owned())
+            .or_default()
+            .insert(attachment_id.to_owned(), image);
     }
 
     /// Fetches the picture `attachment_id` of `message_id`, once, when
@@ -84,7 +103,7 @@ impl App {
         message_id: String,
         attachment_id: String,
     ) -> Effects {
-        let asked = self.inline_images.contains_key(&attachment_id);
+        let asked = self.inline_image(&message_id, &attachment_id).is_some();
         let known = self
             .mailbox
             .as_ref()
@@ -105,17 +124,15 @@ impl App {
         }
         // With no room left, one more is not fetched only to be dropped.
         if self.picture_turns.closed() {
-            self.inline_images
-                .insert(attachment_id, InlineImage::Unavailable);
+            self.set_inline_image(&message_id, &attachment_id, InlineImage::Unavailable);
             return Effects::none();
         }
         let Some(backend) = self.backend.clone() else {
             return Effects::none();
         };
-        self.inline_images
-            .insert(attachment_id.clone(), InlineImage::Loading);
+        self.set_inline_image(&message_id, &attachment_id, InlineImage::Loading);
         let epoch = self.session_epoch;
-        let id = attachment_id.clone();
+        let (message, attachment) = (message_id.clone(), attachment_id.clone());
         let turns = self.picture_turns.clone();
         Effects::perform(
             async move {
@@ -136,7 +153,7 @@ impl App {
                     })
                     .await
             },
-            move |picture| Message::InlineImageLoaded(epoch, id, picture),
+            move |picture| Message::InlineImageLoaded(epoch, message, attachment, picture),
         )
     }
 
@@ -161,17 +178,19 @@ impl App {
     pub(super) fn finish_inline_image(
         &mut self,
         epoch: SessionEpoch,
+        message_id: &str,
         attachment_id: &str,
         picture: Option<Arc<Picture>>,
     ) {
         if !self.is_current_session(epoch)
-            || self.inline_images.get(attachment_id) != Some(&InlineImage::Loading)
+            || self.inline_image(message_id, attachment_id) != Some(&InlineImage::Loading)
         {
             return;
         }
         let shown: usize = self
             .inline_images
             .values()
+            .flat_map(HashMap::values)
             .map(|image| match image {
                 InlineImage::Shown(picture) => picture.rgba.len(),
                 _ => 0,
@@ -188,7 +207,7 @@ impl App {
             }
             None => InlineImage::Unavailable,
         };
-        self.inline_images.insert(attachment_id.to_owned(), image);
+        self.set_inline_image(message_id, attachment_id, image);
     }
 }
 

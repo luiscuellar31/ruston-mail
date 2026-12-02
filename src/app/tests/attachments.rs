@@ -59,7 +59,7 @@ fn a_save_in_flight_does_not_outlive_the_session() {
         .unwrap()
         .request
         .clone();
-    assert_eq!(app.saving_attachment(), Some("file"));
+    assert_eq!(app.saving_attachment(), Some(("demo-0", "file")));
 
     let _ = app.update(Message::Logout);
     assert_eq!(app.saving_attachment(), None);
@@ -74,7 +74,7 @@ fn a_save_in_flight_does_not_outlive_the_session() {
         Ok(PathBuf::from("/tmp/x.pdf")),
     ));
     assert!(nothing_said_about_saves(&app));
-    assert_eq!(app.saving_attachment(), Some("new-file"));
+    assert_eq!(app.saving_attachment(), Some(("demo-1", "new-file")));
 }
 
 #[test]
@@ -97,7 +97,10 @@ fn a_sent_message_and_a_saved_file_are_confirmed_until_their_notice_goes() {
     // A failed save is kept for its own file instead.
     let _ = app.update(save("demo-0", "file"));
     deliver_attachment(&mut app, Err(SaveError::Failed));
-    assert_eq!(app.failed_save(), Some(("file", SaveError::Failed)));
+    assert_eq!(
+        app.failed_save(),
+        Some(("demo-0", "file", SaveError::Failed))
+    );
     assert_eq!(app.notice(), None);
 }
 
@@ -114,16 +117,16 @@ fn one_attachment_is_saved_at_a_time() {
 
     // A second press must not start a duplicate fetch.
     let _ = app.update(save("demo-0", "file"));
-    assert_eq!(app.saving_attachment(), Some("file"));
+    assert_eq!(app.saving_attachment(), Some(("demo-0", "file")));
 
     let _ = app.update(save("demo-0", "other"));
-    assert_eq!(app.saving_attachment(), Some("file"));
+    assert_eq!(app.saving_attachment(), Some(("demo-0", "file")));
 
     deliver_attachment(&mut app, Err(SaveError::NotFetched));
     assert_eq!(app.saving_attachment(), None);
     // Once the first one is done, the next press is free to go.
     let _ = app.update(save("demo-0", "other"));
-    assert_eq!(app.saving_attachment(), Some("other"));
+    assert_eq!(app.saving_attachment(), Some(("demo-0", "other")));
 }
 
 #[test]
@@ -164,7 +167,7 @@ fn cancelling_save_as_does_not_download_or_change_a_later_save() {
         ),
     ] {
         assert_eq!(app.update(stale).units(), 0, "{case}");
-        assert_eq!(app.saving_attachment(), Some("file"), "{case}");
+        assert_eq!(app.saving_attachment(), Some(("demo-0", "file")), "{case}");
         assert!(nothing_said_about_saves(&app), "{case}");
     }
 }
@@ -193,7 +196,10 @@ async fn chosen_destination_starts_one_download_and_failure_creates_no_file() {
     };
     let _ = app.update(task.await);
     assert!(app.saving_attachment().is_none());
-    assert_eq!(app.failed_save(), Some(("file", SaveError::NotFetched)));
+    assert_eq!(
+        app.failed_save(),
+        Some(("demo-0", "file", SaveError::NotFetched))
+    );
     assert!(
         !path.exists(),
         "failed downloads must not create the selected file"

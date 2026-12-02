@@ -42,20 +42,26 @@ pub(super) fn unsaved(error: MailboxError) -> SaveError {
 }
 
 impl App {
-    /// The attachment now being fetched, so its row can say so.
-    pub fn saving_attachment(&self) -> Option<&str> {
-        self.session
-            .saving_attachment
-            .as_ref()
-            .map(|save| save.request.attachment_id.as_str())
+    /// The attachment now being fetched, by its message's ID and its own,
+    /// so its row can say so.
+    pub fn saving_attachment(&self) -> Option<(&str, &str)> {
+        self.session.saving_attachment.as_ref().map(|save| {
+            (
+                save.request.message_id.as_str(),
+                save.request.attachment_id.as_str(),
+            )
+        })
     }
 
-    /// The attachment whose last save failed, by ID, and why.
-    pub fn failed_save(&self) -> Option<(&str, SaveError)> {
+    /// The attachment whose last save failed, by its message's ID and its
+    /// own, and why.
+    pub fn failed_save(&self) -> Option<(&str, &str, SaveError)> {
         self.session
             .failed_save
             .as_ref()
-            .map(|(attachment_id, error)| (attachment_id.as_str(), *error))
+            .map(|(message_id, attachment_id, error)| {
+                (message_id.as_str(), attachment_id.as_str(), *error)
+            })
     }
 
     /// Fetches an attachment and writes it off the UI thread.
@@ -182,7 +188,10 @@ impl App {
         if self.mailbox.is_some() {
             match outcome {
                 Ok(path) => self.session.notice = Some(Notice::Saved(path)),
-                Err(error) => self.session.failed_save = Some((request.attachment_id, error)),
+                Err(error) => {
+                    self.session.failed_save =
+                        Some((request.message_id, request.attachment_id, error));
+                }
             }
         }
     }
