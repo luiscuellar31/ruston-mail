@@ -769,6 +769,24 @@ fn move_destinations<'a>(
     inbox.then_some(&INBOX).into_iter().chain(folders).collect()
 }
 
+/// Where rows in `location` can go, as their menu offers it: the moves out of
+/// it and the places Move to lists. A drag onto the sidebar takes the same.
+pub(super) fn move_targets(
+    location: Option<&Folder>,
+    view: &Folder,
+    places: &[Folder],
+) -> Vec<Folder> {
+    moves(location)
+        .into_iter()
+        .map(|button| button.destination)
+        .chain(
+            move_destinations(location, view, places)
+                .into_iter()
+                .cloned(),
+        )
+        .collect()
+}
+
 fn move_menu(
     ui: &mut egui::Ui,
     destinations: &[&Folder],

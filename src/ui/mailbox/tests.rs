@@ -3802,6 +3802,132 @@ fn the_menu_of_rows_chosen_together_moves_all_into_a_folder_and_labels_none() {
     );
 }
 
+/// A drag of the main button from `from` to `to`: pressed at `from`, moved
+/// there in steps, held over `to` for a frame and let go there. What the last
+/// frame asked for, and what was drawn while the drag was held over `to`.
+fn drag(
+    frame: &mut impl FnMut(egui::RawInput) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>),
+    from: egui::Pos2,
+    to: egui::Pos2,
+) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let input = |events| egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    frame(input(vec![
+        egui::Event::PointerMoved(from),
+        button(from, true),
+    ]));
+    for step in 1..=8 {
+        let pos = from.lerp(to, step as f32 / 8.0);
+        frame(input(vec![egui::Event::PointerMoved(pos)]));
+    }
+    let (_, held) = frame(input(Vec::new()));
+    let (asked, _) = frame(input(vec![button(to, false)]));
+    (asked, held)
+}
+
+#[test]
+fn a_row_dragged_onto_a_folder_moves_there_as_its_menu_would() {
+    let app = rows_beside_the_accounts_places();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-4").expect("the second row");
+    let receipts = visible_text_rect(&shapes, "Receipts").expect("the account's folder");
+
+    let (asked, held) = drag(&mut frame, row.center(), receipts.center());
+
+    // The row goes on its own, without being opened, by the menu's way.
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::MoveTo(to))]
+                if id == "demo-4" && *to == Folder::custom("receipts", "Receipts")
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+    assert!(visible_text_rect(&held, "Move 1 conversation").is_some());
+    // Once let go, nothing is carried any more.
+    let (_, after) = frame(Default::default());
+    assert!(visible_text_rect(&after, "Move 1 conversation").is_none());
+}
+
+#[test]
+fn rows_chosen_together_go_together_and_only_where_their_menu_offers() {
+    let mut app = rows_beside_the_accounts_places();
+    let _ = app.update(Message::SelectThrough("demo-3".into()));
+    let _ = app.update(Message::SelectThrough("demo-4".into()));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row chosen");
+    let place = |name| visible_text_rect(&shapes, name).expect("a place of the sidebar");
+
+    let (asked, held) = drag(&mut frame, row.center(), place("Archive").center());
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyAction(crate::mail::MailAction::MoveTo(to))]
+                if *to == Folder::System(MailFolder::Archive)
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+    assert!(visible_text_rect(&held, "Move 2 conversations").is_some());
+
+    // Where they already are, a label, and Drafts take nothing.
+    for name in ["Inbox", "Work", "Drafts"] {
+        let (asked, _) = drag(&mut frame, row.center(), place(name).center());
+        assert!(asked.is_empty(), "{name} took {} messages", asked.len());
+    }
+}
+
+#[test]
+fn a_row_dragged_onto_the_folded_sidebar_moves_to_the_place_of_that_icon() {
+    let mut app = rows_beside_the_accounts_places();
+    let _ = app.update(Message::FoldSidebar(true));
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let (_, buttons) = accessible_frame(&context, &app, &mut state, size, None);
+    let archive = buttons
+        .iter()
+        .find(|(name, _, _)| name == "Archive")
+        .map(|(_, rect, _)| *rect)
+        .expect("the folded sidebar's Archive");
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-3").expect("the first row");
+
+    let (asked, _) = drag(&mut frame, row.center(), archive.center());
+
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::MoveTo(to))]
+                if id == "demo-3" && *to == Folder::System(MailFolder::Archive)
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+}
+
 #[test]
 fn an_offer_to_undo_a_move_of_several_rows_says_how_many() {
     let mut app = two_demo_rows();

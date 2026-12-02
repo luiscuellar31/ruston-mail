@@ -274,6 +274,15 @@ trackpad, for the same moves the reader offers it, **Move to…** among them,
 their lists beside the menu. They act on that conversation without opening it,
 so it is not marked read, and the open one stays open.
 
+You can also drag a conversation from the list onto a folder in the sidebar,
+or onto an icon of the folded sidebar, to move it there; a conversation chosen
+with others takes them all along. A folder outlines itself while the
+conversations can go there: the places their menu's moves offer, so not where
+they already are, Drafts, Sent, Starred or a label. Your own folders take a
+drag only while the sidebar is unfolded. `Esc`, or letting go anywhere else,
+moves nothing. The move can be undone as any other. With a touch screen,
+dragging the list scrolls it instead.
+
 To act on several conversations at once, choose them in the list: click one
 with `Cmd` (`Ctrl` on Linux and Windows) to add it to those chosen or take it
 out, click with `Shift` to choose every conversation from the last one clicked,

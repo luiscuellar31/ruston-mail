@@ -1,3 +1,5 @@
+mod dragging;
+
 use eframe::egui::AtomExt as _;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Sense, Stroke};
 use jiff::ZonedDateTime;
@@ -125,6 +127,7 @@ pub(super) fn show(
     };
 
     bottom_notice(&context, app, mailbox, state, Some(notice_place), messages);
+    dragging::show_dragged(&context);
     let conversations = conversations.map(|list| list.width());
 
     let stored = app.panels();
@@ -815,7 +818,9 @@ fn folder_button(
     // A label's icon has the label's color.
     let icon_color = (icon == theme::Icon::Label).then(|| label_color(look));
     let chosen = current == Some(&folder);
-    if place_button(ui, icon, icon_color, folder.name(), unread, chosen).clicked() {
+    let response = place_button(ui, icon, icon_color, folder.name(), unread, chosen);
+    dragging::drop_on(ui, &response, &folder, messages);
+    if response.clicked() {
         messages.push(Message::SelectFolder(folder));
     }
 }
@@ -1041,7 +1046,9 @@ fn folded_sidebar(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mu
                 );
                 let icon = folder_icon(&folder);
                 let chosen = current == Some(&folder);
-                if rail_place(ui, icon, &name, chosen, unread.is_some()).clicked() {
+                let response = rail_place(ui, icon, &name, chosen, unread.is_some());
+                dragging::drop_on(ui, &response, &folder, messages);
+                if response.clicked() {
                     messages.push(Message::SelectFolder(folder));
                 }
             }
@@ -1956,6 +1963,7 @@ fn list_row(
             conversation_row(ui, conversation, labels, selected, now)
         })
         .inner;
+    dragging::drag_from(&response, mailbox, conversation, places);
     if response.clicked() {
         let held = click_modifiers(ui);
         let id = conversation.id.clone();
@@ -2132,8 +2140,14 @@ fn conversation_row(
     };
     let width = ui.available_width();
     let scale = theme::text_scale(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, row_height(scale)), Sense::click());
+    // Dragged, a row goes to a folder of the sidebar; on a touch screen a drag
+    // scrolls the list instead, as it did.
+    let sense = if ui.input(|input| input.has_touch_screen()) {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, row_height(scale)), sense);
     let hovered_fill = if response.hovered() && !selected {
         theme::colors(ui).row_hover
     } else {

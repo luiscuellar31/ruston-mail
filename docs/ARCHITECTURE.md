@@ -347,7 +347,13 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   (`reader::destination_list`, `reader::label_list`) in menus beside it. Both reach
   `App::apply_to_rows`, which acts through the demo service or
   `Mailbox::start_actions_on`, so a row acted on from its menu is never opened
-  or read automatically. The mailbox also keeps the rows chosen together with
+  or read automatically. A row dragged onto a place of the sidebar, or onto an
+  icon of the folded one, moves the same way
+  ([`ui/mailbox/dragging.rs`](../src/ui/mailbox/dragging.rs)): egui's drag
+  payload carries the row, whether the rows chosen with it go too, and
+  `reader::move_targets`, the places its menu's moves offer, which alone
+  outline themselves and take the drop as that menu's message. With a touch
+  screen, rows sense no drag, so a drag still scrolls the list. The mailbox also keeps the rows chosen together with
   Command or Shift (`ToggleSelected`, `SelectThrough`, and Shift with an arrow
   through `Mailbox::extend_selection`), with the row a Shift range starts from
   and its far end. Two or more close the reader, which shows how many and
