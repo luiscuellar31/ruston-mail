@@ -150,10 +150,7 @@ impl Instance {
 
     fn start_at(folder: &Path, urls: Vec<Argument>) -> io::Result<Start> {
         if urls.len() > MAX_PENDING {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid email link",
-            ));
+            return Err(too_many_links());
         }
         private_directory(folder)?;
         let endpoint = folder.join("endpoint");
@@ -690,6 +687,15 @@ fn read_until(
     Ok(())
 }
 
+/// Why a launch with more email links than one start takes stops: said as
+/// it is, rather than as a link that is not valid.
+fn too_many_links() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("more than {MAX_PENDING} email links at once"),
+    )
+}
+
 /// Desktop URI arguments are data, never shell commands or frontend switches.
 /// Anything but a mailto link stops the launch. A mailto link this version
 /// cannot open still reaches the window, which says it was not opened.
@@ -708,10 +714,7 @@ pub fn arguments(args: impl IntoIterator<Item = std::ffi::OsString>) -> io::Resu
             .into_string()
             .map_err(|_| io::Error::other("invalid desktop argument"))?;
         if urls.len() == MAX_PENDING {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a valid mailto link",
-            ));
+            return Err(too_many_links());
         }
         let request = Request::parse(&url);
         if request.is_none() && !Request::is_mailto(&url) {

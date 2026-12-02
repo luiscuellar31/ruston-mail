@@ -271,6 +271,27 @@ fn queue_overflow_is_reported_and_does_not_replace_accepted_requests() {
 }
 
 #[test]
+fn too_many_email_links_at_once_are_said_to_be_too_many() {
+    let links = || (0..=MAX_PENDING).map(|n| format!("mailto:person{n}@example.org"));
+    let Err(error) = arguments(links().map(Into::into)) else {
+        panic!("too many links were taken");
+    };
+    assert_eq!(error.to_string(), "more than 16 email links at once");
+
+    let directory = Directory::new();
+    let urls = links()
+        .map(|url| Argument {
+            request: Request::parse(&url),
+            url,
+        })
+        .collect();
+    let Err(error) = Instance::start_at(&directory.0, urls) else {
+        panic!("a start with too many links went ahead");
+    };
+    assert_eq!(error.to_string(), "more than 16 email links at once");
+}
+
+#[test]
 fn arguments_cannot_be_used_as_command_options_or_arbitrary_urls() {
     assert!(arguments(["--", "mailto:a@example.org"].map(Into::into)).is_ok());
     for arg in [

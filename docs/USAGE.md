@@ -368,7 +368,8 @@ replaced, including a blank draft or a message being sent. A notice lets you
 dismiss the waiting link; otherwise, finish or close your draft normally to
 open it. Links also wait while Settings, link confirmation, a file dialog, or
 the main-window closing confirmation is open. Closing the app or ending a
-session clears pending links. At most 16 links can wait, with 16 KiB per URL.
+session clears pending links. At most 16 links can wait, with 16 KiB per URL;
+launching Ruston Mail with more at once stops and says there are too many.
 
 Launching Ruston again activates the existing instance for that user; the demo
 has its own instance. The system can restrict bringing a window to the front,
