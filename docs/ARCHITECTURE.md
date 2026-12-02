@@ -1508,8 +1508,9 @@ instead of an unknown outcome.
   files that hold decrypted mail so only their owner can open them: mode `0600`
   on Unix, and on Windows an access list for the owner, the system and
   administrators, in place as the file is created, that inherits nothing from
-  its folder. The EML export writes with it, and `mail::export` re-exports it
-  for the CLI, which saves decrypted bodies with it.
+  its folder. The EML export and saved attachments write with it, and
+  `mail::export` re-exports it for the CLI, which saves decrypted bodies with
+  it.
 - [`text.rs`](../crates/ruston-core/src/text.rs) names the characters that
   draw as nothing, `is_invisible_mark`: attachment file names, the CLI's
   output and desktop notifications drop them.

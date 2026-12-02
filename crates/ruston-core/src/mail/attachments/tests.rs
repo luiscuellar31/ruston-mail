@@ -1192,6 +1192,20 @@ fn a_saved_attachment_takes_the_first_free_name() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_saved_attachment_is_its_owners_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = save_folder("owner-only");
+    let path = folder.join("report.pdf");
+
+    write_new_file_with(&path, |file| file.write_all(b"decrypted")).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    std::fs::remove_dir_all(folder).unwrap();
+
+    assert_eq!(mode, 0o600);
+}
+
 #[test]
 fn a_file_that_could_not_be_written_in_full_is_removed() {
     let folder = save_folder("half-written");

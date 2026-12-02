@@ -382,7 +382,10 @@ Characters no file system accepts become `_`, a name longer than 240 bytes is
 cut keeping its extension, leading dots and trailing dots and spaces are
 removed, a name left empty becomes `attachment`, Windows device names (`CON`,
 `COM1`, `LPT¹` and the like) receive an underscore prefix, and existing files
-are never overwritten. On Windows,
+are never overwritten. A saved attachment can be opened only by you, as an
+exported message: on Unix it uses mode `0600`, and on Windows an access list
+for you, administrators and the system that takes nothing from the destination
+folder, so a shared folder does not share it. On Windows,
 both mark a saved attachment as downloaded from the internet, as browsers do
 (a `Zone.Identifier` stream naming the Internet zone), so SmartScreen checks it
 before it runs and Office opens it in Protected View. A file system without
