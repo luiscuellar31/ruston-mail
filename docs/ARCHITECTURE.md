@@ -397,7 +397,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   way, which then neither deletes nor keeps anything. A check that deleted
   something, or failed to, says so in a `Notice`, and Trash and Spam are
   listed again. The demo process and settings held in memory keep no account
-  files (`Settings::account_files_folder`), so they are never checked.
+  files (`Settings::account_files_folder`), so they are never checked. While
+  it is on, the list of Trash or Spam, never search results, says how long
+  mail stays there, with a link to Settings › General.
   An action shows as soon as it is asked for. A move out of the view takes the
   row away, offers its undo and names the row to open in its place. Starred and
   labels list mail wherever it sits, so a move to another folder keeps the row

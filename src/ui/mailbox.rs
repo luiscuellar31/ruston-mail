@@ -1244,6 +1244,32 @@ fn empty_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut 
     }
 }
 
+/// In Trash or Spam, while the account deletes what stays there on its own,
+/// how long mail stays, and the way to that choice in Settings.
+fn auto_delete_note(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    let Some(after) = app
+        .settings()
+        .accounts
+        .delete_after()
+        .filter(|_| mailbox.deletes_for_good())
+    else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        widgets::detail(
+            ui,
+            &format!(
+                "Mail that stays here for {} is deleted automatically.",
+                after.name()
+            ),
+        );
+        if ui.link(egui::RichText::new("Change").small()).clicked() {
+            messages.push(Message::ShowSettingsSection(SettingsSection::General));
+            messages.push(Message::ShowSettings(true));
+        }
+    });
+}
+
 /// Why emptying `folder` did not happen.
 fn empty_failure(error: MailboxError, folder: &Folder) -> String {
     let name = folder.name();
@@ -1286,6 +1312,7 @@ fn conversation_pane(
             egui::RichText::new(empty_failure(*error, folder)).color(theme::colors(ui).danger),
         );
     }
+    auto_delete_note(ui, app, mailbox, messages);
     ui.add_space(6.0);
 
     let mut query = mailbox.search_query().to_owned();

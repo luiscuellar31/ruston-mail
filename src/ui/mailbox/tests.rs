@@ -4061,6 +4061,96 @@ fn the_inbox_offers_no_way_to_delete_for_good() {
 }
 
 #[test]
+fn trash_and_spam_say_when_mail_there_goes_on_its_own() {
+    use crate::auto_delete::DeleteAfter;
+
+    let mut app = rows_in_trash();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut shown = |app: &App, input| mailbox_frame(&context, app, &mut state, size, input);
+    let a_week = "Mail that stays here for a week is deleted automatically.";
+
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(
+        visible_text_rect(&shapes, a_week).is_none(),
+        "off, it says nothing"
+    );
+
+    let _ = app.update(Message::SetDeleteAfter(Some(DeleteAfter::Week)));
+    let _ = app.update(Message::ConfirmDeletion);
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_week).is_some());
+    let change = visible_text_rect(&shapes, "Change").expect("the way to the choice");
+    // The link carries on the line of the words before it, so its text ends
+    // the space it is laid out in, which starts where that line does.
+    let (asked, _) = shown(
+        &app,
+        click_with(
+            egui::pos2(change.right() - 4.0, change.center().y),
+            egui::PointerButton::Primary,
+            egui::Modifiers::NONE,
+        ),
+    );
+    assert!(matches!(
+        asked.as_slice(),
+        [
+            Message::ShowSettingsSection(SettingsSection::General),
+            Message::ShowSettings(true)
+        ]
+    ));
+
+    let _ = app.update(Message::SetDeleteAfter(Some(DeleteAfter::Month)));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Mail that stays here for a month is deleted automatically."
+        )
+        .is_some()
+    );
+
+    let a_month = "Mail that stays here for a month is deleted automatically.";
+    let asked = |app: &App| {
+        app.mailbox()
+            .and_then(|mailbox| mailbox.status().request_in_flight())
+            .expect("a list asked for")
+    };
+    let one_row = |id: &str| {
+        Ok(ConversationPage {
+            conversations: vec![pagination_row(id, 1000)],
+            total: 1,
+            inspect_candidates: Vec::new(),
+        })
+    };
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Spam)));
+    let _ = app.update(Message::ConversationsLoaded(asked(&app), one_row("demo-5")));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_month).is_some(), "Spam too");
+
+    let _ = app.update(Message::SearchChanged("invoice".into()));
+    let _ = app.update(Message::SearchSubmitted);
+    let search = crate::app::SearchRequest {
+        id: asked(&app),
+        query: "invoice".into(),
+        page: 0,
+        page_size: crate::mail::demo::PAGE_SIZE,
+    };
+    let _ = app.update(Message::SearchLoaded(search, one_row("demo-6")));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, "Search results").is_some());
+    assert!(
+        visible_text_rect(&shapes, a_month).is_none(),
+        "search results come from any folder"
+    );
+
+    let _ = app.update(Message::SelectFolder(Folder::INBOX));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_month).is_none());
+}
+
+#[test]
 fn an_offer_to_undo_a_move_of_several_rows_says_how_many() {
     let mut app = two_demo_rows();
     let _ = app.update(Message::SelectThrough("demo-3".into()));

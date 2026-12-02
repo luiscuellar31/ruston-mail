@@ -333,6 +333,8 @@ what it finds there again, and says at the foot of the window how many
 messages went. Mail no longer there by then stays, and mail put there since
 waits for the check after, so nothing goes sooner than the period after
 Ruston Mail first found it there. The demo never deletes anything this way.
+While it is on, Trash and Spam say so at the top of their list, with how long
+mail stays and **Change**, which opens Settings › General.
 
 Right-click a link in a message for **Open link…**, which asks first like a
 click does, or **Copy link**, which copies its address without opening it.
