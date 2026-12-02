@@ -37,8 +37,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   waits in `accept` and serves one connection at a time, which has 200 ms to
   present the token, compared in constant time, and a total deadline, so idle
   connections cannot use up a later launch's retries. It wakes egui through a
-  bounded channel; shutdown joins it before releasing the lock, then removes the
-  record and the socket. The private activation directory contains only the
+  bounded channel; shutdown wakes it and joins it before releasing the lock,
+  then removes the record and the socket. A worker nothing can wake, its
+  socket removed while the window was open, is left to end with the process. The private activation directory contains only the
   lock, the socket and a port/token/process-ID record, whose port is 0 for the
   socket, never email contents. Windows keeps it in the
   local application data, which does not roam with the profile. The record lives only as
@@ -701,9 +702,15 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag, and how many
-elements and attributes the tree would hold, running html5ever's tree builder
-over a tree that keeps nothing, and keeps a body over either limit
+tree would cost, a step for each element open around each tag, for each
+element above the last `<b>` or `<font>` left open at each run of text (the
+parser walks down to it to check it is still open, and a line break ends a
+run), and for each node before the one another is put in front of (markup in a table outside its
+cells goes before the table, and the sanitizer's tree looks for the table among
+what holds it, from the first), and how many
+nodes the tree would hold (elements with their attributes, and comments, which
+keep the text on either side apart), running html5ever's tree builder
+over a tree that keeps only where each node sits, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a
 copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
@@ -714,7 +721,11 @@ element of the same name within the hidden one does not end it. It also keeps
 `font-weight`, `font-style`, `text-decoration` and `text-align`: the parser
 follows them, `center` elements and the `align` of a paragraph, a heading, a
 cell or a row, through a bounded stack of styled elements, as a browser lets them apply within, and records them on each run's
-`SenderStyle` and each block's `centered`, apart from what tags did.
+`SenderStyle` and each block's `centered`, apart from what tags did. As
+WebKit and Blink do, a table set across the page (`width="100%"`; the
+sanitizer keeps a table's `width` for this) drops the centering a
+`center` element, an `align` or `-webkit-center` gives what holds it, while a
+style's `text-align: center` still reaches its cells.
 Margins, padding and borders it rewrites first, in
 [`html/spacing.rs`](../crates/ruston-core/src/html/spacing.rs), through
 ammonia's `attribute_filter`, which runs before its property filter. Read
@@ -748,7 +759,8 @@ follow one another. The reader sets them side by side with egui's `columns`
 where each gets 150 points, else one under the other; plain text and the CLI
 write them one after the other. The
 reader counts them unless **Use the sender's text styles** is off
-(`Reading::sender_text_styles`), centering a line that fits on one; the CLI
+(`Reading::sender_text_styles`), centering a line that fits on one, and each
+line a line break ends on its own; the CLI
 always writes them as Markdown markers. The same stack notes an element with a
 background of its own, `background-color` or a cell's `bgcolor`, white aside:
 when it ends having held nothing but one link of at most 60 characters, the
@@ -782,7 +794,10 @@ message asks for all its pictures as it opens, so they take
 turns, two fetched and decoded at once, and none starts after the first that
 does not fit. The pictures of the open conversation live in `App`, at most
 96 MiB decoded, and go with it; the reader keeps one texture for each and lets
-go of those `App` no longer has. The terminal shows none. The reader
+go of those `App` no longer has. Both keep them by message and then by
+attachment, as a saving file's row names its message too: a PGP/MIME body
+names its parts by their place in it, so two messages may each have a
+`mime-1`. The terminal shows none. The reader
 leaves it out, or draws it in grey with **Show text the sender hid**
 (`Reading::show_hidden_text`); the CLI, plain text and the search index always
 leave it out. A preformatted block has no runs to set text apart, so what the
@@ -876,13 +891,15 @@ apartment stays up from the first toast on, so a click still reaches the
 callback after the worker that showed the toast has returned. Every toast
 carries one tag, so a new one replaces the last, and when notifications stop
 for an account the history Windows keeps for the app ID is cleared on a thread
-of its own. Windows reports no notification setting for the app until its
+of its own; a toast that went out as they stopped is hidden and the history
+cleared again. Windows reports no notification setting for the app until its
 first toast shows, so only a reported setting denies one. COM and file
 operations stay on a blocking worker. macOS uses UserNotifications authorization
 only with the matching `.app` bundle; it rereads authorization for each arrival
 and submits local notifications through completion blocks, under one
 identifier, so a new one replaces the last, and when notifications stop for an
-account it removes what it delivered from Notification Center. With the first
+account it removes what it delivered from Notification Center; one whose
+delivery completes after they stopped is removed again. With the first
 authorization request it sets the notification center's delegate, which
 answers a click by restoring and focusing the mailbox window, as on Windows;
 the center holds it weakly, so it stays for the life of the process. Native errors
@@ -1028,7 +1045,8 @@ instead of an unknown outcome.
   without asking.
 - [`interrupt.rs`](../crates/ruston-cli/src/interrupt.rs) handles Ctrl+C in
   every command, and in the terminal interface until it opens, while it signs
-  in or resumes the session; once open, the interface reads it as a key. The
+  in or resumes the session; once open, the interface reads it as a key, and
+  an interrupt sent from outside is the interface's to end on. The
   demo, which has no session, leaves it at its default. Ctrl+C waits through core's
   `Client::settle_session` for any token refresh of the profile to be saved,
   saying so after a quarter of a second, and then ends the program as its
@@ -1047,8 +1065,9 @@ instead of an unknown outcome.
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, or
   while Ctrl+Z suspends it where the shell has job control; on Unix,
-  SIGTERM and SIGHUP end it as quitting does, rather than as their default,
-  which would leave all of that on, and an async
+  SIGTERM, SIGHUP and a SIGINT sent from outside, as `kill -INT` or
+  `timeout -s INT` send it, end it as quitting does, rather than as their
+  default, which would leave all of that on, and an async
   loop over crossterm's event stream, less the mouse moving, which asks for
   nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
@@ -1236,7 +1255,9 @@ instead of an unknown outcome.
   default read format and for every message `conversations read` shows: each
   word within its style's markers, struck text included, and each line of a
   link within its brackets. It represents at most eight levels of quotes and
-  lists and caps converted output at 1 MiB, including a truncation notice.
+  lists and caps converted output at 1 MiB, including a truncation notice, and
+  a thread cuts a plain body at the same size, which the terminal interface
+  would otherwise lay out whole at every key.
   Output is accumulated directly in a bounded buffer, and core's
   `rich::parse_within` keeps the body's text, span storage, link targets and
   blocks within the same budget, so conversion stops earlier when that is full.
@@ -1344,8 +1365,9 @@ instead of an unknown outcome.
   Conversation reads fetch missing bodies with at most three requests in flight,
   then decrypt them in oldest-first order before returning the complete thread
   to either frontend. The keys of every distinct sender are asked for together
-  first, so each sender is looked up once and no body waits for another's
-  lookup. Decrypting, MIME parsing and sanitizing run on the blocking pool, up
+  while the bodies download, so each sender is looked up once, no body waits
+  for another's lookup, and a body waits for its sender's only to be opened.
+  Decrypting, MIME parsing and sanitizing run on the blocking pool, up
   to three bodies at a time while the next ones download. A decrypted MIME body
   reads as every part of its HTML version, in order, or of its text version
   when it has none, so text around an image is not cut after the first part.
@@ -1400,13 +1422,21 @@ instead of an unknown outcome.
   the file, without keys; only an `Invalid` body verdict
   refuses it with `AttachmentVerificationFailed`, while an unsigned body, or
   one left unverified because no sender keys were found, lets it through, as
-  reading shows such a body.
+  reading shows such a body. Core reads such a body with mail-parser and lets
+  go of the messages nested in it one after the other, so a body of tens of
+  thousands of `message/rfc822` parts, each inside the last, does not run a
+  worker thread out of stack. A body of more than a thousand parts is read
+  as text with none of them, as an HTML body too costly to build is read as
+  its text.
 - [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs) owns live CLI EML
-  reconstruction. It decrypts one message and then downloads each attachment
+  reconstruction. It decrypts a message and then downloads each attachment
   using the same metadata, those inside a PGP/MIME body taken from the body
   it decrypted, writing MIME parts sequentially to a hidden
-  temporary file. Message-ID comes from Proton's `ExternalID`, and
-  In-Reply-To and References from the message's raw `Header`; an ID that is
+  temporary file. Up to three messages of a page are under way at once and
+  are reported in listing order; when one stops the export, the others are
+  let go of and their hidden files removed. Message-ID comes from Proton's
+  `ExternalID`, and In-Reply-To and References from the message's raw
+  `Header`; an ID that is
   not printable ASCII, or that holds a bracket, is left out rather than
   written. A complete file is hard-linked to its final name, which
   fails rather than replace an existing export; file systems without hard
@@ -1419,7 +1449,9 @@ instead of an unknown outcome.
   message once while the folder changes: one that mail arriving meanwhile
   pushes onto the next page is passed over there, and a total that shrinks
   lists the pages already gone through again, where deleted or moved mail
-  moved later messages. The CLI
+  moved later messages. It lists no further than one page past the folder's
+  total, as far as arriving mail pushes a message, so a full page answered
+  whatever page was asked does not keep it listing. The CLI
   [export handler](../crates/ruston-cli/src/commands/export.rs) chooses the
   destination and reports the result, exiting with an error when a message was
   skipped; demo mode writes fictional sample mail.
@@ -1752,7 +1784,9 @@ completed pages or messages remain cached if a later result is rejected.
 `Cache`'s public methods only open and read; every write goes through one of
 these checks, and the unchecked writes tests set up data with exist only in
 test builds.
-Initial cursor creation is also conditional. When Proton
+Initial cursor creation is also conditional. A batch that says more events
+follow but leaves the cursor where it was ends the sync with
+`Error::CacheChanged` rather than ask for the same batch again. When Proton
 requests a full refresh, sync pages through all message metadata into temporary
 SQLite tables, then replaces the cache and event cursor in one transaction. A
 failed rebuild leaves the cached offline data and cursor intact. Sync catches up
@@ -1805,13 +1839,16 @@ Linux validates the desktop entry and the AppStream metadata in
 software centers and AppImage catalogs. Windows additionally builds both
 executables and checks them with
 [`verify-windows.ps1`](../packaging/windows/verify-windows.ps1): architecture,
-window or console subsystem, DLLs Windows includes, manifest, and version
+window or console subsystem, the exploit mitigations (high-entropy ASLR, DEP
+and Control Flow Guard), DLLs Windows includes, manifest, and version
 information. Root [`build.rs`](../build.rs) uses `winresource` only for Windows
 targets to embed the ICO, Cargo version and an application manifest in
 `ruston.exe`; the CLI's [`build.rs`](../crates/ruston-cli/build.rs) embeds its
 version and manifest, inline so the published crate needs no files outside it.
 [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically
-for MSVC targets, so neither executable needs the Visual C++ redistributable.
+for MSVC targets, so neither executable needs the Visual C++ redistributable,
+and builds them, the C that build scripts compile included, with Control Flow
+Guard.
 Committed Linux PNGs
 and the Windows ICO are derived from the existing logo by
 [`packaging/generate-desktop-icons.py`](../packaging/generate-desktop-icons.py).

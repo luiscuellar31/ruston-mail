@@ -131,8 +131,9 @@ remote requests. Quotes and lists show at most eight nesting levels. Converted
 text is limited to 1 MiB including its truncation notice; conversion may stop
 earlier if its temporary buffers reach their limit. Oversized link destinations
 are shown as plain labels. The notice explains how to read the full body with
-`--format raw` or save it with `--output`. These display limits do not truncate
-explicit HTML/raw formats, JSON, or exported files.
+`--format raw` or save it with `--output`. A plain-text message is cut at the
+same size in `conversations read` and in the terminal interface. These display
+limits do not truncate explicit HTML/raw formats, JSON, or exported files.
 
 The CLI filters terminal controls in displayed mail, metadata,
 prompts, status messages, errors, and diagnostics; line feeds and tabs remain.
@@ -437,10 +438,11 @@ written under a hidden temporary name (`.message-….eml.tmp`) and moved to its
 final name only once complete, so a file under its final name is always
 whole, and running the export again skips it. A message that cannot be
 decrypted, or whose attachments cannot, is skipped and its temporary file
-removed. A failed request or write removes the current temporary file and
-stops; files exported earlier remain. An interrupted process may leave a
-hidden temporary file holding plaintext, which the next export into that
-directory replaces when it reaches that message. Files that an older version
+removed. A failed request or write stops the export and removes the
+temporary files of the messages under way; files already exported remain.
+An interrupted process may leave a hidden temporary file holding plaintext,
+which the next export into that directory replaces when it reaches that
+message. Files that an older version
 left incomplete count as exported.
 
 ## Network connections
@@ -481,4 +483,7 @@ come from the network stack and do not include the request's path or query.
 Paths may contain resource IDs. This policy covers core's HTTP request events
 and its conversion of HTTP errors; it does not anonymize other core targets,
 server-provided error text, or dependency diagnostics enabled by the CLI's
-broader verbosity levels or `RUST_LOG`.
+broader verbosity levels or `RUST_LOG`. Without `-v`, the CLI shows only
+warnings and errors, and core's warnings name no address: a key that does not
+unlock is named by its ID, and the copies of a message that go out
+unencrypted are counted, not listed.

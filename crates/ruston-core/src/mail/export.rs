@@ -11,15 +11,18 @@ use crate::model::enums::resolve_folder;
 use crate::model::message::{Attachment, MessageMetadata, Recipient};
 pub use crate::private_file::create_private;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use futures::{StreamExt, stream};
 use std::collections::HashSet;
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Every part is base64, which never contains `-`, so this fixed boundary
 /// cannot turn up inside one.
 const MIME_BOUNDARY: &str = "ruston-mail-export";
 /// Messages an export lists at a time.
 const EXPORT_PAGE_SIZE: u32 = 50;
+/// Messages an export downloads and opens at once, as `index` does.
+const EXPORT_CONCURRENCY: usize = 3;
 /// Bytes per base64 line: 57 encode to 76 characters, the longest line RFC
 /// 2045 allows.
 const BASE64_LINE_BYTES: usize = 57;
@@ -123,14 +126,22 @@ impl Client {
         while gone_through.len() < max {
             let query = ListQuery::folder_page(label.clone(), page, page_size);
             let (total, messages) = api::messages::list_messages(self.http(), &query).await?;
+            let mut ids = Vec::new();
             for meta in &messages {
                 if gone_through.len() == max {
                     break;
                 }
-                if !gone_through.insert(meta.id.clone()) {
-                    continue;
+                if gone_through.insert(meta.id.clone()) {
+                    ids.push(meta.id.as_str());
                 }
-                match self.export_message(&meta.id, out_dir).await? {
+            }
+            // A few at once, each reported in listing order; a failure that
+            // stops the export lets go of the others under way.
+            let mut exports = stream::iter(ids)
+                .map(|id| self.export_message(id, out_dir))
+                .buffered(EXPORT_CONCURRENCY);
+            while let Some(exported) = exports.next().await {
+                match exported? {
                     Exported::Written => report.written += 1,
                     Exported::AlreadyThere => report.already_exported += 1,
                     Exported::Skipped(skipped) => report.skipped.push(*skipped),
@@ -146,6 +157,12 @@ impl Client {
                 break;
             }
             page += 1;
+            // One page past the folder's total is as far as mail arriving
+            // meanwhile pushes a message; Proton answering a full page
+            // whatever page was asked would otherwise go on forever.
+            if u64::from(page) * u64::from(page_size) >= u64::from(total) + u64::from(page_size) {
+                break;
+            }
         }
         tracing::info!(
             target: "ruston_core::mail",
@@ -179,10 +196,10 @@ impl Client {
         // The file is written under a hidden name and moved into place once
         // complete, so an interrupted export never leaves a partial file
         // that a rerun would take as exported.
-        let temp = out_dir.join(format!(".{}.tmp", export_filename(message_id)));
+        let temp = Unfinished(out_dir.join(format!(".{}.tmp", export_filename(message_id))));
         // One left by an interrupted export is incomplete.
-        let _ = std::fs::remove_file(&temp);
-        let mut file = BufWriter::new(create_private(&temp)?);
+        let _ = std::fs::remove_file(&temp.0);
+        let mut file = BufWriter::new(create_private(&temp.0)?);
 
         let result = async {
             let mut eml = EmlWriter::new(&mut file, &full, header.as_deref())?;
@@ -202,10 +219,8 @@ impl Client {
         .await;
 
         drop(file);
-        let placed = result.and_then(|()| place_export(&temp, &path));
-        // After a hard link the file has both names; after anything else
-        // the hidden one is gone or unfinished.
-        let _ = std::fs::remove_file(&temp);
+        let placed = result.and_then(|()| place_export(&temp.0, &path));
+        drop(temp);
         match placed {
             Ok(true) => Ok(Exported::Written),
             Ok(false) => Ok(Exported::AlreadyThere),
@@ -214,6 +229,19 @@ impl Client {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+/// The hidden file a message is written into, removed once the message is
+/// done with: placed, failed, or let go of when another message's failure
+/// stops the export.
+struct Unfinished(PathBuf);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        // After a hard link the file has both names; after anything else
+        // the hidden one is gone or unfinished.
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 

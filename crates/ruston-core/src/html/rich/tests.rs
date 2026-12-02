@@ -580,6 +580,43 @@ fn the_align_attribute_centers_as_the_style_does() {
 }
 
 #[test]
+fn a_table_across_the_page_keeps_none_of_the_centering_a_center_element_gives() {
+    // Browsers center a table that `center` or `align` hold, not its text:
+    // one across the page reads from the left, unless a cell centers itself
+    // or a style centers its text. A table as wide as what it holds, as a
+    // button's, stays where it was put.
+    let body = parse(&crate::html::sanitize(
+        "<center><table width=\"100%\"><tr><td>a</td></tr>\
+         <tr><td align=\"center\">b</td></tr></table>\
+         <table><tr><td>c</td></tr></table></center>\
+         <table><tr><td align=\"center\">\
+         <table width=\"100%\"><tr><td>d</td></tr></table></td></tr></table>\
+         <div style=\"text-align:center\"><table width=\"100%\"><tr><td>e</td></tr></table></div>",
+    ));
+    let centered: Vec<(String, bool)> = body
+        .blocks
+        .iter()
+        .map(|block| {
+            let BlockKind::Paragraph(spans) = &block.kind else {
+                panic!("expected a paragraph");
+            };
+            (join(spans), block.centered)
+        })
+        .collect();
+    let line = |text: &str, centered: bool| (text.to_owned(), centered);
+    assert_eq!(
+        centered,
+        [
+            line("a", false),
+            line("b", true),
+            line("c", true),
+            line("d", false),
+            line("e", true),
+        ]
+    );
+}
+
+#[test]
 fn deep_styles_stop_being_followed_but_still_unwind() {
     let html = format!(
         "{}deep{}<p>after</p>",

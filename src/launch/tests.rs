@@ -391,6 +391,27 @@ fn on_unix_launches_meet_on_a_socket_only_this_user_can_reach() {
 
 #[cfg(unix)]
 #[test]
+fn closing_ends_even_once_its_socket_was_removed() {
+    let directory = Directory::new();
+    let folder = directory.0.clone();
+    let (closed, done) = mpsc::channel();
+    // On a thread of its own, which a close that never ends keeps.
+    thread::spawn(move || {
+        let instance = primary(&folder, Vec::new());
+        // A cleaner, or someone tidying the configuration folder, took it
+        // away while the window was open: nothing can reach the listener.
+        fs::remove_file(folder.join(SOCKET)).unwrap();
+        drop(instance);
+        let _ = closed.send(());
+    });
+    assert!(
+        done.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "closing waited for a worker nothing could wake"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_directory_too_deep_for_a_socket_falls_back_to_loopback() {
     let directory = Directory::new();
     // Longer than any system's socket path, 104 bytes on macOS.

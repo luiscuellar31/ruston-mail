@@ -242,9 +242,13 @@ impl Instance {
 impl Drop for Instance {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        // Wake blocking accept without leaving a polling thread behind.
-        self.waker.wake();
-        if let Some(worker) = self.worker.take() {
+        // Wake blocking accept without leaving a polling thread behind. A
+        // listener nothing reaches, its socket removed meanwhile, leaves the
+        // worker waiting: it ends with the process, which waiting for it
+        // would keep from ending.
+        if self.waker.wake()
+            && let Some(worker) = self.worker.take()
+        {
             let _ = worker.join();
         }
         let _ = fs::remove_file(&self.endpoint);
@@ -309,14 +313,16 @@ struct Listening {
 /// Reaches the listener an instance's worker waits on, to wake it when the
 /// instance closes, and knows what the listener leaves on disk.
 struct Waker {
-    wake: Box<dyn Fn() + Send>,
+    /// Connects to the listener, saying whether it reached it.
+    wake: Box<dyn Fn() -> bool + Send>,
     /// The socket file, removed once the worker has stopped.
     socket: Option<PathBuf>,
 }
 
 impl Waker {
-    fn wake(&self) {
-        (self.wake)();
+    /// Wakes the worker, saying whether it reached the listener.
+    fn wake(&self) -> bool {
+        (self.wake)()
     }
 
     fn remove_socket(&self) {
@@ -352,9 +358,7 @@ fn listen(folder: &Path) -> io::Result<Listening> {
         acceptor: Box::new(listener),
         port: 0,
         waker: Waker {
-            wake: Box::new(move || {
-                let _ = UnixStream::connect(&wake);
-            }),
+            wake: Box::new(move || UnixStream::connect(&wake).is_ok()),
             socket: Some(path),
         },
     })
@@ -374,9 +378,7 @@ fn listen_tcp() -> io::Result<Listening> {
         acceptor: Box::new(listener),
         port: address.port(),
         waker: Waker {
-            wake: Box::new(move || {
-                let _ = TcpStream::connect_timeout(&address, IO_TIMEOUT);
-            }),
+            wake: Box::new(move || TcpStream::connect_timeout(&address, IO_TIMEOUT).is_ok()),
             socket: None,
         },
     })

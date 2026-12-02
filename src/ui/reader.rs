@@ -8,7 +8,8 @@ use super::mailbox::folder_icon;
 use super::widgets::{self, detail};
 use super::{UiState, theme};
 use crate::app::{
-    AnswerKind, ConversationReader, InlineImage, Mailbox, Message, PendingLink, ReaderState,
+    AnswerKind, ConversationReader, InlineImage, Mailbox, Message, MessagePictures, PendingLink,
+    ReaderState,
 };
 use crate::downloads::SaveError;
 use crate::mail::{
@@ -61,13 +62,14 @@ pub(super) struct ReaderView<'a> {
 /// Where saving attachments stands, for the rows of the attachments.
 #[derive(Clone, Copy, Default)]
 pub(super) struct AttachmentSaves<'a> {
-    /// The attachment being fetched now, by ID.
-    pub(super) saving: Option<&'a str>,
-    /// The attachment whose last save failed, by ID, and why.
-    pub(super) failed: Option<(&'a str, SaveError)>,
-    /// The pictures of the open conversation fetched so far, by attachment;
+    /// The attachment being fetched now, by its message's ID and its own.
+    pub(super) saving: Option<(&'a str, &'a str)>,
+    /// The attachment whose last save failed, by its message's ID and its
+    /// own, and why.
+    pub(super) failed: Option<(&'a str, &'a str, SaveError)>,
+    /// The pictures of the open conversation fetched so far, by message;
     /// none before any is asked for.
-    pub(super) images: Option<&'a HashMap<String, InlineImage>>,
+    pub(super) images: Option<&'a HashMap<String, MessagePictures>>,
 }
 
 pub(super) fn show(
@@ -952,9 +954,11 @@ fn message_card(
     reading: Reading,
     messages: &mut Vec<Message>,
 ) {
-    static NONE: std::sync::LazyLock<HashMap<String, InlineImage>> =
-        std::sync::LazyLock::new(HashMap::new);
-    let images = saves.images.unwrap_or(&NONE);
+    static NONE: std::sync::LazyLock<MessagePictures> = std::sync::LazyLock::new(HashMap::new);
+    let images = saves
+        .images
+        .and_then(|images| images.get(&message.id))
+        .unwrap_or(&NONE);
     let pictures = Pictures {
         images,
         message_id: &message.id,
@@ -1459,7 +1463,7 @@ fn attachment_row(
     messages: &mut Vec<Message>,
 ) {
     let saving = saves.saving.is_some();
-    let this_one = saves.saving == Some(attachment.id.as_str());
+    let this_one = saves.saving == Some((message_id, attachment.id.as_str()));
     ui.horizontal_wrapped(|ui| {
         let kind = if attachment.inline {
             "In the message"
@@ -1493,7 +1497,10 @@ fn attachment_row(
     });
     // A failed save is told beside its own file, not above every
     // conversation opened after it.
-    if let Some((_, error)) = saves.failed.filter(|(id, _)| *id == attachment.id) {
+    if let Some((_, _, error)) = saves
+        .failed
+        .filter(|(message, id, _)| *message == message_id && *id == attachment.id)
+    {
         ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
     }
 }
@@ -1652,11 +1659,11 @@ fn shown(block: &RichBlock, pictures: Pictures<'_>, reading: Reading) -> bool {
     }
 }
 
-/// The pictures of the message being drawn: those of its conversation
-/// fetched so far, and the parts of the message a body may name.
+/// The pictures of the message being drawn: those fetched so far, and the
+/// parts of the message a body may name.
 #[derive(Clone, Copy)]
 pub(super) struct Pictures<'a> {
-    images: &'a HashMap<String, InlineImage>,
+    images: &'a MessagePictures,
     message_id: &'a str,
     attachments: &'a [MailAttachment],
 }
@@ -1695,26 +1702,33 @@ impl<'a> Pictures<'a> {
     }
 }
 
-/// The textures of the pictures shown, by attachment, each with the picture
-/// it was made from.
+/// The textures of the pictures shown, by message and then by attachment,
+/// each with the picture it was made from.
 #[derive(Clone, Default)]
-struct Textures(HashMap<String, (usize, egui::TextureHandle)>);
+struct Textures(HashMap<String, HashMap<String, (usize, egui::TextureHandle)>>);
 
 /// Lets go of the textures of pictures the app no longer keeps, as those of
 /// a conversation left. Called once a frame whatever the window shows: a
 /// reader with nothing open, Settings or the sign-in screen draw no message,
 /// and the pictures of the last one must not stay in the graphics card.
-pub(super) fn forget_textures(context: &egui::Context, images: &HashMap<String, InlineImage>) {
+pub(super) fn forget_textures(context: &egui::Context, images: &HashMap<String, MessagePictures>) {
     context.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
-            .retain(|attachment, _| images.contains_key(attachment));
+            .retain(|message, textures| {
+                let kept = images.get(message);
+                textures
+                    .retain(|attachment, _| kept.is_some_and(|kept| kept.contains_key(attachment)));
+                !textures.is_empty()
+            });
     });
 }
 
-/// The texture of `picture`, made the first time it is drawn.
+/// The texture of `picture`, the attachment `attachment` of `message`, made
+/// the first time it is drawn.
 fn texture(
     ui: &egui::Ui,
+    message: &str,
     attachment: &str,
     picture: &std::sync::Arc<crate::pictures::Picture>,
 ) -> egui::TextureHandle {
@@ -1723,7 +1737,8 @@ fn texture(
     let kept = ui.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
-            .get(attachment)
+            .get(message)
+            .and_then(|textures| textures.get(attachment))
             .cloned()
     });
     if let Some((from, texture)) = kept
@@ -1739,6 +1754,8 @@ fn texture(
     ui.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
+            .entry(message.to_owned())
+            .or_default()
             .insert(attachment.to_owned(), (made_from, texture.clone()));
     });
     texture
@@ -2042,7 +2059,7 @@ fn block(
             let note = match pictures.find(content_id.as_deref(), reading) {
                 // A picture the message carries, no wider than the pane.
                 Found::Picture(attachment, picture) => {
-                    let texture = texture(ui, attachment, picture);
+                    let texture = texture(ui, pictures.message_id, attachment, picture);
                     let size = texture.size_vec2();
                     let width = size.x.min(ui.available_width());
                     let shown = ui.add(
@@ -2293,6 +2310,16 @@ fn rich_line(
             .iter()
             .filter(|span| !span.hidden || reading.show_hidden_text)
             .collect();
+        // Each line a break ends is centered on its own, as in a browser.
+        if shown.iter().any(|span| span.text.contains('\n')) {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for line in broken_lines(&shown) {
+                    rich_line(ui, &line, heading, true, reading, messages);
+                }
+            });
+            return;
+        }
         let text: f32 = shown
             .iter()
             .map(|span| {
@@ -2319,6 +2346,36 @@ fn rich_line(
         }
     }
     ui.horizontal_wrapped(|ui| rich_spans(ui, spans, heading, reading, messages));
+}
+
+/// The lines `spans` make, split where a line break ends one; an empty line
+/// keeps a space, so it is as tall as the others.
+fn broken_lines(spans: &[&RichSpan]) -> Vec<Vec<RichSpan>> {
+    let mut lines = vec![Vec::new()];
+    for span in spans {
+        for (index, piece) in span.text.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut()
+                && !piece.is_empty()
+            {
+                line.push(RichSpan {
+                    text: piece.to_owned(),
+                    ..(*span).clone()
+                });
+            }
+        }
+    }
+    for line in &mut lines {
+        if line.is_empty() {
+            line.push(RichSpan {
+                text: " ".to_owned(),
+                ..RichSpan::default()
+            });
+        }
+    }
+    lines
 }
 
 fn rich_spans(
@@ -2355,7 +2412,9 @@ fn rich_spans(
             let response = ui.add(egui::Link::new(job));
             follow_link(response, link, messages);
         } else {
-            ui.add(egui::Label::new(job).selectable(true).wrap());
+            // It wraps where the line it is in wraps; a table's cell keeps it
+            // whole, as a grid gives an unknown column the least it can.
+            ui.add(egui::Label::new(job).selectable(true));
         }
     }
 }

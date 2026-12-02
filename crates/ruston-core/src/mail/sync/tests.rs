@@ -667,6 +667,29 @@ async fn the_first_sync_applies_what_changed_after_an_earlier_listing() {
 }
 
 #[tokio::test]
+async fn a_batch_that_leaves_the_cursor_where_it_was_ends_the_sync() {
+    let server = MockServer::start().await;
+    // More to come, from the same event: asking again brings the same answer.
+    Mock::given(method("GET"))
+        .and(path("/core/v4/events/stuck"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Code": 1000, "EventID": "stuck", "More": 1
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let cache = Cache::open(Path::new(":memory:")).unwrap();
+    cache.initialize_cursor("stuck").unwrap();
+    let http = HttpClient::new(server.uri(), "Other");
+
+    let synced = tokio::time::timeout(Duration::from_secs(5), sync_cache(&http, &cache))
+        .await
+        .expect("the sync ended");
+
+    assert!(matches!(synced, Err(Error::CacheChanged(_))), "{synced:?}");
+}
+
+#[tokio::test]
 async fn a_first_sync_with_no_cursor_only_stores_the_newest_one() {
     let server = MockServer::start().await;
     // Any request for events would fail: there is none to apply yet.

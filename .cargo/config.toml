@@ -1,5 +1,12 @@
 # Windows does not ship the Visual C++ runtime. Link it into the executables,
 # so they start on a clean system and a per-user install needs no
-# administrator to add the redistributable.
+# administrator to add the redistributable. Control Flow Guard checks each
+# indirect call goes to a function, for Rust and, below, for the C linked in.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]
+
+# The C that build scripts compile for Windows with MSVC, as SQLite and
+# aws-lc, which `cc` and `cmake` read; other targets never see these.
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "/guard:cf"
+CFLAGS_aarch64_pc_windows_msvc = "/guard:cf"

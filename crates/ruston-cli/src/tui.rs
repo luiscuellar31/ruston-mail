@@ -58,10 +58,12 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     report_panics_of(std::thread::current().id());
     mark_pastes(true);
     capture_mouse(true);
+    crate::interrupt::interface_open(true);
     let result = run_loop(&mut terminal, &mut app, &theme, &mailbox).await;
     capture_mouse(false);
     mark_pastes(false);
     ratatui::restore();
+    crate::interrupt::interface_open(false);
     // Back to the default hook, which reports any panic as usual.
     drop(std::panic::take_hook());
     result
@@ -194,14 +196,16 @@ async fn run_loop(
 }
 
 /// The signals that ask a program to end, as `kill` or `timeout` send them
-/// or a terminal that closes does, but Ctrl+C, which the interface reads as
-/// a key. The interface ends on them as when it is quit: what is on its way
-/// finishes and the terminal is put back, where their default would leave
-/// it in raw mode, on the alternate screen and reporting the mouse.
+/// or a terminal that closes does. Ctrl+C typed in the interface comes as a
+/// key, and an interrupt sent from outside as one of these. The interface
+/// ends on them as when it is quit: what is on its way finishes and the
+/// terminal is put back, where their default would leave it in raw mode, on
+/// the alternate screen and reporting the mouse.
 #[cfg(unix)]
 struct EndSignals {
     terminate: tokio::signal::unix::Signal,
     hang_up: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
@@ -211,14 +215,16 @@ impl EndSignals {
         Ok(Self {
             terminate: signal(SignalKind::terminate())?,
             hang_up: signal(SignalKind::hangup())?,
+            interrupt: signal(SignalKind::interrupt())?,
         })
     }
 
-    /// Waits for either of them.
+    /// Waits for any of them.
     async fn next(&mut self) {
         tokio::select! {
             _ = self.terminate.recv() => {}
             _ = self.hang_up.recv() => {}
+            _ = self.interrupt.recv() => {}
         }
     }
 }
@@ -659,6 +665,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_interrupt_sent_from_outside_ends_the_interface_as_kill_does() {
+        // `kill -INT` or `timeout -s INT`, not Ctrl+C typed in the interface:
+        // its default would end the program with the terminal still raw.
+        let mut ending = EndSignals::listen().unwrap();
+        signal_hook::low_level::raise(signal_hook::consts::SIGINT).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), ending.next())
+                .await
+                .is_ok(),
+            "the interface went on"
+        );
+    }
 
     #[tokio::test]
     async fn pages_asked_together_list_each_conversation_once_and_stop_at_the_end() {

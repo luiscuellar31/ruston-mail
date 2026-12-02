@@ -1,0 +1,55 @@
+# Temporary: exists only on a tmp/ branch, to run the installer test that
+# release-artifacts.yml runs at a tag. Never merged.
+name: Temporary installer check
+
+on:
+  push:
+    branches: ["tmp/windows-check-1202"]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer (x86_64)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Inno Setup
+        run: |
+          $version = '6.7.3'
+          $sha256 = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+          $file = "innosetup-$version.exe"
+          $tag = 'is-' + $version.Replace('.', '_')
+          $installer = Join-Path $env:RUNNER_TEMP $file
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/$tag/$file" -OutFile $installer
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($digest -ne $sha256) {
+            throw "Unexpected Inno Setup digest: $digest"
+          }
+          $folder = Join-Path $env:RUNNER_TEMP 'inno-setup'
+          Start-Process -FilePath $installer -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$folder`""
+          $iscc = Join-Path $folder 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw 'Inno Setup did not install' }
+          "INNO_SETUP=$iscc" >> $env:GITHUB_ENV
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Build the installer and the ZIP
+        run: ./packaging/windows/package.ps1 -Architecture x86_64 -Dist dist -InnoSetup $env:INNO_SETUP
+
+      - name: Install, start and uninstall
+        run: |
+          $setup = Get-ChildItem dist -Filter '*-x86_64-setup-UNSIGNED.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'No installer in dist' }
+          ./packaging/windows/test-installer.ps1 -Installer $setup.FullName

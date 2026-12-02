@@ -60,7 +60,7 @@ pub use mailbox::{
     Step, UndoMove,
 };
 pub use mailto::MailtoError;
-pub use pictures::InlineImage;
+pub use pictures::{InlineImage, MessagePictures};
 pub use reader::{ConversationReader, ReaderState};
 pub use updates::UpdateStatus;
 
@@ -223,8 +223,14 @@ pub enum Message {
     /// The reader reached a picture the message carries: its message and
     /// the attachment it is.
     LoadInlineImage(String, String),
-    /// A picture arrived, decoded, or could not be shown.
-    InlineImageLoaded(SessionEpoch, String, Option<Arc<crate::pictures::Picture>>),
+    /// A picture arrived, decoded, or could not be shown: its message, the
+    /// attachment it is, and the picture.
+    InlineImageLoaded(
+        SessionEpoch,
+        String,
+        String,
+        Option<Arc<crate::pictures::Picture>>,
+    ),
     /// Reveals a downloaded file in the system file manager.
     RevealAttachment(PathBuf),
     /// Shows or hides Settings beside the mailbox sidebar.
@@ -377,8 +383,9 @@ struct SessionState {
     read_once_shown: Option<String>,
     /// The confirmation shown at the foot of the mailbox.
     notice: Option<Notice>,
-    /// The attachment whose last save failed, by ID, and why; its row says so.
-    failed_save: Option<(String, SaveError)>,
+    /// The attachment whose last save failed, by its message's ID and its
+    /// own, and why; its row says so.
+    failed_save: Option<(String, String, SaveError)>,
     /// The attachment in flight, preventing duplicate downloads.
     saving_attachment: Option<AttachmentSave>,
     new_mail: notifications::NewMail,
@@ -452,8 +459,8 @@ pub struct App {
     /// Changes for each opened draft so asynchronous attachment pickers from a
     /// closed or discarded draft cannot inject files into a subsequent draft.
     last_compose_id: ComposeId,
-    /// The pictures of the open conversation, by attachment.
-    inline_images: HashMap<String, InlineImage>,
+    /// The pictures of the open conversation, by message.
+    inline_images: HashMap<String, pictures::MessagePictures>,
     /// The turns those pictures take to be fetched.
     picture_turns: pictures::Turns,
     /// What checking for updates last found, while it is on.
@@ -955,8 +962,8 @@ impl App {
             Message::LoadInlineImage(message_id, attachment_id) => {
                 return self.load_inline_image(message_id, attachment_id);
             }
-            Message::InlineImageLoaded(epoch, attachment_id, picture) => {
-                self.finish_inline_image(epoch, &attachment_id, picture);
+            Message::InlineImageLoaded(epoch, message_id, attachment_id, picture) => {
+                self.finish_inline_image(epoch, &message_id, &attachment_id, picture);
             }
             Message::AttachmentSaved(request, outcome) => {
                 self.finish_attachment_save(request, outcome);

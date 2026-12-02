@@ -12,6 +12,16 @@ const TRUNCATION_NOTICE: &str =
     "\n\n[Message truncated. Use --format raw or --output to read the full body.]";
 const MAX_CONTENT_BYTES: usize = MAX_OUTPUT_BYTES - TRUNCATION_NOTICE.len();
 
+/// Plain `text` within the bound HTML read as text keeps to, with the same
+/// notice when it is cut short.
+pub(super) fn within_bound(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.len() <= MAX_OUTPUT_BYTES {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let end = text.floor_char_boundary(MAX_CONTENT_BYTES);
+    std::borrow::Cow::Owned(format!("{}{TRUNCATION_NOTICE}", &text[..end]))
+}
+
 pub(super) fn to_markdown(html: &str) -> String {
     // Within the output's own bound, so a body cut short is not read whole.
     let body = rich::parse_within(html, MAX_CONTENT_BYTES);

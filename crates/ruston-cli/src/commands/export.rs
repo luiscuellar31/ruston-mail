@@ -45,7 +45,7 @@ pub async fn run(ctx: &Ctx, folder: String, out: PathBuf, max: u32) -> Result<()
             terminal::println!(
                 "Skipped {} \"{}\": {}",
                 skipped.meta.id,
-                skipped.meta.subject,
+                terminal::screen_line(&skipped.meta.subject),
                 skipped.error
             );
         }

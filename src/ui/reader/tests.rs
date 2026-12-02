@@ -433,6 +433,64 @@ fn the_senders_style_counts_unless_settings_leave_it_out() {
 }
 
 #[test]
+fn each_line_of_a_centered_block_is_centered_on_its_own() {
+    // A footer's lines, a link after a line break, as `<br>` sets them.
+    let centered = RichBlock {
+        kind: BlockKind::Paragraph(vec![
+            RichSpan {
+                text: "Care plan for two years\n".into(),
+                ..RichSpan::default()
+            },
+            RichSpan {
+                text: "Learn more".into(),
+                link: Some("https://example.com/".into()),
+                ..RichSpan::default()
+            },
+        ]),
+        quote_depth: 0,
+        hidden: false,
+        centered: true,
+        joined: false,
+    };
+    let context = egui::Context::default();
+    theme::install(&context);
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(600.0);
+        block(
+            ui,
+            &centered,
+            no_pictures(),
+            Reading::default(),
+            &mut Vec::new(),
+        );
+    });
+    // Where the first line of the text that starts with `word` is drawn.
+    let line = |word: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(word) => {
+                    Some(text.galley.rows[0].rect().translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("the line is drawn")
+    };
+    let (first, link) = (line("Care plan"), line("Learn more"));
+    output.drop_without_applying_deltas();
+    assert!(
+        link.top() >= first.bottom() - 1.0,
+        "the link starts the next line: {first:?} {link:?}"
+    );
+    assert!(
+        (first.center().x - link.center().x).abs() < 1.0,
+        "both lines are centered: {first:?} {link:?}"
+    );
+    assert!(first.left() > 100.0, "a short line is centered: {first:?}");
+}
+
+#[test]
 fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
     let body = ruston_core::html::rich::parse(
         "<table><tr><th>Item</th><th>Price</th></tr>\
@@ -479,6 +537,47 @@ fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
         data_tables: false,
         ..Reading::default()
     }));
+}
+
+#[test]
+fn a_table_of_data_keeps_each_cells_text_on_one_line() {
+    // Cells wider than the least a grid gives a column, as an order's are.
+    let body = ruston_core::html::rich::parse(
+        "<table><tr><td>Model&nbsp;#:</td><td>ZX-4471-B</td></tr>\
+         <tr><td>Qty:</td><td>1</td></tr></table>",
+    );
+    let table = body.blocks[0].clone();
+    assert!(matches!(table.kind, BlockKind::Table(_)));
+    let context = egui::Context::default();
+    theme::install(&context);
+    // A grid settles its columns over a frame or two.
+    for frame in 0..3 {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(600.0);
+            block(
+                ui,
+                &table,
+                no_pictures(),
+                Reading::default(),
+                &mut Vec::new(),
+            );
+        });
+        let lines: Vec<(String, usize)> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.galley.rows.len()))
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(lines.len(), 4, "frame {frame}: every cell is drawn");
+        for (text, rows) in lines {
+            assert_eq!(rows, 1, "frame {frame}: {text:?} keeps to one line");
+        }
+    }
 }
 
 #[test]
@@ -2492,7 +2591,11 @@ fn a_failed_save_is_told_beside_its_own_file() {
     theme::install(&context);
     let saves = AttachmentSaves {
         saving: None,
-        failed: Some(("photo.jpg", crate::downloads::SaveError::Failed)),
+        failed: Some((
+            reader.detail().messages[0].id.as_str(),
+            "photo.jpg",
+            crate::downloads::SaveError::Failed,
+        )),
         images: None,
     };
     let output = context.run_ui(egui::RawInput::default(), |ui| {
@@ -2795,7 +2898,8 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     });
     let context = egui::Context::default();
     theme::install(&context);
-    let frame = |images: &HashMap<String, InlineImage>, reading: Reading| {
+    let frame = |images: &MessagePictures, reading: Reading| {
+        let images = HashMap::from([(message_id.clone(), images.clone())]);
         let mut messages = Vec::new();
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
@@ -2805,7 +2909,7 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
                 reader.preview_at(0),
                 &reader,
                 AttachmentSaves {
-                    images: Some(images),
+                    images: Some(&images),
                     ..AttachmentSaves::default()
                 },
                 reading,
@@ -2865,8 +2969,78 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     assert!(says(&shapes, "Image not loaded: Logo"));
     // The picture left with its conversation, and so does its texture, at
     // the window's next frame.
-    forget_textures(&context, &none);
+    forget_textures(&context, &HashMap::new());
     assert!(!has_texture());
+}
+
+#[test]
+fn a_part_of_the_same_id_in_another_message_is_that_message_s_own() {
+    // A PGP/MIME body names its parts by their place in it, so two such
+    // messages each have a `mime-1`.
+    let message = |id: &str| {
+        let mut message = header_message(Some("Alex Rivera"));
+        message.id = id.into();
+        message.body = MessageBody::Rich(ruston_core::html::rich::parse(
+            "<img src='cid:photo@example.com' alt='Photo'>",
+        ));
+        message.attachments = vec![MailAttachment {
+            id: "mime-1".into(),
+            name: "photo.png".into(),
+            size: 2_048,
+            inline: true,
+            content_id: Some("photo@example.com".into()),
+        }];
+        message
+    };
+    let reader = ConversationReader::new(ConversationDetail {
+        id: "conversation".into(),
+        subject: None,
+        labels: Vec::new(),
+        messages: vec![message("first"), message("second")],
+    });
+    // The first message's picture is here, and its part is being saved.
+    let images = HashMap::from([(
+        "first".to_owned(),
+        HashMap::from([(
+            "mime-1".to_owned(),
+            InlineImage::Shown(std::sync::Arc::new(crate::pictures::Picture {
+                size: [2, 2],
+                rgba: vec![255; 16],
+            })),
+        )]),
+    )]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut messages = Vec::new();
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(680.0);
+        message_card(
+            ui,
+            &reader.detail().messages[1],
+            reader.preview_at(1),
+            &reader,
+            AttachmentSaves {
+                saving: Some(("first", "mime-1")),
+                failed: None,
+                images: Some(&images),
+            },
+            Reading::default(),
+            &mut messages,
+        );
+    });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+
+    // The second message asks for its own picture rather than draw the
+    // first one's, and its file is not the one being saved.
+    assert!(
+        matches!(&messages[..], [Message::LoadInlineImage(message, attachment)]
+            if message == "second" && attachment == "mime-1"),
+        "{}",
+        messages.len()
+    );
+    assert!(visible_text_rect(&shapes, "Loading picture: Photo").is_some());
+    assert!(visible_text_rect(&shapes, "Saving…").is_none());
 }
 
 #[test]
@@ -2880,6 +3054,8 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
     context.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
+            .entry("message".into())
+            .or_default()
             .insert("logo".into(), (0, texture));
     });
     let kept = |context: &egui::Context| {
@@ -2889,7 +3065,10 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
         })
     };
 
-    let images = HashMap::from([("logo".to_owned(), InlineImage::Loading)]);
+    let images = HashMap::from([(
+        "message".to_owned(),
+        HashMap::from([("logo".to_owned(), InlineImage::Loading)]),
+    )]);
     forget_textures(&context, &images);
     assert_eq!(kept(&context), 1);
     // Nothing open, as after closing the reader or signing out.

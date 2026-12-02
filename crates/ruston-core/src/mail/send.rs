@@ -404,6 +404,7 @@ impl Client {
     ) -> Result<Vec<(&'a str, Delivery<'a>)>> {
         let mut modulus_cache: Option<api::keys::SrpModulus> = None;
         let mut deliveries = Vec::with_capacity(recipients.len());
+        let mut unencrypted = 0;
         for (email, keys) in recipients {
             let delivery = match (RecipientKey::pick(keys), eo) {
                 (RecipientKey::Verified(key), _) => {
@@ -440,11 +441,17 @@ impl Client {
                     Delivery::Password(entry)
                 }
                 (RecipientKey::Missing, None) => {
-                    tracing::warn!(target: "ruston_core::send", recipient = %email, "external recipient with no key — sending CLEARTEXT (Type 4)");
+                    tracing::debug!(target: "ruston_core::send", recipient = %email, "external recipient with no key — sending CLEARTEXT (Type 4)");
+                    unencrypted += 1;
                     Delivery::Clear
                 }
             };
             deliveries.push((email.as_str(), delivery));
+        }
+        if unencrypted > 0 {
+            // How many, not who: warnings show without `-v`, where a log
+            // could keep them.
+            tracing::warn!(target: "ruston_core::send", recipients = unencrypted, "external recipients with no key — sending CLEARTEXT (Type 4)");
         }
         Ok(deliveries)
     }

@@ -105,8 +105,9 @@ AppStream metadata with `appstreamcli validate`. Windows builds `ruston.exe`
 and `ruston-cli.exe` and checks them with
 [`verify-windows.ps1`](../packaging/windows/verify-windows.ps1): their
 architecture, that the desktop is a window app and the CLI a console program,
-that they load only DLLs Windows includes, their manifest, and their version
-information against each package. This catches a missing resource or C
+that they ask for address randomization, data that does not run, and Control
+Flow Guard, that they load only DLLs Windows includes, their manifest, and
+their version information against each package. This catches a missing resource or C
 runtime. [`test-mailto-registration.ps1`](../packaging/windows/test-mailto-registration.ps1)
 registers it as a `mailto` handler twice and unregisters it, checking that
 other apps' registrations and the default email app stay as they were. Then
@@ -691,9 +692,11 @@ about them, and Smart App Control does not run them.
 [`smoke-test.ps1`](../packaging/windows/smoke-test.ps1) starts `ruston.exe`
 and fails unless its window opens and draws without an error box, then closes
 it. [`test-installer.ps1`](../packaging/windows/test-installer.ps1) installs
-silently, checks the files, shortcut and registration, starts the installed
-app, uninstalls, and checks that another app's registration survived. It
-installs into the real user profile, so run it on a disposable machine, or
+silently, checks the files, shortcut, registration and the folder added at the
+end of the user's `PATH`, starts the installed app, uninstalls, and checks that
+another app's registration survived and the `PATH` it planted, a variable
+unexpanded in it, is back as it was. It installs into the real user profile,
+so run it on a disposable machine, or
 with `$env:RUSTON_DEMO = "1"` set so the app it starts opens the fictional
 mailbox.
 
