@@ -1414,7 +1414,9 @@ instead of an unknown outcome.
   reading shows such a body. Core reads such a body with mail-parser and lets
   go of the messages nested in it one after the other, so a body of tens of
   thousands of `message/rfc822` parts, each inside the last, does not run a
-  worker thread out of stack.
+  worker thread out of stack. A body of more than a thousand parts is read
+  as text with none of them, as an HTML body too costly to build is read as
+  its text.
 - [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs) owns live CLI EML
   reconstruction. It decrypts one message and then downloads each attachment
   using the same metadata, those inside a PGP/MIME body taken from the body

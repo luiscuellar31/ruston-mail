@@ -161,9 +161,18 @@ fn looks_like_id(reference: &str) -> bool {
     reference.len() >= MIN_MESSAGE_ID_LEN && reference.ends_with("==") && !reference.contains(' ')
 }
 
-/// A decrypted body read as MIME.
+/// The most parts a decrypted body may have to be read as MIME. Each part
+/// can be an attachment both interfaces list, and the parser keeps some
+/// 700 bytes for each: half a million, in 13 MB of body, held 360 MB.
+const MAX_MIME_PARTS: usize = 1_000;
+
+/// A decrypted body read as MIME, unless it has more than
+/// [`MAX_MIME_PARTS`] parts, when it is read as text with none of them.
 fn parse_mime(raw: &[u8]) -> Option<Mime<'_>> {
-    mail_parser::MessageParser::default().parse(raw).map(Mime)
+    mail_parser::MessageParser::default()
+        .parse(raw)
+        .map(Mime)
+        .filter(|msg| msg.parts.len() <= MAX_MIME_PARTS)
 }
 
 /// A body read as MIME, which lets go of the messages inside it one after

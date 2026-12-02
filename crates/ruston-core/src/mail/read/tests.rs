@@ -685,6 +685,28 @@ fn a_pgp_mime_body_of_messages_nested_deep_reads_within_a_workers_stack() {
 }
 
 #[test]
+fn a_pgp_mime_body_of_too_many_parts_reads_as_text_with_none_of_them() {
+    // Its root is a part too, so it holds one more than its attachments.
+    let body = |attachments: usize| {
+        let mut body = "Content-Type: multipart/mixed; boundary=b\r\n\r\n".to_owned();
+        body.push_str(&"--b\r\nContent-Type: application/octet-stream\r\n\r\n".repeat(attachments));
+        body.push_str("--b--\r\n");
+        body.into_bytes()
+    };
+    let most = body(MAX_MIME_PARTS - 1);
+    assert_eq!(extract_mime(&most).2.len(), MAX_MIME_PARTS - 1);
+    assert_eq!(mime_attachment_parts(&most).len(), MAX_MIME_PARTS - 1);
+
+    let over = body(MAX_MIME_PARTS);
+    let (text, mime_type, attachments) = extract_mime(&over);
+    assert_eq!(text.as_bytes(), over.as_slice());
+    assert_eq!(mime_type, MimeType::PlainText.as_str());
+    assert!(attachments.is_empty());
+    assert!(mime_attachment_parts(&over).is_empty());
+    assert_eq!(mime_attachment(&over, 1), None);
+}
+
+#[test]
 fn a_text_file_inside_a_pgp_mime_body_keeps_its_bytes() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     // "café;1" as a spreadsheet on Windows writes a CSV: one byte for "é".

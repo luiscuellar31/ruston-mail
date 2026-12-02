@@ -396,7 +396,8 @@ their own: the body's covers them. Ruston refuses to save one only when the
 body's signature is invalid, and saves it otherwise, as it shows such a body:
 unsigned, or unverified because the sender's keys are not available. A
 forward sends them as attachments of its own, pictures shown in the body
-among them.
+among them. A body of more than a thousand parts shows as plain text, with
+no attachments listed from inside it.
 
 New local attachments are limited to 32 MiB per file and 128 MiB combined in
 both the desktop and CLI. These are Ruston's safety limits; Proton may impose
