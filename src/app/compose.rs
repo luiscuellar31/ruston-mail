@@ -221,6 +221,10 @@ pub struct Compose {
     opened_cc: String,
     subject: String,
     body: String,
+    /// What the body opened with: the account's signature below a line to
+    /// write on, or nothing. Leaving it as it was, or emptying it, is not
+    /// writing.
+    opened_body: String,
     attachments: Vec<PathBuf>,
     /// The size of each attached file once read on the blocking pool; `None`
     /// for a file that could not be read.
@@ -562,8 +566,13 @@ impl Compose {
             && self.cc.trim() == self.opened_cc
             && self.bcc.trim().is_empty()
             && self.subject.trim().is_empty()
-            && self.body.trim().is_empty()
+            && (self.body.trim().is_empty() || self.body.trim() == self.opened_body.trim())
             && self.attachments.is_empty()
+    }
+
+    /// Whether the body opened with the signature, which writing goes above.
+    pub fn opened_signed(&self) -> bool {
+        !self.opened_body.is_empty()
     }
 
     /// Why the message cannot be sent, if it cannot. The window asks on every
@@ -758,13 +767,27 @@ impl App {
             return self.ask_for_another_message();
         }
         let id = self.next_compose_id();
+        let body = self.signed_body();
         self.compose = Some(Compose {
             id,
             senders: self.sender_addresses(),
             domains: self.settings.recipient_domains(),
+            body: body.clone(),
+            opened_body: body,
             ..Compose::default()
         });
         Effects::none()
+    }
+
+    /// What a draft's body opens with: the open account's signature below an
+    /// empty line to write on, or nothing when it has none.
+    pub(super) fn signed_body(&self) -> String {
+        let signature = self.settings.accounts.signature().trim_end();
+        if signature.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{signature}")
+        }
     }
 
     /// The account's addresses a draft can go out from, in Proton's order.
@@ -843,6 +866,7 @@ impl App {
         }
         let id = self.next_compose_id();
         let (to, cc) = (answering.to.join(", "), answering.cc.join(", "));
+        let body = self.signed_body();
         let mut compose = Compose {
             id,
             kind,
@@ -854,6 +878,8 @@ impl App {
             opened_cc: cc.clone(),
             to,
             cc,
+            body: body.clone(),
+            opened_body: body,
             domains: self.settings.recipient_domains(),
             ..Compose::default()
         };

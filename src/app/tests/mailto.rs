@@ -44,6 +44,24 @@ fn email_links_wait_through_login_and_open_only_an_editable_new_message() {
 }
 
 #[test]
+fn an_email_links_text_comes_before_the_signature() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::SetSignature("Alex".into()));
+    let _ = receive_mailto(&mut app, "mailto:team@example.org?body=Hola");
+    let _ = app.update(Message::OpenPendingMailto);
+    assert_eq!(
+        app.compose().unwrap().field(ComposeField::Body),
+        "Hola\n\nAlex"
+    );
+    let _ = app.update(Message::CloseCompose);
+    let _ = app.update(Message::DiscardCompose);
+
+    let _ = receive_mailto(&mut app, "mailto:team@example.org");
+    let _ = app.update(Message::OpenPendingMailto);
+    assert_eq!(app.compose().unwrap().field(ComposeField::Body), "\n\nAlex");
+}
+
+#[test]
 fn email_links_never_replace_a_blank_written_or_sending_draft() {
     let mut app = loaded_demo_app();
     let _ = app.update(Message::OpenCompose);

@@ -448,6 +448,14 @@ in its `xn--` form. Letters from another script that only look Latin, as in a
 fake `paypal.com`, are refused. When a domain's script is the only problem, the
 composer says how to send it anyway.
 
+To end what you write with the same text every time, type it in **Signature**
+under Settings › Writing. New messages, replies and forwards then open with it
+below a blank line, and what you write goes above it; change or delete it in a
+message before sending, and it stays as it is in Settings. A message left as it
+opened, signature and all, closes without asking. Each account has its own,
+and an empty one adds nothing. It is Ruston Mail's own: the signature set for
+an address in Proton's web app is not added.
+
 To type international domains as they are written, turn on **Accept
 international domain names** under Settings → Advanced. The composer then
 sends each such domain in its ASCII `xn--` form and names both forms in a
@@ -580,6 +588,7 @@ Settings control:
 - Whether the pictures a message carries within it are shown.
 - Whether links require confirmation.
 - Whether the composer opens in the reading pane or a new window.
+- A signature that ends what you write, for the account open (Writing).
 - Plain-text or HTML sending.
 - Whether the composer checks recipient encryption while you write (Advanced).
 - Whether recipient fields accept international domain names (Advanced).

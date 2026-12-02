@@ -305,6 +305,8 @@ pub enum Message {
     /// it goes for good on its own, asking first when it never did; none
     /// keeps it there.
     SetDeleteAfter(Option<DeleteAfter>),
+    /// Ends what the open account writes with this text; empty adds none.
+    SetSignature(String),
     /// Picks the folder a run opens in.
     SetStartFolder(StartFolder),
     /// Writes a message out as HTML, or as plain text.
@@ -1071,6 +1073,9 @@ impl App {
                 self.remember(|settings| settings.notice_seconds = seconds);
             }
             Message::SetDeleteAfter(after) => return self.set_delete_after(after),
+            Message::SetSignature(signature) => {
+                self.remember(|settings| settings.accounts.set_signature(signature));
+            }
             Message::SetStartFolder(start) => self.remember(|settings| settings.start = start),
             Message::SetComposeFormat(format) => {
                 self.remember(|settings| settings.compose_format = format);

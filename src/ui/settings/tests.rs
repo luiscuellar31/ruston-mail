@@ -158,6 +158,22 @@ fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
 }
 
 #[test]
+fn the_signature_is_written_under_writing() {
+    let shapes = drawn(SettingsSection::Writing);
+    let writing = text_rect(&shapes, "Writing");
+    assert!(text_rect(&shapes, "Signature").top() > writing.bottom());
+    assert!(visible_text_rect(&drawn(SettingsSection::General), "Signature").is_none());
+
+    let current = Settings::default();
+    let mut draft = current.clone();
+    draft.accounts.set_signature("Alex".into());
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetSignature(signature)] if signature == "Alex"
+    ));
+}
+
+#[test]
 fn how_long_notices_stay_is_chosen_under_general() {
     let shapes = drawn(SettingsSection::General);
     let general = text_rect(&shapes, "General");

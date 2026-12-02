@@ -24,6 +24,10 @@ pub struct Account {
     /// Mail deletes it for good; none when it never does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delete_after: Option<DeleteAfter>,
+    /// The text that ends what this account writes, as it was typed; empty
+    /// when it adds none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    signature: String,
 }
 
 /// The accounts, in the order they were added, and the profile of the one
@@ -44,6 +48,7 @@ impl Default for Accounts {
                 address: None,
                 folder: None,
                 delete_after: None,
+                signature: String::new(),
             }],
             active: DEFAULT_SESSION_PROFILE.to_owned(),
         }
@@ -113,6 +118,20 @@ impl Accounts {
         }
     }
 
+    /// The text that ends what the open account writes; empty for none.
+    pub fn signature(&self) -> &str {
+        self.get(&self.active)
+            .map_or("", |account| account.signature.as_str())
+    }
+
+    /// Ends what the open account writes with `signature`; empty adds none.
+    pub fn set_signature(&mut self, signature: String) {
+        let active = self.active.clone();
+        if let Some(account) = self.get_mut(&active) {
+            account.signature = signature;
+        }
+    }
+
     /// The profile a new account signs in under: the first slot no account
     /// takes, none once there are [`MAX_ACCOUNTS`].
     pub fn free_profile(&self) -> Option<String> {
@@ -133,7 +152,8 @@ impl Accounts {
     /// Notes that `profile` signed in, as `address` when one is given, and
     /// opens it, adding it when it is a free slot's; with no address, the
     /// one it had stays. Another address there is another account, which
-    /// starts in its own Inbox, deleting nothing on its own.
+    /// starts in its own Inbox, deleting nothing on its own and with no
+    /// signature.
     pub fn signed_in(&mut self, profile: &str, address: Option<&str>) {
         if self.get(profile).is_none() {
             if self.free_profile().as_deref() != Some(profile) {
@@ -144,6 +164,7 @@ impl Accounts {
                 address: None,
                 folder: None,
                 delete_after: None,
+                signature: String::new(),
             });
         }
         if let Some(account) = self.get_mut(profile)
@@ -156,6 +177,7 @@ impl Accounts {
             {
                 account.folder = None;
                 account.delete_after = None;
+                account.signature.clear();
             }
             account.address = Some(address.to_owned());
         }
@@ -208,6 +230,7 @@ mod tests {
             address: address.map(str::to_owned),
             folder: None,
             delete_after: None,
+            signature: String::new(),
         }
     }
 
@@ -320,6 +343,34 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(older.delete_after(), None);
+    }
+
+    #[test]
+    fn each_account_signs_with_its_own_text() {
+        let mut accounts = Accounts::default();
+        accounts.signed_in("ruston", Some("alex@proton.me"));
+        assert_eq!(accounts.signature(), "");
+        accounts.set_signature("Alex\nSent from my desk".into());
+        accounts.signed_in("ruston-2", Some("sam@proton.me"));
+        assert_eq!(accounts.signature(), "");
+
+        assert!(accounts.open("ruston"));
+        assert_eq!(accounts.signature(), "Alex\nSent from my desk");
+        // Another address under the profile is another account.
+        accounts.signed_in("ruston", Some("kim@proton.me"));
+        assert_eq!(accounts.signature(), "");
+
+        // Kept as typed, and left out when there is none, as before it existed.
+        accounts.set_signature("Kim".into());
+        let written = serde_json::to_value(&accounts).unwrap();
+        assert_eq!(written["list"][0]["signature"], "Kim");
+        assert!(written["list"][1].get("signature").is_none());
+        let older: Accounts = serde_json::from_value(serde_json::json!({
+            "list": [{ "profile": "ruston", "address": "alex@proton.me" }],
+            "active": "ruston",
+        }))
+        .unwrap();
+        assert_eq!(older.signature(), "");
     }
 
     #[test]

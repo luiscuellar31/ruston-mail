@@ -298,10 +298,12 @@ process keeps `settings-demo.json` beside it instead, so nothing changed while
 trying the demo reaches a real account. It
 contains preferences, the window's size and place on screen, whether it was
 maximized, pane widths, and the accounts signed in to, up to five: each one's
-session profile, the address it signed in as, and the folder or label last
-read in it, which signing out of that account removes. A folder or label you
-created stays with its own account: another account signing in under the same
-profile opens its own Inbox, so that name never reaches it. It does not
+session profile, the address it signed in as, the folder or label last read in
+it, how long its Trash and Spam keep mail, and the signature written for it,
+all of which signing out of that account removes. A folder or label you
+created, and your signature, stay with their own account: another account
+signing in under the same profile opens its own Inbox with no signature, so
+neither reaches it. It does not
 contain account passwords or session tokens. A missing, incomplete, or damaged
 settings file falls back to defaults. One that is there but cannot be read is
 first renamed with `.unreadable` added, such as `settings.json.unreadable`, so

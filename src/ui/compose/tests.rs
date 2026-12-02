@@ -424,6 +424,38 @@ fn a_new_draft_puts_the_cursor_where_writing_starts() {
     assert_eq!(focused_after_showing(&app), Some(body_id(reply)));
 }
 
+#[test]
+fn a_signed_reply_is_written_above_its_signature() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::SetSignature("Alex".into()));
+    answer(&mut app, AnswerKind::Reply, Vec::new());
+    let frame = |app: &crate::app::App, events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        context
+            .run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| show(ui, app.compose().unwrap(), &mut messages),
+            )
+            .drop_without_applying_deltas();
+        messages
+    };
+
+    // The reply starts in its body, where the first letters go above.
+    frame(&app, Vec::new());
+    for message in frame(&app, vec![egui::Event::Text("Thanks".into())]) {
+        let _ = app.update(message);
+    }
+    assert_eq!(
+        app.compose().unwrap().field(ComposeField::Body),
+        "Thanks\n\nAlex"
+    );
+}
+
 /// Opens the demo's first conversation in `app`, its last message carrying
 /// `files`, and answers that message `kind`.
 fn answer(app: &mut crate::app::App, kind: AnswerKind, files: Vec<crate::mail::MailAttachment>) {

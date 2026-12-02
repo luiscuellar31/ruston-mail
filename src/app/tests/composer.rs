@@ -29,6 +29,57 @@ fn escape_key_prompts_to_discard_when_message_has_content() {
 }
 
 #[test]
+fn a_draft_opens_with_the_signature_below_a_line_to_write_on() {
+    let mut app = loaded_demo_app();
+    let body = |app: &App| app.compose().unwrap().field(ComposeField::Body).to_owned();
+    let _ = app.update(Message::OpenCompose);
+    assert_eq!(body(&app), "", "none by default");
+    let _ = app.update(Message::CloseCompose);
+
+    // Trailing blank lines of the text typed in Settings are left out.
+    let _ = app.update(Message::SetSignature("Alex\nSent from my desk\n\n".into()));
+    let _ = app.update(Message::OpenCompose);
+    assert_eq!(body(&app), "\n\nAlex\nSent from my desk");
+    assert!(
+        app.compose().unwrap().is_untouched(),
+        "opening signed is not writing"
+    );
+    let _ = app.update(Message::CloseCompose);
+    assert!(
+        app.compose().is_none(),
+        "closed as it opened, it asks nothing"
+    );
+
+    // Written above it is written; emptied, nothing is lost.
+    let _ = app.update(Message::OpenCompose);
+    let _ = app.update(Message::ComposeChanged(
+        ComposeField::Body,
+        "Hi\n\nAlex\nSent from my desk".into(),
+    ));
+    assert!(!app.compose().unwrap().is_untouched());
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, String::new()));
+    assert!(app.compose().unwrap().is_untouched());
+    let _ = app.update(Message::CloseCompose);
+
+    // Answers open with it too: the original goes below what is written.
+    open_conversation(&mut app, "demo-0");
+    for kind in [AnswerKind::Reply, AnswerKind::Forward] {
+        let _ = app.update(Message::Answer {
+            message_id: "demo-0-2".into(),
+            kind,
+        });
+        assert_eq!(body(&app), "\n\nAlex\nSent from my desk", "{kind:?}");
+        let _ = app.update(Message::CloseCompose);
+        let _ = app.update(Message::DiscardCompose);
+    }
+
+    // A blank one adds nothing.
+    let _ = app.update(Message::SetSignature(" \n ".into()));
+    let _ = app.update(Message::OpenCompose);
+    assert_eq!(body(&app), "");
+}
+
+#[test]
 fn typing_clears_discard_prompt() {
     let mut app = loaded_demo_app();
     let _ = app.update(Message::OpenCompose);

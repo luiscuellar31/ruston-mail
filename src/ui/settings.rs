@@ -223,7 +223,7 @@ fn reading(ui: &mut egui::Ui, settings: &mut Settings) {
     });
 }
 
-/// Where a message is written and how it is sent.
+/// Where a message is written, how it is sent, and what ends it.
 fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
     section(ui, title(SettingsSection::Writing), |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -253,6 +253,27 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
         description(
             ui,
             "How a message you write is sent. Either way you write text: a tag you type is shown as you typed it, never obeyed.",
+        );
+        ui.add_space(10.0);
+
+        let label = ui.label("Signature");
+        let mut signature = settings.accounts.signature().to_owned();
+        let edited = ui
+            .add(
+                egui::TextEdit::multiline(&mut signature)
+                    .id_salt("signature")
+                    .frame(widgets::field_frame(ui))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4),
+            )
+            .labelled_by(label.id)
+            .changed();
+        if edited {
+            settings.accounts.set_signature(signature);
+        }
+        description(
+            ui,
+            "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now; leave it empty for none.",
         );
     });
 }
@@ -686,6 +707,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.accounts.delete_after() != current.accounts.delete_after() {
         messages.push(Message::SetDeleteAfter(draft.accounts.delete_after()));
+    }
+    if draft.accounts.signature() != current.accounts.signature() {
+        messages.push(Message::SetSignature(draft.accounts.signature().to_owned()));
     }
     if draft.check_for_updates != current.check_for_updates {
         messages.push(Message::SetCheckForUpdates(draft.check_for_updates));
