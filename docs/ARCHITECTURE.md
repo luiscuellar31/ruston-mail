@@ -701,8 +701,10 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag and for each
-node before the one another is put in front of (markup in a table outside its
+tree would cost, a step for each element open around each tag, for each
+element above the last `<b>` or `<font>` left open at each run of text (the
+parser walks down to it to check it is still open, and a line break ends a
+run), and for each node before the one another is put in front of (markup in a table outside its
 cells goes before the table, and the sanitizer's tree looks for the table among
 what holds it, from the first), and how many
 nodes the tree would hold (elements with their attributes, and comments, which

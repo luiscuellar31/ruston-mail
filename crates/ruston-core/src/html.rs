@@ -205,9 +205,10 @@ const CLOSED_BY_THEIR_NEXT: &[&str] = &[
 /// Counts what the tree of a body costs while the parser builds it.
 struct CostSink {
     open: RefCell<Vec<html5ever::LocalName>>,
-    /// Each of [`FORMATTING_ELEMENTS`] still open, or `None` for one that
-    /// took the place of an older one like it in the parser's list.
-    formatting: RefCell<Vec<Option<Rc<Formatting>>>>,
+    /// Each of [`FORMATTING_ELEMENTS`] still open, with how many elements
+    /// were open around it, and its kind, or `None` for one that took the
+    /// place of an older one like it in the parser's list.
+    formatting: RefCell<Vec<(usize, Option<Rc<Formatting>>)>>,
     /// How many of `formatting` are alike, for each kind the parser lists.
     alike: RefCell<BTreeMap<Rc<Formatting>, usize>>,
     /// What the parser lists: how many elements, and their attributes.
@@ -219,9 +220,9 @@ struct CostSink {
 }
 
 impl CostSink {
-    /// Notes one of [`FORMATTING_ELEMENTS`] opening, and tells the steps
-    /// comparing it with those the parser lists costs.
-    fn open_formatting(&self, tag: &Tag) -> usize {
+    /// Notes one of [`FORMATTING_ELEMENTS`] opening inside `depth` elements,
+    /// and tells the steps comparing it with those the parser lists costs.
+    fn open_formatting(&self, tag: &Tag, depth: usize) -> usize {
         let (listed, attributes) = self.compared.get();
         let steps = (listed * tag.attrs.len() + attributes) * FORMATTING_ATTRIBUTE_STEPS;
         let mut sorted = tag.attrs.clone();
@@ -230,20 +231,21 @@ impl CostSink {
         let mut alike = self.alike.borrow_mut();
         let count = alike.entry(kind.clone()).or_default();
         // The parser lists three at most that are alike.
-        self.formatting.borrow_mut().push(if *count < 3 {
+        let listed_kind = if *count < 3 {
             *count += 1;
             self.compared
                 .set((listed + 1, attributes + tag.attrs.len()));
             Some(kind)
         } else {
             None
-        });
+        };
+        self.formatting.borrow_mut().push((depth, listed_kind));
         steps
     }
 
     /// Notes the last of [`FORMATTING_ELEMENTS`] left open ending.
     fn close_formatting(&self) {
-        let Some(Some(kind)) = self.formatting.borrow_mut().pop() else {
+        let Some((_, Some(kind))) = self.formatting.borrow_mut().pop() else {
             return;
         };
         let (listed, attributes) = self.compared.get();
@@ -279,11 +281,12 @@ impl TokenSink for CostSink {
                     if CLOSED_BY_THEIR_NEXT.contains(&&*tag.name) {
                         close(&mut open, &tag.name);
                     }
+                    let depth = open.len();
                     if !VOID_ELEMENTS.contains(&&*tag.name) {
                         open.push(tag.name.clone());
                     }
                     if formats {
-                        steps = steps.saturating_add(self.open_formatting(tag));
+                        steps = steps.saturating_add(self.open_formatting(tag, depth));
                     }
                 }
                 // Nothing but its own end closes one of the formatting
@@ -295,6 +298,15 @@ impl TokenSink for CostSink {
                 }
             }
             self.work.set(self.work.get().saturating_add(steps));
+        }
+        // Before each run of text, and a line break ends one, the parser
+        // checks the last formatting element left open is still open: it
+        // walks from the innermost element open down to it.
+        if let Token::CharacterTokens(_) = &token
+            && let Some(&(depth, _)) = self.formatting.borrow().last()
+        {
+            let walked = self.open.borrow().len().saturating_sub(depth);
+            self.work.set(self.work.get().saturating_add(walked));
         }
         // The parser is what the limits spare, so it reads no more past one.
         if self.cost().is_too_much() {
@@ -1089,6 +1101,27 @@ mod tests {
             .repeat(2_000);
         assert!(tree_cost(&conditional).size < MAX_TREE_SIZE / 10);
         assert!(sanitize(&conditional).contains("<p>word</p>"));
+    }
+
+    #[test]
+    fn text_under_an_open_formatting_element_counts_the_walk_down_to_it() {
+        // Before each run of text the parser walks from the innermost element
+        // open down to the last `<b>` or `<font>` left open, and each line
+        // break ends a run: under six thousand elements, four hundred
+        // thousand of them took a second.
+        let hostile = format!("<b>{}{}", "<div>".repeat(6_000), "\n".repeat(4_000));
+        assert!(tree_cost(&hostile).work > MAX_TREE_WORK);
+        assert!(!sanitize(&hostile).contains("<div>"));
+        // With none of them open, the same text walks nowhere.
+        let plain = format!("{}{}", "<div>".repeat(6_000), "\n".repeat(4_000));
+        assert!(tree_cost(&plain).work < MAX_TREE_WORK);
+
+        // Real mail that sets a whole layout in one font stays far under.
+        let font = format!(
+            "<font face=\"Arial\">{}</font>",
+            "<table><tr><td><p>line\nline\nline</p></td></tr></table>\n".repeat(5_000)
+        );
+        assert!(tree_cost(&font).work < MAX_TREE_WORK / 10);
     }
 
     #[test]
