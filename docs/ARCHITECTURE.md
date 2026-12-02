@@ -1419,11 +1419,14 @@ instead of an unknown outcome.
   as text with none of them, as an HTML body too costly to build is read as
   its text.
 - [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs) owns live CLI EML
-  reconstruction. It decrypts one message and then downloads each attachment
+  reconstruction. It decrypts a message and then downloads each attachment
   using the same metadata, those inside a PGP/MIME body taken from the body
   it decrypted, writing MIME parts sequentially to a hidden
-  temporary file. Message-ID comes from Proton's `ExternalID`, and
-  In-Reply-To and References from the message's raw `Header`; an ID that is
+  temporary file. Up to three messages of a page are under way at once and
+  are reported in listing order; when one stops the export, the others are
+  let go of and their hidden files removed. Message-ID comes from Proton's
+  `ExternalID`, and In-Reply-To and References from the message's raw
+  `Header`; an ID that is
   not printable ASCII, or that holds a bracket, is left out rather than
   written. A complete file is hard-linked to its final name, which
   fails rather than replace an existing export; file systems without hard

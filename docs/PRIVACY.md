@@ -437,10 +437,11 @@ written under a hidden temporary name (`.message-….eml.tmp`) and moved to its
 final name only once complete, so a file under its final name is always
 whole, and running the export again skips it. A message that cannot be
 decrypted, or whose attachments cannot, is skipped and its temporary file
-removed. A failed request or write removes the current temporary file and
-stops; files exported earlier remain. An interrupted process may leave a
-hidden temporary file holding plaintext, which the next export into that
-directory replaces when it reaches that message. Files that an older version
+removed. A failed request or write stops the export and removes the
+temporary files of the messages under way; files already exported remain.
+An interrupted process may leave a hidden temporary file holding plaintext,
+which the next export into that directory replaces when it reaches that
+message. Files that an older version
 left incomplete count as exported.
 
 ## Network connections

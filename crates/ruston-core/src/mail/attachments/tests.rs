@@ -775,6 +775,97 @@ async fn an_export_stops_at_its_maximum_inside_a_page() {
 }
 
 #[tokio::test]
+async fn an_export_opens_a_few_messages_at_once() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let messages: Vec<_> = ["m1", "m2", "m3"]
+        .into_iter()
+        .map(|id| {
+            let mut message = message_with_attachment(attachment.clone());
+            message.meta.id = id.into();
+            message.attachments.clear();
+            message.body = body.clone();
+            message.mime_type = "text/plain".into();
+            message
+        })
+        .collect();
+    serve_folder(&server, &messages).await;
+    // Each message takes a second to come: one after the other, three.
+    for message in &messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/mail/v4/messages/{}", message.meta.id)))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(1))
+                    .set_body_json(serde_json::json!({"Code": 1000, "Message": message})),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    let folder = export_directory("export-together");
+
+    let started = std::time::Instant::now();
+    let written = client.export_folder("inbox", &folder, 10).await;
+    let took = started.elapsed();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert_eq!(written.unwrap(), 3);
+    assert!(
+        took < std::time::Duration::from_millis(2500),
+        "took {took:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_export_that_stops_leaves_no_hidden_file_of_a_message_under_way() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let message = |id: &str| {
+        let mut message = message_with_attachment(attachment.clone());
+        message.meta.id = id.into();
+        message.body = body.clone();
+        message.mime_type = "text/plain".into();
+        message
+    };
+    serve_folder(&server, &[message("refused"), message("under-way")]).await;
+    // Proton refuses the session for the first message while the second is
+    // being written, its attachment still on the way.
+    Mock::given(method("GET"))
+        .and(path("/mail/v4/messages/refused"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_delay(std::time::Duration::from_millis(300))
+                .set_body_json(serde_json::json!({"Code": 0, "Error": "refused"})),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mail/v4/attachments/attachment"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(2)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let folder = export_directory("export-stopped");
+
+    let stopped = client.export_folder_report("inbox", &folder, 10).await;
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert!(matches!(stopped, Err(Error::Api(refusal)) if refusal.http_status == 403));
+    // The hidden file held the second message's decrypted body.
+    assert!(files.is_empty(), "{files:?}");
+}
+
+#[tokio::test]
 async fn an_export_asks_for_no_keys_to_check_a_body_it_does_not_vouch_for() {
     let server = MockServer::start().await;
     let (client, attachment) = attachment_client(&server).await;
