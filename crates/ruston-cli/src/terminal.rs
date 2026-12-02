@@ -331,9 +331,10 @@ where
 fn default_filter(verbose: u8) -> &'static str {
     match verbose {
         // rpgp warns whenever it writes a key it read in another form, as
-        // unlocking address keys does on every resume. Nothing is wrong, so
-        // only `-v` shows it.
-        0 => "warn,pgp=error",
+        // unlocking address keys does on every resume, and html5ever of each
+        // tag or text a table holds outside its cells, as many a mail's
+        // layout does. Nothing is wrong, so only `-v` shows them.
+        0 => "warn,pgp=error,html5ever=error",
         1 => "info,ruston_core=debug,ruston_cli=debug",
         2 => "info,ruston_core=trace,ruston_cli=debug",
         _ => "trace",
@@ -502,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn library_warnings_from_rpgp_wait_for_verbose_output() {
+    fn library_warnings_from_rpgp_and_html5ever_wait_for_verbose_output() {
         use std::sync::{Arc, Mutex};
 
         let shown = |verbose| {
@@ -520,6 +521,10 @@ mod tests {
                     target: "pgp::packet::packet_sum",
                     "packet header mismatch between reading and writing"
                 );
+                tracing::warn!(
+                    target: "html5ever::tree_builder",
+                    "foster parenting not implemented"
+                );
                 tracing::warn!(target: "ruston_core::crypto", "address key token invalid");
             });
             String::from_utf8(captured.lock().unwrap().clone()).unwrap()
@@ -527,7 +532,10 @@ mod tests {
 
         let quiet = shown(0);
         assert!(!quiet.contains("packet header mismatch"), "{quiet}");
+        assert!(!quiet.contains("foster parenting"), "{quiet}");
         assert!(quiet.contains("address key token invalid"), "{quiet}");
-        assert!(shown(1).contains("packet header mismatch"));
+        let verbose = shown(1);
+        assert!(verbose.contains("packet header mismatch"), "{verbose}");
+        assert!(verbose.contains("foster parenting"), "{verbose}");
     }
 }
