@@ -1043,7 +1043,8 @@ instead of an unknown outcome.
   without asking.
 - [`interrupt.rs`](../crates/ruston-cli/src/interrupt.rs) handles Ctrl+C in
   every command, and in the terminal interface until it opens, while it signs
-  in or resumes the session; once open, the interface reads it as a key. The
+  in or resumes the session; once open, the interface reads it as a key, and
+  an interrupt sent from outside is the interface's to end on. The
   demo, which has no session, leaves it at its default. Ctrl+C waits through core's
   `Client::settle_session` for any token refresh of the profile to be saved,
   saying so after a quarter of a second, and then ends the program as its
@@ -1062,8 +1063,9 @@ instead of an unknown outcome.
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, or
   while Ctrl+Z suspends it where the shell has job control; on Unix,
-  SIGTERM and SIGHUP end it as quitting does, rather than as their default,
-  which would leave all of that on, and an async
+  SIGTERM, SIGHUP and a SIGINT sent from outside, as `kill -INT` or
+  `timeout -s INT` send it, end it as quitting does, rather than as their
+  default, which would leave all of that on, and an async
   loop over crossterm's event stream, less the mouse moving, which asks for
   nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
