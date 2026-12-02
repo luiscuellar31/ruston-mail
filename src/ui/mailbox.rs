@@ -7,9 +7,9 @@ use jiff::ZonedDateTime;
 use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
-    App, AuthState, DeviceIndex, ListAttempt, ListStatus, MIN_PANEL_WIDTH, MIN_READER_WIDTH,
-    Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout, panel_ratios,
-    panel_widths, widths_beside_rail,
+    App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
+    MIN_READER_WIDTH, Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout,
+    panel_ratios, panel_widths, widths_beside_rail,
 };
 use crate::mail::{
     ConversationSummary, CustomKind, Folder, ListFilter, ListOrder, MailFolder, MailboxError,
@@ -1212,6 +1212,48 @@ pub(super) fn folder_icon(folder: &Folder) -> theme::Icon {
     }
 }
 
+/// In Trash or Spam, the way to delete everything there for good, after a
+/// question, beside Refresh; it waits while Proton empties the folder.
+fn empty_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    if !mailbox.deletes_for_good() {
+        return;
+    }
+    let running = matches!(app.emptying(), Some(Emptying::Running(_)));
+    let title = if running {
+        "Emptying…".to_owned()
+    } else {
+        format!("Empty {}", mailbox.folder().name())
+    };
+    let button = egui::Button::new(title)
+        .wrap_mode(egui::TextWrapMode::Extend)
+        .min_size(egui::vec2(0.0, widgets::icon_button_size(ui).y));
+    // Unfiltered and listed with nothing in it, the folder holds nothing to
+    // empty.
+    let empty = mailbox.filter() == ListFilter::All
+        && !mailbox.has_search_text()
+        && mailbox.is_empty_visible();
+    let enabled = !running && !empty && mailbox.takes_actions();
+    if ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.add(widgets::emphasized(button, widgets::Emphasis::Danger))
+        })
+        .inner
+        .clicked()
+    {
+        messages.push(Message::EmptyFolder);
+    }
+}
+
+/// Why emptying `folder` did not happen.
+fn empty_failure(error: MailboxError, folder: &Folder) -> String {
+    let name = folder.name();
+    match error {
+        MailboxError::Connection => format!("Ruston Mail could not connect to empty {name}."),
+        MailboxError::Service => format!("Proton Mail could not empty {name}. Try again later."),
+        _ => format!("Ruston Mail could not empty {name}. Try again."),
+    }
+}
+
 fn conversation_pane(
     ui: &mut egui::Ui,
     app: &App,
@@ -1231,11 +1273,19 @@ fn conversation_pane(
         // list or running under the button.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             refresh_button(ui, app, mailbox, messages);
+            empty_button(ui, app, mailbox, messages);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::Label::new(list_title(ui, title)).truncate());
             });
         });
     });
+    if let Some(Emptying::Failed(folder, error)) = app.emptying()
+        && folder == mailbox.folder()
+    {
+        ui.label(
+            egui::RichText::new(empty_failure(*error, folder)).color(theme::colors(ui).danger),
+        );
+    }
     ui.add_space(6.0);
 
     let mut query = mailbox.search_query().to_owned();

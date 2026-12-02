@@ -408,7 +408,8 @@ impl ProtonMailService {
 
     /// Applies a user action to rows of one kind, in one request: whole
     /// conversations, or single messages the list shows on their own. Moves
-    /// relabel; nothing is deleted.
+    /// relabel; only `DeleteForever` deletes, and only rows read in Trash or
+    /// Spam.
     pub async fn apply_action(
         &self,
         kind: SummaryKind,
@@ -416,6 +417,11 @@ impl ProtonMailService {
         context: Option<&Folder>,
         action: MailAction,
     ) -> Result<(), MailboxError> {
+        // A row only a search found is read in All mail, where deleting its
+        // conversation would take every copy of it away.
+        if action == MailAction::DeleteForever && !context.is_some_and(Folder::deletes_for_good) {
+            return Err(MailboxError::Unavailable);
+        }
         let client = &self.client;
         let call = async {
             match (kind, action_call(&action)) {
@@ -452,10 +458,25 @@ impl ProtonMailService {
                 (SummaryKind::Message, ActionCall::RemoveLabel(label)) => {
                     client.unlabel_messages(ids, label).await
                 }
+                // What the conversation holds in the folder it is read in.
+                (SummaryKind::Conversation, ActionCall::Delete) => {
+                    client
+                        .delete_conversations(ids, context_label(context))
+                        .await
+                }
+                (SummaryKind::Message, ActionCall::Delete) => client.delete_messages(ids).await,
             }
         };
 
         timed(call).await
+    }
+
+    /// Deletes everything in `folder` for good: Trash or Spam, nothing else.
+    pub async fn empty_folder(&self, folder: &Folder) -> Result<(), MailboxError> {
+        if !folder.deletes_for_good() {
+            return Err(MailboxError::Unavailable);
+        }
+        timed(self.client.empty_folder(label_id(folder))).await
     }
 
     pub(super) fn from_client(client: Client) -> Self {
@@ -600,6 +621,8 @@ enum ActionCall<'a> {
     AddLabel(&'a str),
     /// Take a label the account made off, likewise.
     RemoveLabel(&'a str),
+    /// Delete for good.
+    Delete,
 }
 
 fn action_call(action: &MailAction) -> ActionCall<'_> {
@@ -609,6 +632,7 @@ fn action_call(action: &MailAction) -> ActionCall<'_> {
         MailAction::SetStarred(starred) => ActionCall::Star(*starred),
         MailAction::SetLabel { label, on: true } => ActionCall::AddLabel(label_id(label)),
         MailAction::SetLabel { label, on: false } => ActionCall::RemoveLabel(label_id(label)),
+        MailAction::DeleteForever => ActionCall::Delete,
     }
 }
 

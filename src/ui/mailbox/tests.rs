@@ -3928,6 +3928,109 @@ fn a_row_dragged_onto_the_folded_sidebar_moves_to_the_place_of_that_icon() {
     );
 }
 
+/// The demo with two rows of its own listed in Trash.
+fn rows_in_trash() -> App {
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Trash)));
+    let request = app
+        .mailbox()
+        .and_then(|mailbox| mailbox.status().request_in_flight())
+        .expect("Trash is asked for");
+    let _ = app.update(Message::ConversationsLoaded(
+        request,
+        Ok(ConversationPage {
+            conversations: vec![
+                pagination_row("demo-3", 1000),
+                pagination_row("demo-4", 900),
+            ],
+            total: 2,
+            inspect_candidates: Vec::new(),
+        }),
+    ));
+    app
+}
+
+#[test]
+fn trash_offers_to_delete_a_row_for_good_and_to_empty_it() {
+    let app = rows_in_trash();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let primary = egui::PointerButton::Primary;
+    let (_, shapes) = frame(Default::default());
+
+    let empty = visible_text_rect(&shapes, "Empty Trash").expect("Trash can be emptied");
+    let (asked, _) = frame(click_with(empty.center(), primary, egui::Modifiers::NONE));
+    assert!(matches!(asked.as_slice(), [Message::EmptyFolder]));
+
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row in Trash");
+    let shapes = click_and_settle(&mut frame, row.center(), egui::PointerButton::Secondary);
+    let delete = last_text_rect(&shapes, "Delete permanently").expect("its menu offers it");
+    let (asked, _) = frame(click_with(delete.center(), primary, egui::Modifiers::NONE));
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::DeleteForever)] if id == "demo-4"
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+}
+
+#[test]
+fn an_empty_trash_has_nothing_to_empty() {
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Trash)));
+    let request = app
+        .mailbox()
+        .and_then(|mailbox| mailbox.status().request_in_flight())
+        .expect("Trash is asked for");
+    let _ = app.update(Message::ConversationsLoaded(
+        request,
+        Ok(ConversationPage {
+            conversations: Vec::new(),
+            total: 0,
+            inspect_candidates: Vec::new(),
+        }),
+    ));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+
+    let empty = visible_text_rect(&shapes, "Empty Trash").expect("where it always is");
+    let (asked, _) = frame(click_with(
+        empty.center(),
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    ));
+    assert!(asked.is_empty(), "nothing to empty, nothing asked");
+}
+
+#[test]
+fn the_inbox_offers_no_way_to_delete_for_good() {
+    let app = rows_beside_the_accounts_places();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    assert!(visible_text_rect(&shapes, "Empty Inbox").is_none());
+
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row");
+    let shapes = click_and_settle(&mut frame, row.center(), egui::PointerButton::Secondary);
+    assert!(
+        last_text_rect(&shapes, "Move to…").is_some(),
+        "the menu is open"
+    );
+    assert!(last_text_rect(&shapes, "Delete permanently").is_none());
+}
+
 #[test]
 fn an_offer_to_undo_a_move_of_several_rows_says_how_many() {
     let mut app = two_demo_rows();

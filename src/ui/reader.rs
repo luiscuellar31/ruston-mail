@@ -8,8 +8,8 @@ use super::mailbox::folder_icon;
 use super::widgets::{self, detail};
 use super::{UiState, theme};
 use crate::app::{
-    AnswerKind, ConversationReader, InlineImage, Mailbox, Message, MessagePictures, PendingLink,
-    ReaderState,
+    AnswerKind, ConversationReader, Deletion, InlineImage, Mailbox, Message, MessagePictures,
+    PendingLink, ReaderState,
 };
 use crate::downloads::SaveError;
 use crate::mail::{
@@ -124,6 +124,50 @@ pub(super) fn link_dialog(context: &egui::Context, link: &PendingLink) -> Option
     )
 }
 
+/// Asks before mail is deleted for good: the rows chosen, or all of a
+/// folder. It is the window's question, as the link's is.
+pub(super) fn deletion_dialog(context: &egui::Context, deletion: &Deletion) -> Option<Message> {
+    let (question, detail, confirm) = match deletion {
+        Deletion::Rows(rows) if rows.len() == 1 => (
+            "Delete this conversation permanently?".to_owned(),
+            "Proton deletes it for good. It cannot be brought back.".to_owned(),
+            "Delete permanently".to_owned(),
+        ),
+        Deletion::Rows(rows) => (
+            format!("Delete {} conversations permanently?", rows.len()),
+            "Proton deletes them for good. They cannot be brought back.".to_owned(),
+            "Delete permanently".to_owned(),
+        ),
+        Deletion::Folder(folder) => (
+            format!("Empty {}?", folder.name()),
+            format!(
+                "Proton deletes everything in {} for good. It cannot be brought back.",
+                folder.name()
+            ),
+            format!("Empty {}", folder.name()),
+        ),
+    };
+    widgets::confirmation(
+        context,
+        "deletion-prompt",
+        &question,
+        &detail,
+        &[
+            (
+                "Cancel",
+                widgets::Emphasis::Secondary,
+                Message::CancelDeletion,
+            ),
+            (
+                &confirm,
+                widgets::Emphasis::Danger,
+                Message::ConfirmDeletion,
+            ),
+        ],
+        Message::CancelDeletion,
+    )
+}
+
 /// What the reader shows for rows chosen together: how many, and what can be
 /// done to all of them at once.
 fn rows_chosen(
@@ -158,6 +202,7 @@ fn rows_chosen(
                     mailbox.takes_actions(),
                     messages,
                 );
+                delete_forever_button(ui, mailbox, mailbox.takes_actions(), messages);
             });
             if let Some(error) = mailbox.action_error() {
                 ui.label(
@@ -493,7 +538,33 @@ fn action_toolbar(
             messages,
         );
         label_menu(ui, carried_labels, places, enabled, messages);
+        delete_forever_button(ui, mailbox, enabled, messages);
     });
+}
+
+/// In Trash or Spam, the toolbar's way to delete what it acts on for good,
+/// at its end, after a question.
+fn delete_forever_button(
+    ui: &mut egui::Ui,
+    mailbox: &Mailbox,
+    enabled: bool,
+    messages: &mut Vec<Message>,
+) {
+    if !mailbox.deletes_for_good() {
+        return;
+    }
+    let title = "Delete permanently";
+    wrap_for(ui, button_width(ui, title));
+    let button = egui::Button::new(title).wrap_mode(egui::TextWrapMode::Extend);
+    if ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.add(widgets::emphasized(button, widgets::Emphasis::Danger))
+        })
+        .inner
+        .clicked()
+    {
+        messages.push(Message::ApplyAction(MailAction::DeleteForever));
+    }
 }
 
 /// The moves out of `location` and the flags a toolbar offers, for the rows
@@ -728,6 +799,16 @@ fn action_menu(
                 ui.close();
             }
         });
+    }
+    if mailbox.deletes_for_good() {
+        let trash = theme::Icon::Trash;
+        item(
+            ui,
+            messages,
+            trash,
+            "Delete permanently",
+            MailAction::DeleteForever,
+        );
     }
     ui.separator();
     for FlagButton {

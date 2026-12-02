@@ -63,9 +63,9 @@ rough edges.
 ## Limitations
 
 The desktop app can't save drafts or sign in with a security key yet, and it
-can't create, rename, or delete folders and labels. It can move mail to Trash,
-but it never deletes anything for good. The [user guide](docs/USAGE.md) has the
-details, and the [roadmap](#roadmap) says what comes first.
+can't create, rename, or delete folders and labels. The
+[user guide](docs/USAGE.md) has the details, and the [roadmap](#roadmap) says
+what comes first.
 
 ## Download
 

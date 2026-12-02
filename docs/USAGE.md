@@ -313,8 +313,13 @@ If an automatic read is still pending, **Mark unread** waits for it to succeed
 before it is sent. If that read fails or times out, the pending action reports
 an error and is taken back.
 
-Ruston Mail does not permanently delete mail. It also cannot create, rename, or
-remove folders and labels yet.
+In Trash and in Spam, **Delete permanently** deletes the conversation for
+good, from the reader's toolbar or a row's menu, and with several chosen it
+deletes all of them; **Empty Trash** or **Empty Spam**, beside **Refresh**,
+deletes everything there. Each asks first, and nothing it deletes can be
+brought back, so no undo is offered. Search results never offer it, since they
+can come from any folder. Ruston Mail cannot create, rename, or remove folders
+and labels yet.
 
 Right-click a link in a message for **Open link…**, which asks first like a
 click does, or **Copy link**, which copies its address without opening it.

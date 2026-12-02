@@ -1159,6 +1159,10 @@ impl eframe::App for DesktopApp {
         if let Some(link) = self.app.pending_link() {
             pass.messages.extend(reader::link_dialog(&context, link));
         }
+        if let Some(deletion) = self.app.pending_deletion() {
+            pass.messages
+                .extend(reader::deletion_dialog(&context, deletion));
+        }
         // The discard confirmation owns the decision even if input for the
         // same frame was already queued in a pane or the child composer.
         if self.pending_discard.is_some() {

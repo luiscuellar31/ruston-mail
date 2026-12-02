@@ -335,6 +335,55 @@ fn a_long_link_scrolls_inside_its_prompt_and_leaves_the_buttons_in_view() {
 }
 
 #[test]
+fn deleting_for_good_says_how_much_goes_and_takes_an_answer() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+    let frame = |deletion: &Deletion, events: Vec<egui::Event>| {
+        let mut answer = None;
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| answer = deletion_dialog(ui.ctx(), deletion),
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, answer)
+    };
+    let settled = |deletion: &Deletion| {
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(deletion, Vec::new()).0;
+        }
+        shapes
+    };
+
+    let two = Deletion::Rows(vec!["a".into(), "b".into()]);
+    let shapes = settled(&two);
+    assert!(visible_text_rect(&shapes, "Delete 2 conversations permanently?").is_some());
+    let confirm =
+        visible_text_rect(&shapes, "Delete permanently").expect("the answer that deletes");
+    let (_, answer) = frame(
+        &two,
+        click_events(confirm.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::ConfirmDeletion)));
+
+    let trash = Deletion::Folder(crate::mail::Folder::System(MailFolder::Trash));
+    let shapes = settled(&trash);
+    assert!(visible_text_rect(&shapes, "Empty Trash?").is_some());
+    let cancel = visible_text_rect(&shapes, "Cancel").expect("the answer that keeps it");
+    let (_, answer) = frame(
+        &trash,
+        click_events(cancel.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::CancelDeletion)));
+}
+
+#[test]
 fn text_the_sender_hid_shows_only_when_asked_for_and_in_grey() {
     let word = |text: &str, hidden: bool| RichSpan {
         text: text.into(),

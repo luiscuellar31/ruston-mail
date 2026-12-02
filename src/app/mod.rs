@@ -2,6 +2,7 @@ mod accounts;
 mod attachments;
 mod auth;
 mod compose;
+mod deletion;
 mod effect;
 mod inspection;
 mod keys;
@@ -43,6 +44,7 @@ use auth::LoginForm;
 pub use auth::{AuthState, SignInStep};
 use compose::ParkedDraft;
 pub use compose::{AnswerKind, Answering, Compose, ComposeField, ComposeId, Sending};
+pub use deletion::{Deletion, Emptying};
 pub use effect::{Effect, Effects, UiEffect};
 pub use keys::{Key, KeyPress};
 pub use layout::{
@@ -158,6 +160,14 @@ pub enum Message {
     /// Applies one action to a listed row without opening it, as the row's
     /// menu does.
     ApplyRowAction(String, MailAction),
+    /// Asks before everything in the Trash or Spam listed goes for good.
+    EmptyFolder,
+    /// Deletes for good what the person was asked about.
+    ConfirmDeletion,
+    /// Keeps what the person was asked about.
+    CancelDeletion,
+    /// What Proton made of emptying a folder.
+    FolderEmptied(SessionEpoch, Folder, Result<(), MailboxError>),
     /// Puts the last moved conversation back where it came from.
     UndoMove,
     /// Lets this temporary undo offer expire if it is still current.
@@ -366,6 +376,10 @@ pub enum Notice {
 struct SessionState {
     /// A link clicked in a message, waiting for the user to confirm it.
     pending_link: Option<PendingLink>,
+    /// Mail waiting for the user to confirm it is deleted for good.
+    pending_deletion: Option<Deletion>,
+    /// Emptying Trash or Spam, on its way or refused.
+    emptying: Option<Emptying>,
     pending_mailto: std::collections::VecDeque<crate::mailto::Request>,
     mailto_error: Option<MailtoError>,
     /// The folders the account made, which the sidebar shows below Proton's
@@ -821,6 +835,12 @@ impl App {
             Message::ApplyRowAction(row_id, action) => {
                 return self.apply_row_action(row_id, action);
             }
+            Message::EmptyFolder => self.ask_to_empty(),
+            Message::ConfirmDeletion => return self.confirm_deletion(),
+            Message::CancelDeletion => self.cancel_deletion(),
+            Message::FolderEmptied(epoch, folder, result) => {
+                return self.finish_emptying(epoch, folder, result);
+            }
             Message::UndoMove => return self.undo_move(),
             // The notice stays on screen while signing out, and its timer must
             // still clear it there.
@@ -1170,13 +1190,22 @@ impl App {
             .as_ref()
             .map(Mailbox::rows_acted_on)
             .unwrap_or_default();
-        self.apply_to_rows(rows, action)
+        self.act_or_ask(rows, action)
     }
 
     /// Acts on one listed row, open or not. Only the open one, when it leaves
     /// the view, gives its place in the reader to the row after it.
     fn apply_row_action(&mut self, row_id: String, action: MailAction) -> Effects {
-        self.apply_to_rows(vec![row_id], action)
+        self.act_or_ask(vec![row_id], action)
+    }
+
+    /// Acts on `rows`, except that deleting them for good asks first.
+    fn act_or_ask(&mut self, rows: Vec<String>, action: MailAction) -> Effects {
+        if action == MailAction::DeleteForever {
+            self.ask_to_delete(rows);
+            return Effects::none();
+        }
+        self.apply_to_rows(rows, action)
     }
 
     fn apply_to_rows(&mut self, rows: Vec<String>, action: MailAction) -> Effects {
@@ -1223,6 +1252,7 @@ impl App {
                 MailAction::SetUnread(unread) => service.set_unread(id, *unread),
                 MailAction::SetStarred(starred) => service.set_starred(id, *starred),
                 MailAction::SetLabel { label, on } => service.set_label(id, label, *on),
+                MailAction::DeleteForever => service.delete_forever(id),
             })
             .collect();
         if applied.is_empty() {

@@ -1313,6 +1313,12 @@ impl Mailbox {
     /// rows on screen, so they take actions while it runs. Nothing does while
     /// the folder first loads, a search's answer is on its way, or Load more
     /// runs: it asks Proton by position, which a move meanwhile would shift.
+    /// Whether the list shows Trash or Spam, whose mail can be deleted for
+    /// good; never search results, which can come from any folder.
+    pub fn deletes_for_good(&self) -> bool {
+        self.search.is_none() && self.folder.deletes_for_good()
+    }
+
     pub fn takes_actions(&self) -> bool {
         !matches!(
             self.status,
@@ -2195,6 +2201,7 @@ impl Mailbox {
                 matches!(to.system(), Some(MailFolder::Spam | MailFolder::Trash))
             }
             MailAction::MoveTo(to) => to != folder,
+            MailAction::DeleteForever => true,
         }
     }
 
@@ -2212,7 +2219,7 @@ impl Mailbox {
                         }
                     }
                 }
-                MailAction::MoveTo(_) => {}
+                MailAction::MoveTo(_) | MailAction::DeleteForever => {}
             }
         }
         if !self.leaves_view(&self.folder, action) {

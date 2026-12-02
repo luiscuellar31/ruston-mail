@@ -107,6 +107,12 @@ impl Folder {
         }
     }
 
+    /// Trash or Spam: the folders mail is deleted from for good, a row at a
+    /// time or all of it.
+    pub fn deletes_for_good(&self) -> bool {
+        matches!(self.system(), Some(MailFolder::Trash | MailFolder::Spam))
+    }
+
     /// What Proton calls a place the account made. Proton's own folders are
     /// named by the Proton layer instead, so this is `None` for them.
     pub fn custom_id(&self) -> Option<&str> {
@@ -415,6 +421,9 @@ pub enum MailAction {
         label: Folder,
         on: bool,
     },
+    /// Deletes the row for good from Trash or Spam, once the person has
+    /// confirmed it. Nothing brings it back.
+    DeleteForever,
 }
 
 impl MailAction {
@@ -423,8 +432,11 @@ impl MailAction {
         match self {
             Self::MoveTo(folder) => Some(folder),
             // A label leaves the row where it is, so there is nothing to
-            // take back.
-            Self::SetUnread(_) | Self::SetStarred(_) | Self::SetLabel { .. } => None,
+            // take back, and what is deleted goes nowhere.
+            Self::SetUnread(_)
+            | Self::SetStarred(_)
+            | Self::SetLabel { .. }
+            | Self::DeleteForever => None,
         }
     }
 

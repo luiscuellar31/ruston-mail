@@ -5,6 +5,7 @@ mod accounts;
 mod actions;
 mod attachments;
 mod composer;
+mod deletion;
 mod folders;
 mod inspections;
 mod keyboard;

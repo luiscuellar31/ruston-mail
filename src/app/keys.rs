@@ -164,10 +164,12 @@ impl App {
             return Effects::none();
         };
         // Settings blocks mailbox shortcuts except Escape, its toggle and the
-        // sidebar's, which stays beside it; link prompts allow only Escape.
+        // sidebar's, which stays beside it; link and deletion prompts allow
+        // only Escape.
         let shortcut_blocked = (self.showing_settings
             && !matches!(shortcut, Shortcut::ToggleSettings | Shortcut::ToggleSidebar))
-            || self.session.pending_link.is_some();
+            || self.session.pending_link.is_some()
+            || self.session.pending_deletion.is_some();
         if shortcut_blocked && shortcut != Shortcut::Dismiss {
             return Effects::none();
         }
@@ -329,8 +331,11 @@ impl App {
     /// What Escape does: it takes away one layer at a time, starting with the
     /// most recent.
     fn dismiss(&mut self) -> Effects {
-        // The link prompt is a dialog over the whole window.
-        if self.session.pending_link.take().is_some() {
+        // The link prompt is a dialog over the whole window, and so is the
+        // question before deleting for good.
+        if self.session.pending_link.take().is_some()
+            || self.session.pending_deletion.take().is_some()
+        {
             return Effects::none();
         }
         // Leave settings before touching a message still open behind it.

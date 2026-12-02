@@ -370,6 +370,17 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   undo for all of them, from which a refused row drops. A message header's
   context menu copies its sender's or its recipients' addresses through
   `Message::CopyAddresses`, which `App` joins with commas for the clipboard.
+  In Trash or Spam, and never in search results (`Mailbox::deletes_for_good`),
+  the reader's toolbar, a row's menu and the menu of rows chosen together
+  offer `MailAction::DeleteForever`, and the list's header empties the folder
+  (`Message::EmptyFolder`). Neither starts before the person confirms it:
+  [`app/deletion.rs`](../src/app/deletion.rs) keeps the question
+  (`Deletion`), which the window shows as a dialog, `Esc` and a change of
+  folder drop, and only `Message::ConfirmDeletion` acts on. The rows then go
+  through the same queue as a move out of the view, with no undo; Proton's
+  service deletes a conversation only from the folder it is read in, refusing
+  a row with none, which All mail would stand for, and empties only Trash or
+  Spam (`Emptying` says it is on its way, or why Proton refused it).
   An action shows as soon as it is asked for. A move out of the view takes the
   row away, offers its undo and names the row to open in its place. Starred and
   labels list mail wherever it sits, so a move to another folder keeps the row
