@@ -692,9 +692,11 @@ about them, and Smart App Control does not run them.
 [`smoke-test.ps1`](../packaging/windows/smoke-test.ps1) starts `ruston.exe`
 and fails unless its window opens and draws without an error box, then closes
 it. [`test-installer.ps1`](../packaging/windows/test-installer.ps1) installs
-silently, checks the files, shortcut and registration, starts the installed
-app, uninstalls, and checks that another app's registration survived. It
-installs into the real user profile, so run it on a disposable machine, or
+silently, checks the files, shortcut, registration and the folder added at the
+end of the user's `PATH`, starts the installed app, uninstalls, and checks that
+another app's registration survived and the `PATH` it planted, a variable
+unexpanded in it, is back as it was. It installs into the real user profile,
+so run it on a disposable machine, or
 with `$env:RUSTON_DEMO = "1"` set so the app it starts opens the fictional
 mailbox.
 
