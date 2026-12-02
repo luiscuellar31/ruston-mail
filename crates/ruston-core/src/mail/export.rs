@@ -157,6 +157,12 @@ impl Client {
                 break;
             }
             page += 1;
+            // One page past the folder's total is as far as mail arriving
+            // meanwhile pushes a message; Proton answering a full page
+            // whatever page was asked would otherwise go on forever.
+            if u64::from(page) * u64::from(page_size) >= u64::from(total) + u64::from(page_size) {
+                break;
+            }
         }
         tracing::info!(
             target: "ruston_core::mail",

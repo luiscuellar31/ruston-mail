@@ -775,6 +775,35 @@ async fn an_export_stops_at_its_maximum_inside_a_page() {
 }
 
 #[tokio::test]
+async fn an_export_ends_when_every_page_proton_gives_is_the_same_full_one() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let message = |id: &str| {
+        let mut message = message_with_attachment(attachment.clone());
+        message.meta.id = id.into();
+        message.attachments.clear();
+        message.body = body.clone();
+        message.mime_type = "text/plain".into();
+        message
+    };
+    // The same full page, whatever page is asked for.
+    serve_folder(&server, &[message("m1"), message("m2")]).await;
+    let folder = export_directory("export-same-page");
+
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.export_folder_pages("inbox", &folder, 10, 2),
+    )
+    .await;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let report = report.expect("the export ended").unwrap();
+    assert_eq!((report.written, report.already_exported), (2, 0));
+}
+
+#[tokio::test]
 async fn an_export_opens_a_few_messages_at_once() {
     let server = MockServer::start().await;
     let (client, attachment) = attachment_client(&server).await;

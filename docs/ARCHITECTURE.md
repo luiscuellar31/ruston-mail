@@ -1443,7 +1443,9 @@ instead of an unknown outcome.
   message once while the folder changes: one that mail arriving meanwhile
   pushes onto the next page is passed over there, and a total that shrinks
   lists the pages already gone through again, where deleted or moved mail
-  moved later messages. The CLI
+  moved later messages. It lists no further than one page past the folder's
+  total, as far as arriving mail pushes a message, so a full page answered
+  whatever page was asked does not keep it listing. The CLI
   [export handler](../crates/ruston-cli/src/commands/export.rs) chooses the
   destination and reports the result, exiting with an error when a message was
   skipped; demo mode writes fictional sample mail.
@@ -1776,7 +1778,9 @@ completed pages or messages remain cached if a later result is rejected.
 `Cache`'s public methods only open and read; every write goes through one of
 these checks, and the unchecked writes tests set up data with exist only in
 test builds.
-Initial cursor creation is also conditional. When Proton
+Initial cursor creation is also conditional. A batch that says more events
+follow but leaves the cursor where it was ends the sync with
+`Error::CacheChanged` rather than ask for the same batch again. When Proton
 requests a full refresh, sync pages through all message metadata into temporary
 SQLite tables, then replaces the cache and event cursor in one transaction. A
 failed rebuild leaves the cached offline data and cursor intact. Sync catches up
