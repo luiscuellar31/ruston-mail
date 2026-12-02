@@ -387,14 +387,21 @@ impl App {
         }
         self.advance_session_epoch();
         self.session.new_mail = super::notifications::NewMail::default();
+        self.session.auto_delete = super::auto_delete::Checks::default();
         self.login_form.clear_all();
         self.auth_error = None;
         let page_size = backend.page_size();
         self.backend = Some(backend);
         self.account = account;
+        // An account that deletes nothing on its own, such as another one
+        // signing in under the same profile, keeps no last check.
+        let mut forget = Effects::none();
         if !self.demo_process {
             let (profile, address) = (self.session_profile(), email.clone());
             self.remember(|settings| settings.accounts.signed_in(&profile, address.as_deref()));
+            if self.settings.accounts.delete_after().is_none() {
+                forget = self.forget_auto_delete(&profile);
+            }
             // The account added is open now.
             self.adding_account = None;
         }
@@ -424,6 +431,7 @@ impl App {
                 self.fetch_new_mail_notification()
             },
             draft,
+            forget,
         ])
     }
 
@@ -494,12 +502,14 @@ impl App {
         }
         let others = self.settings.accounts.all().len() > 1;
         let profile = self.settings.accounts.active_profile().to_owned();
+        let forget = self.forget_auto_delete(&profile);
         self.remember(|settings| settings.accounts.remove(&profile));
-        if others {
+        let next = if others {
             self.open_saved_session()
         } else {
             Effects::none()
-        }
+        };
+        Effects::batch([forget, next])
     }
 
     /// Signs out of the session just made for an account added already, as

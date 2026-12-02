@@ -239,7 +239,7 @@ impl App {
         } else {
             self.fetch_new_mail_notification()
         };
-        Effects::batch([refresh, notifications])
+        Effects::batch([refresh, notifications, self.start_auto_delete()])
     }
 
     pub(super) fn load_more_conversations(&mut self) -> Effects {

@@ -335,6 +335,15 @@ impl Settings {
         write_atomically(&path, text.as_bytes()).is_ok()
     }
 
+    /// The folder beside these settings that keeps each account's own
+    /// files, such as what automatic deletion last found: only for the
+    /// settings a real account uses, never the demo's or settings held in
+    /// memory, so neither can reach a real account's files.
+    pub fn account_files_folder(&self) -> Option<PathBuf> {
+        let file = self.file.filter(|file| *file == SettingsFile::Main)?;
+        path(file)?.parent().map(Path::to_path_buf)
+    }
+
     /// What a new install starts with: the defaults, and where the system
     /// tells its light or dark mode, as macOS, Windows and a Linux desktop's
     /// settings portal do, that mode and the system's interface font, as
@@ -485,9 +494,9 @@ fn unreadable(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Replaces complete settings in one rename, leaving the previous file intact
-/// until the new contents have reached disk.
-fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
+/// Replaces a complete file, such as the settings, in one rename, leaving
+/// the previous one intact until the new contents have reached disk.
+pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "settings path has no parent"))?;

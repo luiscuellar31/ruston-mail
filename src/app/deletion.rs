@@ -3,6 +3,7 @@
 //! brings it back after.
 
 use super::{App, Effects, Message, SessionEpoch};
+use crate::auto_delete::DeleteAfter;
 use crate::mail::{Folder, MailAction, MailBackend, MailboxError};
 
 /// Mail waiting for the person to confirm it goes for good.
@@ -12,6 +13,9 @@ pub enum Deletion {
     Rows(Vec<String>),
     /// Everything in this folder.
     Folder(Folder),
+    /// What stays this long in the open account's Trash and Spam, from now
+    /// on.
+    Automatic(DeleteAfter),
 }
 
 /// Emptying a folder: on its way to Proton, or refused by it.
@@ -54,15 +58,14 @@ impl App {
     }
 
     /// Deletes what the person confirmed, if the list still shows where it
-    /// was asked for.
+    /// was asked for, or lets mail go on its own from now on.
     pub(super) fn confirm_deletion(&mut self) -> Effects {
         let Some(deletion) = self.session.pending_deletion.take() else {
             return Effects::none();
         };
-        if !self.deletes_now() {
-            return Effects::none();
-        }
         match deletion {
+            Deletion::Automatic(after) => self.choose_delete_after(Some(after)),
+            _ if !self.deletes_now() => Effects::none(),
             Deletion::Rows(rows) => self.apply_to_rows(rows, MailAction::DeleteForever),
             Deletion::Folder(folder) => self.empty_folder(folder),
         }

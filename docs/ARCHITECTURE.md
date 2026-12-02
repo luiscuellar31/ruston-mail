@@ -381,6 +381,23 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   service deletes a conversation only from the folder it is read in, refusing
   a row with none, which All mail would stand for, and empties only Trash or
   Spam (`Emptying` says it is on its way, or why Proton refused it).
+  Mail can also go on its own: an account that chose so in Settings › General
+  (`Accounts::delete_after`, a `DeleteAfter` of a day, a week or 30 days) has
+  [`app/auto_delete.rs`](../src/app/auto_delete.rs) check its Trash and Spam
+  as the mailbox refreshes itself, at most once an hour. A check reads the
+  last one, which [`auto_delete.rs`](../src/auto_delete.rs) keeps in a file
+  beside the settings, and acts only once a whole period has passed since: it
+  lists every message in Trash and Spam (`MailBackend::trash_and_spam`),
+  deletes for good those the last check found too (`auto_delete::found_again`,
+  then `MailBackend::delete_messages`), and keeps what it found, less what
+  went, for the next. So the first check after turning it on only notes what
+  is there, and nothing goes sooner than a whole period after a check first
+  found it. Turning it on asks first, as `Deletion::Automatic`; turning it off,
+  or the session ending, clears the flag `Checks` holds for the check under
+  way, which then neither deletes nor keeps anything. A check that deleted
+  something, or failed to, says so in a `Notice`, and Trash and Spam are
+  listed again. The demo process and settings held in memory keep no account
+  files (`Settings::account_files_folder`), so they are never checked.
   An action shows as soon as it is asked for. A move out of the view takes the
   row away, offers its undo and names the row to open in its place. Starred and
   labels list mail wherever it sits, so a move to another folder keeps the row
@@ -495,7 +512,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   succeeds: one that fails is tried again with the next change and on
   quitting, not on every frame. The write on quitting waits for one still
   running, and the file keeps the newest revision written, so a write that
-  finishes late never undoes a newer one;
+  finishes late never undoes a newer one. `Settings::account_files_folder`
+  names the folder beside them for each account's own files, such as its
+  last automatic-deletion check, only for the settings a real account uses;
   [`src/downloads.rs`](../src/downloads.rs) writes downloaded attachments.
   Incoming attachment saves have a session and unique request ID. **Save as**
   chooses a destination before downloading; cancellation starts no download,
@@ -1610,6 +1629,7 @@ instead of an unknown outcome.
 | Offline demo data | [`src/mail/demo.rs`](../src/mail/demo.rs), [`crates/ruston-cli/src/demo.rs`](../crates/ruston-cli/src/demo.rs) | Each frontend's entry point |
 | Desktop identity and icons | [`src/ui/identity.rs`](../src/ui/identity.rs), [`build.rs`](../build.rs) | [`packaging/linux/`](../packaging/linux/), [`assets/icons/hicolor/`](../assets/icons/hicolor/), [`assets/windows/`](../assets/windows/), [`packaging/macos/`](../packaging/macos/) |
 | macOS menus, window chrome, and safe root closing | [`src/ui/macos.rs`](../src/ui/macos.rs), [`src/ui/close.rs`](../src/ui/close.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/ui/theme.rs`](../src/ui/theme.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/app/compose.rs`](../src/app/compose.rs) |
+| Deleting Trash and Spam on its own | [`src/auto_delete.rs`](../src/auto_delete.rs), [`src/app/auto_delete.rs`](../src/app/auto_delete.rs) | [`src/accounts.rs`](../src/accounts.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), [privacy guide](PRIVACY.md) |
 | Desktop new-mail detection and notifications | [`src/app/notifications.rs`](../src/app/notifications.rs), [`src/ui/notifications.rs`](../src/ui/notifications.rs) | [`src/ui/auto_refresh.rs`](../src/ui/auto_refresh.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), native [`src/ui/notifications/`](../src/ui/notifications/) |
 | Build, packaging, and CI | [Workspace manifest](../Cargo.toml), [`packaging/`](../packaging/) | [CI workflows](../.github/workflows/), [development guide](DEVELOPMENT.md) |
 
@@ -1621,10 +1641,14 @@ its former `default` session remains available with `--profile default`.
 The desktop's settings record its accounts, at most five
 ([`src/accounts.rs`](../src/accounts.rs)): each one's profile, `ruston` for the
 first and the first free of `ruston-2` to `ruston-5` for the others, the
-address it last signed in as, the folder it last read, and which one is open; a
+address it last signed in as, the folder it last read, how long its Trash and
+Spam keep mail before deleting it on their own, and which one is open; a
 damaged or hand-edited list keeps only those profiles, each once. Another
 address signing in under a profile is another account, which starts in its own
-Inbox. One account is open at a time
+Inbox, deleting nothing on its own. An account that deletes on its own keeps
+its last check in `auto-delete-<profile>.json` beside the settings, which
+turning that off, signing out, or another account opening under the profile
+forgets. One account is open at a time
 ([`src/app/accounts.rs`](../src/app/accounts.rs)). Switching closes the open
 mailbox as signing out does, dropping every piece of that session's state,
 but revokes nothing: the session stays saved, and the other account's opens

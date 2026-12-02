@@ -131,6 +131,33 @@ fn advanced_choices_have_a_section_after_the_everyday_ones() {
 }
 
 #[test]
+fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
+    let shapes = drawn(SettingsSection::General);
+    let general = text_rect(&shapes, "General");
+    for label in ["Delete mail in Trash and Spam", "Never"] {
+        assert!(
+            text_rect(&shapes, label).top() > general.bottom(),
+            "{label}"
+        );
+    }
+    assert!(
+        visible_text_rect(
+            &drawn(SettingsSection::Advanced),
+            "Delete mail in Trash and Spam"
+        )
+        .is_none()
+    );
+
+    let current = Settings::default();
+    let mut draft = current.clone();
+    draft.accounts.set_delete_after(Some(DeleteAfter::Week));
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetDeleteAfter(Some(DeleteAfter::Week))]
+    ));
+}
+
+#[test]
 fn how_long_notices_stay_is_chosen_under_general() {
     let shapes = drawn(SettingsSection::General);
     let general = text_rect(&shapes, "General");

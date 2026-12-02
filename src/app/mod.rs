@@ -1,6 +1,7 @@
 mod accounts;
 mod attachments;
 mod auth;
+mod auto_delete;
 mod compose;
 mod deletion;
 mod effect;
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::{AbortHandle, Abortable};
 use inspection::Inspections;
 
+use crate::auto_delete::DeleteAfter;
 use crate::downloads::SaveError;
 use crate::releases::{self, Version};
 use crate::settings::{Appearance, ComposePlacement, Panels, Settings, StartFolder, Window};
@@ -168,6 +170,12 @@ pub enum Message {
     CancelDeletion,
     /// What Proton made of emptying a folder.
     FolderEmptied(SessionEpoch, Folder, Result<(), MailboxError>),
+    /// What a check of Trash and Spam for mail to delete on its own did.
+    AutoDeleteChecked(
+        SessionEpoch,
+        RequestId,
+        Result<auto_delete::Checked, MailboxError>,
+    ),
     /// Puts the last moved conversation back where it came from.
     UndoMove,
     /// Lets this temporary undo offer expire if it is still current.
@@ -293,6 +301,10 @@ pub enum Message {
     SetDesktopNotifications(bool),
     /// Keeps a notice at the foot of the window up for this many seconds.
     SetNoticeSeconds(u64),
+    /// Lets mail stay this long in the open account's Trash and Spam before
+    /// it goes for good on its own, asking first when it never did; none
+    /// keeps it there.
+    SetDeleteAfter(Option<DeleteAfter>),
     /// Picks the folder a run opens in.
     SetStartFolder(StartFolder),
     /// Writes a message out as HTML, or as plain text.
@@ -368,6 +380,10 @@ pub enum Notice {
     Saved(PathBuf),
     /// A newer release is out, with this number.
     UpdateAvailable(Version),
+    /// This many messages went from Trash and Spam on their own.
+    AutoDeleted(usize),
+    /// Deleting what was due in Trash and Spam failed, for some of it or all.
+    AutoDeleteFailed,
 }
 
 /// What a session gathers and no other may see: all of it goes when the
@@ -403,6 +419,9 @@ struct SessionState {
     /// The attachment in flight, preventing duplicate downloads.
     saving_attachment: Option<AttachmentSave>,
     new_mail: notifications::NewMail,
+    /// The checks for mail to delete on its own; the one under way stops
+    /// with the session.
+    auto_delete: auto_delete::Checks,
 }
 
 pub struct App {
@@ -445,6 +464,9 @@ pub struct App {
     session: SessionState,
     /// What the app remembers between runs.
     settings: Settings,
+    /// The folder that keeps each account's own files, beside the settings
+    /// of a real account; none for the demo's and for settings in memory.
+    account_files: Option<PathBuf>,
     /// Settings changes and the last revision written to disk.
     /// The UI waits for resizing to settle before calling [`Self::save_settings`].
     settings_revision: u64,
@@ -502,6 +524,7 @@ impl App {
     }
 
     fn new(settings: Settings) -> Self {
+        let account_files = settings.account_files_folder();
         Self {
             demo_process: false,
             auth_state: AuthState::CheckingSession,
@@ -522,6 +545,7 @@ impl App {
             preload: None,
             session: SessionState::default(),
             settings,
+            account_files,
             settings_revision: 0,
             settings_written: 0,
             settings_failed: None,
@@ -841,6 +865,9 @@ impl App {
             Message::FolderEmptied(epoch, folder, result) => {
                 return self.finish_emptying(epoch, folder, result);
             }
+            Message::AutoDeleteChecked(epoch, request, result) => {
+                return self.finish_auto_delete(epoch, request, result);
+            }
             Message::UndoMove => return self.undo_move(),
             // The notice stays on screen while signing out, and its timer must
             // still clear it there.
@@ -1043,6 +1070,7 @@ impl App {
             Message::SetNoticeSeconds(seconds) => {
                 self.remember(|settings| settings.notice_seconds = seconds);
             }
+            Message::SetDeleteAfter(after) => return self.set_delete_after(after),
             Message::SetStartFolder(start) => self.remember(|settings| settings.start = start),
             Message::SetComposeFormat(format) => {
                 self.remember(|settings| settings.compose_format = format);

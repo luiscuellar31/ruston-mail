@@ -146,6 +146,14 @@ pub(super) fn deletion_dialog(context: &egui::Context, deletion: &Deletion) -> O
             ),
             format!("Empty {}", folder.name()),
         ),
+        Deletion::Automatic(after) => (
+            "Delete mail in Trash and Spam automatically?".to_owned(),
+            format!(
+                "Mail that Ruston Mail finds in Trash or Spam, and that is still there {} later, is deleted for good. It cannot be brought back.",
+                after.name()
+            ),
+            "Turn on".to_owned(),
+        ),
     };
     widgets::confirmation(
         context,

@@ -4,6 +4,7 @@
 
 mod accounts;
 mod app;
+mod auto_delete;
 mod diagnostics;
 mod downloads;
 mod file_manager;

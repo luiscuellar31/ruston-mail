@@ -4,6 +4,7 @@ use eframe::egui::{self, Align, Layout};
 
 use super::{theme, widgets};
 use crate::app::{App, Message, SettingsSection, UpdateStatus};
+use crate::auto_delete::DeleteAfter;
 use crate::mail::{BodyFormat, MailFolder};
 use crate::settings::{
     Appearance, ComposePlacement, MAX_NOTICE_SECONDS, MIN_NOTICE_SECONDS, Settings, StartFolder,
@@ -306,8 +307,8 @@ fn appearance(ui: &mut egui::Ui, settings: &mut Settings, messages: &mut Vec<Mes
     });
 }
 
-/// The folder a run opens in, and what the app tells the system and the
-/// window's foot.
+/// The folder a run opens in, what the app tells the system and the
+/// window's foot, and how long mail stays in Trash and Spam.
 fn general(
     ui: &mut egui::Ui,
     settings: &mut Settings,
@@ -377,6 +378,25 @@ fn general(
         description(
             ui,
             "How long notices at the foot of the window stay, such as Message sent or the offer to undo a move. A notice also stays while the pointer rests on it.",
+        );
+        ui.add_space(8.0);
+        let label = ui.label("Delete mail in Trash and Spam");
+        let mut after = settings.accounts.delete_after();
+        egui::ComboBox::from_id_salt("delete-after")
+            .selected_text(delete_after_label(after))
+            .width(180.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut after, None, delete_after_label(None));
+                for choice in DeleteAfter::ALL {
+                    ui.selectable_value(&mut after, Some(choice), delete_after_label(Some(choice)));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        settings.accounts.set_delete_after(after);
+        description(
+            ui,
+            "Applies to the account open now. Mail still in Trash or Spam that long after Ruston Mail finds it there is deleted for good, and cannot be brought back. Ruston Mail checks while it is open, and as it starts if a check is due.",
         );
     });
 }
@@ -664,6 +684,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     if draft.notice_seconds != current.notice_seconds {
         messages.push(Message::SetNoticeSeconds(draft.notice_seconds));
     }
+    if draft.accounts.delete_after() != current.accounts.delete_after() {
+        messages.push(Message::SetDeleteAfter(draft.accounts.delete_after()));
+    }
     if draft.check_for_updates != current.check_for_updates {
         messages.push(Message::SetCheckForUpdates(draft.check_for_updates));
     }
@@ -686,6 +709,15 @@ fn percent_label(share: f32) -> String {
 
 fn seconds_label(seconds: u64) -> String {
     format!("{seconds} seconds")
+}
+
+fn delete_after_label(after: Option<DeleteAfter>) -> &'static str {
+    match after {
+        None => "Never",
+        Some(DeleteAfter::Day) => "After a day",
+        Some(DeleteAfter::Week) => "After a week",
+        Some(DeleteAfter::Month) => "After a month",
+    }
 }
 
 /// Fixed usable zoom levels; loaded settings clamp other values.

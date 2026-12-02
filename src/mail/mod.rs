@@ -6,6 +6,7 @@ mod proton;
 mod threading;
 
 pub use ruston_core::{AddressInfo, Verdict};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Shared bound for scheduled inspections and their backend requests.
@@ -41,6 +42,29 @@ impl MailBackend {
         match self {
             Self::Proton(service) => service.recent_inbox(limit).await,
             Self::Demo(service) => Ok(service.recent_inbox(limit, demo::now())),
+        }
+    }
+
+    /// The IDs of every message in Trash and in Spam, as a check for mail to
+    /// delete on its own reads them.
+    pub async fn trash_and_spam(&self) -> Result<HashSet<String>, MailboxError> {
+        match self {
+            Self::Proton(service) => service.trash_and_spam().await,
+            Self::Demo(service) => Ok(service.trash_and_spam()),
+        }
+    }
+
+    /// Deletes for good these messages, which such a check found in Trash
+    /// or Spam.
+    pub async fn delete_messages(&self, ids: &[String]) -> Result<(), MailboxError> {
+        match self {
+            Self::Proton(service) => service.delete_messages(ids).await,
+            Self::Demo(service) => {
+                for id in ids {
+                    service.delete_forever(id);
+                }
+                Ok(())
+            }
         }
     }
 

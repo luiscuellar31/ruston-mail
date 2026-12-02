@@ -381,6 +381,23 @@ fn deleting_for_good_says_how_much_goes_and_takes_an_answer() {
         click_events(cancel.center(), egui::PointerButton::Primary),
     );
     assert!(matches!(answer, Some(Message::CancelDeletion)));
+
+    let automatic = Deletion::Automatic(crate::auto_delete::DeleteAfter::Week);
+    let shapes = settled(&automatic);
+    assert!(visible_text_rect(&shapes, "Delete mail in Trash and Spam automatically?").is_some());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Mail that Ruston Mail finds in Trash or Spam, and that is still there a week later, is deleted for good. It cannot be brought back."
+        )
+        .is_some()
+    );
+    let turn_on = visible_text_rect(&shapes, "Turn on").expect("the answer that turns it on");
+    let (_, answer) = frame(
+        &automatic,
+        click_events(turn_on.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::ConfirmDeletion)));
 }
 
 #[test]

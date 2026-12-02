@@ -310,6 +310,14 @@ as it is and that run saves no preferences. A save that fails, on a full or
 read-only disk for example, is tried again with the next change and when Ruston
 Mail quits.
 
+An account that deletes old mail in Trash and Spam on its own (Settings ›
+General) has a file of its own beside `settings.json`, named after its session
+profile, such as `auto-delete-ruston.json`. It holds when the last check ran
+and the IDs of the messages that check found in Trash and Spam: Proton's own
+identifiers, with no subject, sender, address or content. Turning the choice
+off, signing out of the account, or another account signing in under its
+profile deletes the file. The demo never writes one.
+
 Signing out first removes local session metadata and credentials, then tries
 to revoke the server session for up to 30 seconds. If the access token has
 expired, the revocation refreshes it in memory first; those tokens are never
@@ -346,6 +354,7 @@ access rules keep to that user, the system and administrators:
 | Tokens and key passphrase | Credential Manager, generic credentials named `<profile>:…ruston-mail` |
 | Session metadata | `%APPDATA%\ruston-mail\config\sessions` |
 | Desktop settings | `%APPDATA%\Ruston Mail\config\settings.json` |
+| Automatic deletion's last check | `%APPDATA%\Ruston Mail\config\auto-delete-<profile>.json` |
 | CLI cache | `%LOCALAPPDATA%\ruston-mail\cache\accounts` |
 | Single-instance lock | `%LOCALAPPDATA%\Ruston Mail\data\activation` |
 

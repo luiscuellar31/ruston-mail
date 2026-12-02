@@ -321,6 +321,19 @@ brought back, so no undo is offered. Search results never offer it, since they
 can come from any folder. Ruston Mail cannot create, rename, or remove folders
 and labels yet.
 
+To have Trash and Spam emptied of old mail on their own, choose how long mail
+may stay there in **Delete mail in Trash and Spam**, under Settings ›
+General: **After a day**, **After a week** or **After a month** (30 days).
+**Never**, the default, keeps it there. Ruston Mail asks once before it
+starts, and each account has its own choice. It checks while it is open, at
+most once an hour, and as it starts if a check is due; nothing is checked
+while it is closed. The first check deletes nothing: it notes what is in
+Trash and Spam. A check a whole day, week or month later deletes for good
+what it finds there again, and says at the foot of the window how many
+messages went. Mail no longer there by then stays, and mail put there since
+waits for the check after, so nothing goes sooner than the period after
+Ruston Mail first found it there. The demo never deletes anything this way.
+
 Right-click a link in a message for **Open link…**, which asks first like a
 click does, or **Copy link**, which copies its address without opening it.
 Right-click a message's header for **Copy sender's address** or **Copy
@@ -570,6 +583,8 @@ Settings control:
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
+- Whether mail left in Trash and Spam is deleted for good on its own, after a
+  day, a week or a month, for the account open (General).
 - The folder shown at startup.
 - Dark or light appearance, or the system's, which a new install starts with.
 - Interface scale.

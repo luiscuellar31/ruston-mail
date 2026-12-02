@@ -31,6 +31,12 @@ pub use sign_in::{ResumeOutcome, SignInEvent, SignInOutcome, SignInPrompt};
 
 /// Conversations requested per page from Proton.
 pub const PAGE_SIZE: u32 = 50;
+/// Messages listed per page when a check for mail to delete on its own reads
+/// Trash and Spam whole.
+const CHECK_PAGE_SIZE: u32 = 100;
+/// The most pages such a check reads of each folder. What is past them is
+/// found by a later check, once what comes before it has gone.
+const CHECK_PAGES: u32 = 100;
 
 /// Longest wait for any Proton request a view is waiting on. Without it a
 /// stuck call leaves the view loading forever, with no way back.
@@ -477,6 +483,38 @@ impl ProtonMailService {
             return Err(MailboxError::Unavailable);
         }
         timed(self.client.empty_folder(label_id(folder))).await
+    }
+
+    /// The IDs of every message in Trash and in Spam, newest first, a page at
+    /// a time up to [`CHECK_PAGES`] of each.
+    pub async fn trash_and_spam(&self) -> Result<HashSet<String>, MailboxError> {
+        let mut found = HashSet::new();
+        for folder in [MailFolder::Trash, MailFolder::Spam] {
+            for page in 0..CHECK_PAGES {
+                let (total, messages) = timed(self.client.list_messages(
+                    system_label_id(folder),
+                    page,
+                    CHECK_PAGE_SIZE,
+                    false,
+                ))
+                .await?;
+                let listed = messages.len();
+                found.extend(messages.into_iter().map(|message| message.id));
+                if listed < CHECK_PAGE_SIZE as usize || (page + 1) * CHECK_PAGE_SIZE >= total {
+                    break;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Deletes messages for good, each request naming as many as Proton
+    /// takes at once and given its own time.
+    pub async fn delete_messages(&self, ids: &[String]) -> Result<(), MailboxError> {
+        for part in ids.chunks(ruston_core::api::MAX_IDS_PER_REQUEST) {
+            timed(self.client.delete_messages(part)).await?;
+        }
+        Ok(())
     }
 
     pub(super) fn from_client(client: Client) -> Self {

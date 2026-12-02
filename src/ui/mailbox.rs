@@ -1688,6 +1688,21 @@ fn notice_content(
         BottomNotice::Confirmation(Notice::Sent) => {
             notice_words(ui, "Message sent.");
         }
+        BottomNotice::Confirmation(Notice::AutoDeleted(1)) => {
+            notice_words(ui, "Automatically deleted 1 message from Trash and Spam.");
+        }
+        BottomNotice::Confirmation(Notice::AutoDeleted(count)) => {
+            notice_words(
+                ui,
+                format!("Automatically deleted {count} messages from Trash and Spam."),
+            );
+        }
+        BottomNotice::Confirmation(Notice::AutoDeleteFailed) => {
+            notice_words(
+                ui,
+                "Not all the mail due to go from Trash and Spam could be deleted. The next check tries again.",
+            );
+        }
         BottomNotice::Confirmation(Notice::UpdateAvailable(version)) => {
             notice_words(ui, format!("Ruston Mail {version} is available."));
             settings::download_button(ui, messages);

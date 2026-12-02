@@ -1,6 +1,7 @@
 //! Fictional in-memory mailbox with reserved `example.*` addresses.
 //! It never touches Proton, the network, the keychain or disk.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruston_core::model::enums::message_flag;
@@ -333,6 +334,17 @@ impl DemoMailbox {
     /// Deletes a row for good.
     pub fn delete_forever(&self, id: &str) -> bool {
         self.update(id, |fixture| fixture.deleted = true)
+    }
+
+    /// The rows in Trash and in Spam, each standing for one message, as a
+    /// check for mail to delete on its own reads them.
+    pub fn trash_and_spam(&self) -> HashSet<String> {
+        self.lock()
+            .iter()
+            .enumerate()
+            .filter(|(_, fixture)| !fixture.deleted && fixture.folder.deletes_for_good())
+            .map(|(index, _)| conversation_id(index))
+            .collect()
     }
 
     /// Deletes everything in `folder` for good.

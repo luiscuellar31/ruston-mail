@@ -2731,6 +2731,35 @@ fn a_bottom_notice_expires_and_a_new_one_gets_its_own_time() {
 }
 
 #[test]
+fn mail_deleted_on_its_own_is_told_with_how_much_went() {
+    let (mailbox, _) = Mailbox::open(Folder::INBOX, 50, 1, 2);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let shown = |notice: Notice| {
+        let notice = BottomNotice::Confirmation(notice);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            notice_content(ui, &notice, &mailbox, &mut Vec::new());
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    };
+
+    text_rect(
+        &shown(Notice::AutoDeleted(1)),
+        "Automatically deleted 1 message from Trash and Spam.",
+    );
+    text_rect(
+        &shown(Notice::AutoDeleted(12)),
+        "Automatically deleted 12 messages from Trash and Spam.",
+    );
+    text_rect(
+        &shown(Notice::AutoDeleteFailed),
+        "Not all the mail due to go from Trash and Spam could be deleted. The next check tries again.",
+    );
+}
+
+#[test]
 fn a_saved_file_is_confirmed_with_a_way_to_show_it() {
     let path = std::path::PathBuf::from("/tmp/report.pdf");
     let notice = BottomNotice::Confirmation(Notice::Saved(path.clone()));
