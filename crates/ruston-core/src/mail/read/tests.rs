@@ -661,6 +661,30 @@ fn a_pgp_mime_body_names_its_attachments_by_position() {
 }
 
 #[test]
+fn a_pgp_mime_body_of_messages_nested_deep_reads_within_a_workers_stack() {
+    // Each `message/rfc822` part holds a whole message, as deep as a sender
+    // likes. Letting go of them one inside the other took a step of the stack
+    // each, and past forty thousand of them ran out of the 2 MiB a worker has,
+    // which ends the process.
+    let mut nested = "Content-Type: message/rfc822\r\n\r\n"
+        .repeat(60_000)
+        .into_bytes();
+    nested.extend_from_slice(b"Subject: inside\r\n\r\nthe last one\r\n");
+    let read = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let (_, _, attachments) = extract_mime(&nested);
+            let parts = mime_attachment_parts(&nested).len();
+            let first = mime_attachment(&nested, 1).map(|(name, _)| name);
+            (attachments.len(), parts, first)
+        })
+        .unwrap()
+        .join()
+        .expect("read within a worker's stack");
+    assert_eq!(read, (1, 1, Some("attachment-1".to_owned())));
+}
+
+#[test]
 fn a_text_file_inside_a_pgp_mime_body_keeps_its_bytes() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     // "café;1" as a spreadsheet on Windows writes a CSV: one byte for "é".

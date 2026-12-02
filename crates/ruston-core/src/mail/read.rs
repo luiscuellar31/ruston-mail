@@ -161,6 +161,48 @@ fn looks_like_id(reference: &str) -> bool {
     reference.len() >= MIN_MESSAGE_ID_LEN && reference.ends_with("==") && !reference.contains(' ')
 }
 
+/// A decrypted body read as MIME.
+fn parse_mime(raw: &[u8]) -> Option<Mime<'_>> {
+    mail_parser::MessageParser::default().parse(raw).map(Mime)
+}
+
+/// A body read as MIME, which lets go of the messages inside it one after
+/// the other. A `message/rfc822` part holds a whole message, nested as deep
+/// as a sender likes, and dropping the tree as it nests takes a step of the
+/// stack for each: tens of thousands of them run out of a worker thread's,
+/// which ends the process.
+struct Mime<'x>(mail_parser::Message<'x>);
+
+impl<'x> std::ops::Deref for Mime<'x> {
+    type Target = mail_parser::Message<'x>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for Mime<'_> {
+    fn drop(&mut self) {
+        let mut inside = Vec::new();
+        take_messages(&mut self.0, &mut inside);
+        while let Some(mut message) = inside.pop() {
+            take_messages(&mut message, &mut inside);
+        }
+    }
+}
+
+/// Moves the messages `message`'s parts hold into `into`.
+fn take_messages<'x>(
+    message: &mut mail_parser::Message<'x>,
+    into: &mut Vec<mail_parser::Message<'x>>,
+) {
+    for part in &mut message.parts {
+        if let mail_parser::PartType::Message(inner) = std::mem::take(&mut part.body) {
+            into.push(inner);
+        }
+    }
+}
+
 /// What is read of a decrypted MIME body, and its type: every part of its HTML
 /// version, in order, or of its text version when it has no HTML one. A body
 /// of several parts, such as text, an image and more text, is all of them.
@@ -174,7 +216,7 @@ fn looks_like_id(reference: &str) -> bool {
 fn extract_mime(raw: &[u8]) -> (String, String, Vec<Attachment>) {
     use mail_parser::PartType;
 
-    let Some(msg) = mail_parser::MessageParser::default().parse(raw) else {
+    let Some(msg) = parse_mime(raw) else {
         return (
             String::from_utf8_lossy(raw).into_owned(),
             MimeType::PlainText.as_str().to_string(),
@@ -252,19 +294,17 @@ fn mime_attachments(raw: &[u8], msg: &mail_parser::Message) -> Vec<Attachment> {
 /// The bytes of each attachment inside a PGP/MIME body, in the order
 /// [`mime_attachments`] lists them.
 fn mime_attachment_parts(raw: &[u8]) -> Vec<Vec<u8>> {
-    mail_parser::MessageParser::default()
-        .parse(raw)
-        .map_or_else(Vec::new, |msg| {
-            msg.attachments()
-                .map(|part| part_bytes(raw, part).into_owned())
-                .collect()
-        })
+    parse_mime(raw).map_or_else(Vec::new, |msg| {
+        msg.attachments()
+            .map(|part| part_bytes(raw, part).into_owned())
+            .collect()
+    })
 }
 
 /// The name and bytes of the attachment at `position`, from 1, inside a
 /// PGP/MIME body, as [`mime_attachments`] names it.
 pub(super) fn mime_attachment(raw: &[u8], position: usize) -> Option<(String, Vec<u8>)> {
-    let msg = mail_parser::MessageParser::default().parse(raw)?;
+    let msg = parse_mime(raw)?;
     let part = msg.attachment(u32::try_from(position.checked_sub(1)?).ok()?)?;
     Some((
         mime_attachment_name(part, position),

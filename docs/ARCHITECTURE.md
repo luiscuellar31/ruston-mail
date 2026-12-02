@@ -1411,7 +1411,10 @@ instead of an unknown outcome.
   the file, without keys; only an `Invalid` body verdict
   refuses it with `AttachmentVerificationFailed`, while an unsigned body, or
   one left unverified because no sender keys were found, lets it through, as
-  reading shows such a body.
+  reading shows such a body. Core reads such a body with mail-parser and lets
+  go of the messages nested in it one after the other, so a body of tens of
+  thousands of `message/rfc822` parts, each inside the last, does not run a
+  worker thread out of stack.
 - [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs) owns live CLI EML
   reconstruction. It decrypts one message and then downloads each attachment
   using the same metadata, those inside a PGP/MIME body taken from the body
