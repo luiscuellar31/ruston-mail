@@ -874,7 +874,12 @@ action from the list acts on all of them, and Esc takes the marks away. While
 a list loads, the rows shown before it take no marks and no actions. In
 Trash or Spam, Ctrl+Backspace or `:delete` deletes the conversation forever,
 and `:empty` everything in the folder, only once you answer `y` to the
-question that names it; any other key keeps the mail.
+question that names it; any other key keeps the mail. Text you paste goes
+where keys type, on the command line or in a message, and never answers a
+question or acts as a key from the list. A terminal that marks pastes sends
+them whole; one that does not, such as Windows' console, sends a key for each
+character, so three or more keys that come at once, not all the same, count
+as pasted.
 
 `:` or Ctrl+K opens a command line at the foot; Tab completes a command or a
 name, Up and Down bring back the lines run before, Enter runs it and Esc

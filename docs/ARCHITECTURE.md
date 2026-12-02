@@ -1240,7 +1240,12 @@ instead of an unknown outcome.
   crossterm's reader there stops after the first kilobyte of keys that come
   at once, until another key comes, while it reads a marked paste to its
   end, which arrives as one event. Windows reads keys from the console,
-  which marks no pastes.
+  which marks no pastes, and a terminal may not mark them either:
+  [`tui/paste.rs`](../crates/ruston-cli/src/tui/paste.rs) takes the events
+  that came with each one read, and three or more keys that type, not all
+  the same, read together become one paste, since keys typed come one at a
+  time and a held key repeats one. The loop then handles them one at a time,
+  each after the last one's change.
   [`tui/command.rs`](../crates/ruston-cli/src/tui/command.rs) is the command
   line `:` opens: its text, the lines run before, Tab's completion and what a
   line asks for; while it is open the state gets each key as typed, and runs

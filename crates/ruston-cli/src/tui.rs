@@ -7,6 +7,7 @@ mod app;
 mod command;
 mod compose;
 mod editor;
+mod paste;
 mod reading;
 mod view;
 
@@ -101,7 +102,8 @@ fn capture_mouse(on: bool) {
 /// crossterm's reader stops after the first kilobyte of keys that come at
 /// once, until another key comes, while a marked paste it reads to its end.
 /// Windows reads keys from the console, which marks no pastes, so nothing is
-/// asked there. A terminal that cannot mark them goes on typing them.
+/// asked there. Where nothing marks them, [`paste::read_together`] makes a
+/// paste of the keys that come all at once.
 #[cfg(unix)]
 fn mark_pastes(on: bool) {
     use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
@@ -161,27 +163,37 @@ async fn run_loop(
         if changed {
             terminal.draw(|frame| view::draw(frame, app, theme))?;
         }
-        let message = tokio::select! {
+        let read = tokio::select! {
             event = events.next() => match event {
-                Some(event) => {
-                    let event = event?;
-                    if suspends(&event) {
-                        suspend(terminal)?;
-                        changed = true;
-                        continue;
-                    }
-                    changed = matches!(event, crossterm::event::Event::Resize(..));
-                    app.message_for(&event)
-                }
+                Some(event) => paste::read_together(event?, &mut events).await?,
                 None => break,
             },
-            Some(answer) = answers.recv() => Some(answer),
+            Some(answer) = answers.recv() => {
+                changed = true;
+                for effect in app.update(answer) {
+                    tasks.run(effect, mailbox, &sender);
+                }
+                continue;
+            }
             () = ending.next() => break,
         };
-        if let Some(message) = message {
-            changed = true;
-            for effect in app.update(message) {
-                tasks.run(effect, mailbox, &sender);
+        changed = false;
+        // One at a time: what a key does depends on what the last one did.
+        for event in read {
+            if app.quit {
+                break;
+            }
+            if suspends(&event) {
+                suspend(terminal)?;
+                changed = true;
+                continue;
+            }
+            changed |= matches!(event, crossterm::event::Event::Resize(..));
+            if let Some(message) = app.message_for(&event) {
+                changed = true;
+                for effect in app.update(message) {
+                    tasks.run(effect, mailbox, &sender);
+                }
             }
         }
     }
