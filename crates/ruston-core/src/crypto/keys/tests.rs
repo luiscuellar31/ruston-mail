@@ -1,5 +1,5 @@
 use super::*;
-use crate::crypto::test_support::test_key;
+use crate::crypto::test_support::{Capture, test_key};
 
 #[test]
 fn unlocked_address_keys_work_without_their_passphrase() {
@@ -664,19 +664,6 @@ fn unlocking_fails_when_no_user_key_or_no_address_key_opens() {
     ));
 }
 
-struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn a_key_that_does_not_unlock_is_logged_with_why() {
     use std::sync::{Arc, Mutex};
@@ -690,6 +677,11 @@ fn a_key_that_does_not_unlock_is_logged_with_why() {
     let user_side = (&user_key, user_password.as_str());
     let (sealed, signature) = token("the token's", user_side, user_side);
     (mismatched.token, mismatched.signature) = (Some(sealed), Some(signature));
+    // Its token's signature is over another passphrase.
+    let (mut forged, _) = listed_key("forged", "me@proton.me", "forged", 0, None);
+    let (sealed, _) = token("the forged token's", user_side, user_side);
+    let (_, signature) = token("another token's", user_side, user_side);
+    (forged.token, forged.signature) = (Some(sealed), Some(signature));
     let user = User {
         id: "user".into(),
         keys: vec![stale, user_key.clone()],
@@ -700,7 +692,7 @@ fn a_key_that_does_not_unlock_is_logged_with_why() {
         order: 1,
         status: 1,
         send: 1,
-        keys: vec![legacy, mismatched],
+        keys: vec![legacy, mismatched, forged],
     };
     let salts = [
         key_salt("stale", Some(salt(8))),
@@ -751,4 +743,14 @@ fn a_key_that_does_not_unlock_is_logged_with_why() {
         mismatched.contains("WARN") && mismatched.contains("address key did not unlock"),
         "{mismatched}"
     );
+    let forged = line("forged");
+    assert!(
+        forged.contains("WARN") && forged.contains("address key token invalid"),
+        "{forged}"
+    );
+    // A warning shows without `-v`, where a log could keep it, so it names
+    // the key and not the address.
+    for warning in [mismatched, forged] {
+        assert!(!warning.contains("me@proton.me"), "{warning}");
+    }
 }

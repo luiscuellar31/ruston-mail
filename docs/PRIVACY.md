@@ -481,4 +481,7 @@ come from the network stack and do not include the request's path or query.
 Paths may contain resource IDs. This policy covers core's HTTP request events
 and its conversion of HTTP errors; it does not anonymize other core targets,
 server-provided error text, or dependency diagnostics enabled by the CLI's
-broader verbosity levels or `RUST_LOG`.
+broader verbosity levels or `RUST_LOG`. Without `-v`, the CLI shows only
+warnings and errors, and core's warnings name no address: a key that does not
+unlock is named by its ID, and the copies of a message that go out
+unencrypted are counted, not listed.

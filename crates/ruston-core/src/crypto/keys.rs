@@ -357,7 +357,7 @@ fn unlock_address_keys<P: PGPProviderSync>(
                 DataEncoding::Armor,
             )
             .inspect_err(|error| {
-                tracing::warn!(target: "ruston_core::crypto", address = %address.email, key_id = %key.id, error = %error, "address key did not unlock — skipping key");
+                tracing::warn!(target: "ruston_core::crypto", key_id = %key.id, error = %error, "address key did not unlock — skipping key");
             })
         {
             keys.push(StoredKey {
@@ -411,7 +411,7 @@ fn address_key_passphrase<P: PGPProviderSync>(
         signature,
     )
     .inspect_err(|error| {
-        tracing::warn!(target: "ruston_core::crypto", address = %address.email, key_id = %key.id, error = %error, "address key token invalid — skipping key");
+        tracing::warn!(target: "ruston_core::crypto", key_id = %key.id, error = %error, "address key token invalid — skipping key");
     })
     .ok()
 }
