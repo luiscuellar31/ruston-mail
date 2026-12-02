@@ -448,13 +448,19 @@ in its `xn--` form. Letters from another script that only look Latin, as in a
 fake `paypal.com`, are refused. When a domain's script is the only problem, the
 composer says how to send it anyway.
 
-To end what you write with the same text every time, type it in **Signature**
-under Settings › Writing. New messages, replies and forwards then open with it
-below a blank line, and what you write goes above it; change or delete it in a
-message before sending, and it stays as it is in Settings. A message left as it
-opened, signature and all, closes without asking. Each account has its own,
-and an empty one adds nothing. It is Ruston Mail's own: the signature set for
-an address in Proton's web app is not added.
+To end what you write with the same text every time, choose a **Signature**
+under Settings › Writing: **None**, the default, adds nothing; **Ruston Mail's**
+adds the text you type in the box there; **Proton's** adds the signature each
+address has in Proton's settings, the one of the address the message goes out
+from, as text: its formatting and pictures are left out, and links show their
+address after their words. You change Proton's on the web; Settings shows each
+address's as it will be added. Choosing Proton's leaves your own text unused,
+kept for when you choose it again. New messages, replies and forwards then open
+with the signature below a blank line, and what you write goes above it; change
+or delete it in a message before sending, and it stays as it is in Settings.
+Choosing another address in **From** changes Proton's to that address's, while
+the message still ends with the one it had. A message left as it opened,
+signature and all, closes without asking. Each account has its own choice.
 
 To type international domains as they are written, turn on **Accept
 international domain names** under Settings → Advanced. The composer then
@@ -588,7 +594,8 @@ Settings control:
 - Whether the pictures a message carries within it are shown.
 - Whether links require confirmation.
 - Whether the composer opens in the reading pane or a new window.
-- A signature that ends what you write, for the account open (Writing).
+- Which signature ends what you write, none by default: your own text, or
+  each address's signature from Proton, for the account open (Writing).
 - Plain-text or HTML sending.
 - Whether the composer checks recipient encryption while you write (Advanced).
 - Whether recipient fields accept international domain names (Advanced).

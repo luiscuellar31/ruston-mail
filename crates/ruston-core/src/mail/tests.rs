@@ -85,7 +85,7 @@ async fn saved_logout_client(base_url: &str, store: Arc<dyn SecretStore>) -> (Cl
             keys: KeyStore {
                 addresses: Vec::new(),
             },
-            sender_names: HashMap::new(),
+            address_settings: HashMap::new(),
             storage,
             session_uid: "logout-uid".into(),
             cache_identity: CacheIdentity::new(base_url, "logout-account").unwrap(),

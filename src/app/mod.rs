@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::{AbortHandle, Abortable};
 use inspection::Inspections;
 
+use crate::accounts::SignWith;
 use crate::auto_delete::DeleteAfter;
 use crate::downloads::SaveError;
 use crate::releases::{self, Version};
@@ -305,8 +306,12 @@ pub enum Message {
     /// it goes for good on its own, asking first when it never did; none
     /// keeps it there.
     SetDeleteAfter(Option<DeleteAfter>),
-    /// Ends what the open account writes with this text; empty adds none.
+    /// Keeps this text as the signature the open account writes with when
+    /// it chooses its own.
     SetSignature(String),
+    /// Ends what the open account writes with the signature this names;
+    /// none ends it with nothing.
+    SetSignWith(Option<SignWith>),
     /// Picks the folder a run opens in.
     SetStartFolder(StartFolder),
     /// Writes a message out as HTML, or as plain text.
@@ -1075,6 +1080,9 @@ impl App {
             Message::SetDeleteAfter(after) => return self.set_delete_after(after),
             Message::SetSignature(signature) => {
                 self.remember(|settings| settings.accounts.set_signature(signature));
+            }
+            Message::SetSignWith(sign_with) => {
+                self.remember(|settings| settings.accounts.set_sign_with(sign_with));
             }
             Message::SetStartFolder(start) => self.remember(|settings| settings.start = start),
             Message::SetComposeFormat(format) => {

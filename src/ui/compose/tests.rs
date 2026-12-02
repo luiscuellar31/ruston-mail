@@ -430,6 +430,7 @@ fn a_signed_reply_is_written_above_its_signature() {
     theme::install(&context);
     let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
     let _ = app.update(Message::SetSignature("Alex".into()));
+    let _ = app.update(Message::SetSignWith(Some(crate::accounts::SignWith::Own)));
     answer(&mut app, AnswerKind::Reply, Vec::new());
     let frame = |app: &crate::app::App, events: Vec<egui::Event>| {
         let mut messages = Vec::new();

@@ -10,6 +10,16 @@ use crate::mail::Folder;
 /// The most accounts there can be.
 pub const MAX_ACCOUNTS: usize = 5;
 
+/// Which signature ends what an account writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignWith {
+    /// The text written for it in Settings.
+    Own,
+    /// The one Proton keeps for the address it goes out from.
+    Proton,
+}
+
 /// One account: the session profile it signs in under and, once it has
 /// signed in, its address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,8 +34,12 @@ pub struct Account {
     /// Mail deletes it for good; none when it never does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delete_after: Option<DeleteAfter>,
-    /// The text that ends what this account writes, as it was typed; empty
-    /// when it adds none.
+    /// Which signature ends what this account writes; none when nothing
+    /// does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sign_with: Option<SignWith>,
+    /// The text written for it in Settings, as it was typed, kept whichever
+    /// signature is chosen.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     signature: String,
 }
@@ -48,6 +62,7 @@ impl Default for Accounts {
                 address: None,
                 folder: None,
                 delete_after: None,
+                sign_with: None,
                 signature: String::new(),
             }],
             active: DEFAULT_SESSION_PROFILE.to_owned(),
@@ -118,13 +133,28 @@ impl Accounts {
         }
     }
 
-    /// The text that ends what the open account writes; empty for none.
+    /// Which signature ends what the open account writes; none when
+    /// nothing does.
+    pub fn sign_with(&self) -> Option<SignWith> {
+        self.get(&self.active).and_then(|account| account.sign_with)
+    }
+
+    /// Ends what the open account writes with the signature `sign_with`
+    /// names; none ends it with nothing.
+    pub fn set_sign_with(&mut self, sign_with: Option<SignWith>) {
+        let active = self.active.clone();
+        if let Some(account) = self.get_mut(&active) {
+            account.sign_with = sign_with;
+        }
+    }
+
+    /// The text written in Settings for the open account to sign with.
     pub fn signature(&self) -> &str {
         self.get(&self.active)
             .map_or("", |account| account.signature.as_str())
     }
 
-    /// Ends what the open account writes with `signature`; empty adds none.
+    /// Keeps `signature` as the text the open account signs with.
     pub fn set_signature(&mut self, signature: String) {
         let active = self.active.clone();
         if let Some(account) = self.get_mut(&active) {
@@ -164,6 +194,7 @@ impl Accounts {
                 address: None,
                 folder: None,
                 delete_after: None,
+                sign_with: None,
                 signature: String::new(),
             });
         }
@@ -177,6 +208,7 @@ impl Accounts {
             {
                 account.folder = None;
                 account.delete_after = None;
+                account.sign_with = None;
                 account.signature.clear();
             }
             account.address = Some(address.to_owned());
@@ -230,6 +262,7 @@ mod tests {
             address: address.map(str::to_owned),
             folder: None,
             delete_after: None,
+            sign_with: None,
             signature: String::new(),
         }
     }
@@ -346,31 +379,40 @@ mod tests {
     }
 
     #[test]
-    fn each_account_signs_with_its_own_text() {
+    fn each_account_chooses_its_own_signature() {
         let mut accounts = Accounts::default();
         accounts.signed_in("ruston", Some("alex@proton.me"));
-        assert_eq!(accounts.signature(), "");
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
         accounts.set_signature("Alex\nSent from my desk".into());
+        assert_eq!(accounts.sign_with(), None, "typing chooses nothing");
+        accounts.set_sign_with(Some(SignWith::Own));
         accounts.signed_in("ruston-2", Some("sam@proton.me"));
-        assert_eq!(accounts.signature(), "");
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
 
         assert!(accounts.open("ruston"));
+        assert_eq!(accounts.sign_with(), Some(SignWith::Own));
+        // Proton's keeps the text for later.
+        accounts.set_sign_with(Some(SignWith::Proton));
         assert_eq!(accounts.signature(), "Alex\nSent from my desk");
         // Another address under the profile is another account.
         accounts.signed_in("ruston", Some("kim@proton.me"));
-        assert_eq!(accounts.signature(), "");
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
 
-        // Kept as typed, and left out when there is none, as before it existed.
+        // Kept by name and as typed, and left out when there is none, as
+        // before they existed.
+        accounts.set_sign_with(Some(SignWith::Own));
         accounts.set_signature("Kim".into());
         let written = serde_json::to_value(&accounts).unwrap();
+        assert_eq!(written["list"][0]["sign_with"], "own");
         assert_eq!(written["list"][0]["signature"], "Kim");
+        assert!(written["list"][1].get("sign_with").is_none());
         assert!(written["list"][1].get("signature").is_none());
         let older: Accounts = serde_json::from_value(serde_json::json!({
             "list": [{ "profile": "ruston", "address": "alex@proton.me" }],
             "active": "ruston",
         }))
         .unwrap();
-        assert_eq!(older.signature(), "");
+        assert_eq!((older.sign_with(), older.signature()), (None, ""));
     }
 
     #[test]

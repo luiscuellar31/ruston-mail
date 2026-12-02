@@ -11,6 +11,7 @@ use crate::mail::{
 };
 
 use super::{App, Effects, Message, ReaderState, UiEffect};
+use crate::accounts::SignWith;
 use crate::settings::ComposePlacement;
 
 pub type ComposeId = u64;
@@ -394,11 +395,28 @@ impl Compose {
         }
     }
 
-    /// Sends the message from `address`, one of the account's.
-    fn choose_sender(&mut self, address: String) {
-        if self.senders.contains(&address) {
+    /// Sends the message from `address`, one of the account's; says whether
+    /// it is.
+    fn choose_sender(&mut self, address: String) -> bool {
+        let known = self.senders.contains(&address);
+        if known {
             self.from = Some(address);
             self.edited();
+        }
+        known
+    }
+
+    /// Ends the body with `signature` in place of `replaced` while the body
+    /// still ends with that one; a signature changed by hand stays.
+    fn change_signature(&mut self, replaced: &str, signature: &str) {
+        if replaced == signature {
+            return;
+        }
+        if let Some(written) = self.body.strip_suffix(replaced) {
+            self.body = format!("{written}{signature}");
+        }
+        if self.opened_body == replaced {
+            self.opened_body = signature.to_owned();
         }
     }
 
@@ -767,7 +785,7 @@ impl App {
             return self.ask_for_another_message();
         }
         let id = self.next_compose_id();
-        let body = self.signed_body();
+        let body = self.signed_body(None);
         self.compose = Some(Compose {
             id,
             senders: self.sender_addresses(),
@@ -779,15 +797,41 @@ impl App {
         Effects::none()
     }
 
-    /// What a draft's body opens with: the open account's signature below an
-    /// empty line to write on, or nothing when it has none.
-    pub(super) fn signed_body(&self) -> String {
-        let signature = self.settings.accounts.signature().trim_end();
+    /// What a draft's body opens with: the signature the open account
+    /// chose, for the address it goes out `from`, below an empty line to
+    /// write on; nothing when it chose none, or that one is empty.
+    pub(super) fn signed_body(&self, from: Option<&str>) -> String {
+        let signature = match self.settings.accounts.sign_with() {
+            None => return String::new(),
+            Some(SignWith::Own) => self.settings.accounts.signature().to_owned(),
+            Some(SignWith::Proton) => self
+                .backend
+                .as_ref()
+                .map(|backend| backend.signature(from))
+                .unwrap_or_default(),
+        };
+        let signature = signature.trim_end();
         if signature.trim().is_empty() {
             String::new()
         } else {
             format!("\n\n{signature}")
         }
+    }
+
+    /// The signature Proton keeps for each address mail can go out from, as
+    /// plain text, for Settings to show.
+    pub fn proton_signatures(&self) -> Vec<(String, String)> {
+        let Some(backend) = &self.backend else {
+            return Vec::new();
+        };
+        backend
+            .addresses()
+            .into_iter()
+            .map(|address| {
+                let signature = backend.signature(Some(&address.email));
+                (address.email, signature)
+            })
+            .collect()
     }
 
     /// The account's addresses a draft can go out from, in Proton's order.
@@ -866,7 +910,7 @@ impl App {
         }
         let id = self.next_compose_id();
         let (to, cc) = (answering.to.join(", "), answering.cc.join(", "));
-        let body = self.signed_body();
+        let body = self.signed_body(from.as_deref());
         let mut compose = Compose {
             id,
             kind,
@@ -930,8 +974,16 @@ impl App {
 
     /// Sends the draft from another of the account's addresses.
     pub(super) fn choose_compose_sender(&mut self, address: String) {
-        if let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) {
-            compose.choose_sender(address);
+        let Some(compose) = self.compose.as_ref().filter(|c| !c.in_flight()) else {
+            return;
+        };
+        // The signature follows the address while the body still ends with it.
+        let replaced = self.signed_body(compose.from.as_deref());
+        let signature = self.signed_body(Some(&address));
+        if let Some(compose) = self.compose.as_mut()
+            && compose.choose_sender(address)
+        {
+            compose.change_signature(&replaced, &signature);
         }
     }
 

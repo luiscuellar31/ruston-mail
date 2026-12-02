@@ -32,6 +32,9 @@ const THREAD_GAP: i64 = 3 * HOUR + 17 * MINUTE;
 
 const DEMO_USER_NAME: &str = "Demo User";
 const DEMO_USER_ADDRESS: &str = "demo@example.com";
+/// What the fictional account's Proton settings sign mail from its first
+/// address with; the other has none.
+const DEMO_SIGNATURE: &str = "Demo User\nSent from the Ruston Mail demo";
 
 /// The fictional account's addresses, each with the ID Proton would give
 /// it, in the order Proton lists them: new mail goes from the first unless
@@ -166,6 +169,16 @@ impl DemoMailbox {
         Ok(list_from(
             &fixtures, folder, shows, order, page, page_size, now,
         ))
+    }
+
+    /// The signature the fictional account's Proton settings give the
+    /// address mail goes out `from`, the first one's when none is chosen.
+    pub fn signature(&self, from: Option<&str>) -> &'static str {
+        if from.is_none_or(|email| email == DEMO_USER_ADDRESS) {
+            DEMO_SIGNATURE
+        } else {
+            ""
+        }
     }
 
     /// The fictional account's addresses, in the order Proton lists them.

@@ -19,9 +19,7 @@ fn every_shortcut_key_stays_inside_its_section() {
                 SettingsSection::Keyboard,
                 &mut Settings::default(),
                 &mut Vec::new(),
-                super::super::notifications::Status::Off,
-                None,
-                None,
+                facts(None, &[]),
             )
         },
     );
@@ -53,7 +51,27 @@ fn every_shortcut_key_stays_inside_its_section() {
 }
 
 /// What the page of `section` draws, 720 points wide.
+/// What a page shows besides its choices: notices at `notices`, and
+/// `proton_signatures`; notifications off and no update found.
+fn facts<'a>(notices: Option<&'a Path>, proton_signatures: &'a [(String, String)]) -> Facts<'a> {
+    Facts {
+        notification_status: super::super::notifications::Status::Off,
+        third_party_notices: notices,
+        update_status: None,
+        proton_signatures,
+    }
+}
+
 fn drawn(section: SettingsSection) -> Vec<egui::epaint::ClippedShape> {
+    drawn_with(section, Settings::default(), &[])
+}
+
+/// `section` as `settings` and the addresses' `proton_signatures` show it.
+fn drawn_with(
+    section: SettingsSection,
+    mut settings: Settings,
+    proton_signatures: &[(String, String)],
+) -> Vec<egui::epaint::ClippedShape> {
     let context = egui::Context::default();
     theme::install(&context);
     let output = context.run_ui(
@@ -68,11 +86,12 @@ fn drawn(section: SettingsSection) -> Vec<egui::epaint::ClippedShape> {
             page(
                 ui,
                 section,
-                &mut Settings::default(),
+                &mut settings,
                 &mut Vec::new(),
-                super::super::notifications::Status::Off,
-                Some(Path::new("THIRD_PARTY_NOTICES.txt")),
-                None,
+                facts(
+                    Some(Path::new("THIRD_PARTY_NOTICES.txt")),
+                    proton_signatures,
+                ),
             )
         },
     );
@@ -158,19 +177,69 @@ fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
 }
 
 #[test]
-fn the_signature_is_written_under_writing() {
+fn the_signature_is_chosen_under_writing_and_none_by_default() {
     let shapes = drawn(SettingsSection::Writing);
     let writing = text_rect(&shapes, "Writing");
-    assert!(text_rect(&shapes, "Signature").top() > writing.bottom());
+    for label in ["Signature", "None", "Ruston Mail's", "Proton's"] {
+        assert!(
+            text_rect(&shapes, label).top() > writing.bottom(),
+            "{label}"
+        );
+    }
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Nothing is added to what you write. Applies to the account open now."
+        )
+        .is_some()
+    );
     assert!(visible_text_rect(&drawn(SettingsSection::General), "Signature").is_none());
 
     let current = Settings::default();
+    let mut draft = current.clone();
+    draft.accounts.set_sign_with(Some(SignWith::Proton));
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetSignWith(Some(SignWith::Proton))]
+    ));
     let mut draft = current.clone();
     draft.accounts.set_signature("Alex".into());
     assert!(matches!(
         preference_changes(&current, &draft).as_slice(),
         [Message::SetSignature(signature)] if signature == "Alex"
     ));
+}
+
+#[test]
+fn protons_signature_shows_as_each_address_has_it() {
+    let mut settings = Settings::default();
+    settings.accounts.set_sign_with(Some(SignWith::Proton));
+    let signatures = [
+        ("me@example.com".to_owned(), "Me\nCEO".to_owned()),
+        ("alias@example.com".to_owned(), String::new()),
+    ];
+    let shapes = drawn_with(SettingsSection::Writing, settings, &signatures);
+    for shown in [
+        "me@example.com",
+        "Me\nCEO",
+        "alias@example.com",
+        "No signature in Proton.",
+    ] {
+        assert!(visible_text_rect(&shapes, shown).is_some(), "{shown}");
+    }
+
+    // Ruston Mail's own shows its box instead, and what it is for.
+    let mut settings = Settings::default();
+    settings.accounts.set_sign_with(Some(SignWith::Own));
+    let shapes = drawn_with(SettingsSection::Writing, settings, &signatures);
+    assert!(visible_text_rect(&shapes, "me@example.com").is_none());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now."
+        )
+        .is_some()
+    );
 }
 
 #[test]
@@ -637,9 +706,7 @@ fn the_appearance_and_general_choices_show_their_whole_text_at_every_text_size()
                         section,
                         &mut settings,
                         &mut Vec::new(),
-                        super::super::notifications::Status::Off,
-                        None,
-                        None,
+                        facts(None, &[]),
                     );
                 }
             },

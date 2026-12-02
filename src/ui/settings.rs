@@ -3,6 +3,7 @@ use std::path::Path;
 use eframe::egui::{self, Align, Layout};
 
 use super::{theme, widgets};
+use crate::accounts::SignWith;
 use crate::app::{App, Message, SettingsSection, UpdateStatus};
 use crate::auto_delete::DeleteAfter;
 use crate::mail::{BodyFormat, MailFolder};
@@ -58,15 +59,14 @@ pub(super) fn show(
                 // The controls edit a copy, and what they change in it is
                 // asked for at once.
                 let mut edited = app.settings().clone();
-                page(
-                    ui,
-                    section,
-                    &mut edited,
-                    messages,
+                let proton_signatures = app.proton_signatures();
+                let facts = Facts {
                     notification_status,
-                    app.third_party_notices(),
-                    app.update_status(),
-                );
+                    third_party_notices: app.third_party_notices(),
+                    update_status: app.update_status(),
+                    proton_signatures: &proton_signatures,
+                };
+                page(ui, section, &mut edited, messages, facts);
                 messages.extend(preference_changes(app.settings(), &edited));
             });
     })
@@ -115,25 +115,40 @@ fn sections(ui: &mut egui::Ui, open: SettingsSection, messages: &mut Vec<Message
     });
 }
 
+/// What a page shows besides the choices it edits: whether notifications
+/// can show, the notices of the software that came with the app, what
+/// checking for updates found, and the signature each address has in Proton.
+#[derive(Clone, Copy)]
+struct Facts<'a> {
+    notification_status: super::notifications::Status,
+    third_party_notices: Option<&'a Path>,
+    update_status: Option<UpdateStatus>,
+    proton_signatures: &'a [(String, String)],
+}
+
 /// The card of one section.
 fn page(
     ui: &mut egui::Ui,
     section: SettingsSection,
     settings: &mut Settings,
     messages: &mut Vec<Message>,
-    notification_status: super::notifications::Status,
-    third_party_notices: Option<&Path>,
-    update_status: Option<UpdateStatus>,
+    facts: Facts<'_>,
 ) {
     match section {
         SettingsSection::Reading => reading(ui, settings),
-        SettingsSection::Writing => writing(ui, settings),
+        SettingsSection::Writing => writing(ui, settings, facts.proton_signatures),
         SettingsSection::Appearance => appearance(ui, settings, messages),
-        SettingsSection::General => general(ui, settings, notification_status),
+        SettingsSection::General => general(ui, settings, facts.notification_status),
         SettingsSection::Advanced => advanced(ui, settings),
         SettingsSection::Keyboard => keyboard(ui, settings),
         SettingsSection::About => {
-            about(ui, settings, messages, third_party_notices, update_status);
+            about(
+                ui,
+                settings,
+                messages,
+                facts.third_party_notices,
+                facts.update_status,
+            );
         }
     }
 }
@@ -224,7 +239,7 @@ fn reading(ui: &mut egui::Ui, settings: &mut Settings) {
 }
 
 /// Where a message is written, how it is sent, and what ends it.
-fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
+fn writing(ui: &mut egui::Ui, settings: &mut Settings, proton_signatures: &[(String, String)]) {
     section(ui, title(SettingsSection::Writing), |ui| {
         ui.horizontal_wrapped(|ui| {
             for (placement, label) in [
@@ -257,24 +272,57 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
         ui.add_space(10.0);
 
         let label = ui.label("Signature");
-        let mut signature = settings.accounts.signature().to_owned();
-        let edited = ui
-            .add(
-                egui::TextEdit::multiline(&mut signature)
-                    .id_salt("signature")
-                    .frame(widgets::field_frame(ui))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(4),
-            )
-            .labelled_by(label.id)
-            .changed();
-        if edited {
-            settings.accounts.set_signature(signature);
+        let mut sign_with = settings.accounts.sign_with();
+        ui.horizontal_wrapped(|ui| {
+            for (choice, name) in [
+                (None, "None"),
+                (Some(SignWith::Own), "Ruston Mail's"),
+                (Some(SignWith::Proton), "Proton's"),
+            ] {
+                ui.selectable_value(&mut sign_with, choice, name);
+            }
+        });
+        settings.accounts.set_sign_with(sign_with);
+        match sign_with {
+            None => description(
+                ui,
+                "Nothing is added to what you write. Applies to the account open now.",
+            ),
+            Some(SignWith::Own) => {
+                let mut signature = settings.accounts.signature().to_owned();
+                let edited = ui
+                    .add(
+                        egui::TextEdit::multiline(&mut signature)
+                            .id_salt("signature")
+                            .frame(widgets::field_frame(ui))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(4),
+                    )
+                    .labelled_by(label.id)
+                    .changed();
+                if edited {
+                    settings.accounts.set_signature(signature);
+                }
+                description(
+                    ui,
+                    "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now.",
+                );
+            }
+            Some(SignWith::Proton) => {
+                for (address, signature) in proton_signatures {
+                    ui.label(egui::RichText::new(address).strong());
+                    if signature.is_empty() {
+                        description(ui, "No signature in Proton.");
+                    } else {
+                        ui.label(signature.as_str());
+                    }
+                }
+                description(
+                    ui,
+                    "The signature each address has in Proton, added as text: formatting and pictures are left out. Change it in Proton's settings on the web. Applies to the account open now.",
+                );
+            }
         }
-        description(
-            ui,
-            "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now; leave it empty for none.",
-        );
     });
 }
 
@@ -707,6 +755,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.accounts.delete_after() != current.accounts.delete_after() {
         messages.push(Message::SetDeleteAfter(draft.accounts.delete_after()));
+    }
+    if draft.accounts.sign_with() != current.accounts.sign_with() {
+        messages.push(Message::SetSignWith(draft.accounts.sign_with()));
     }
     if draft.accounts.signature() != current.accounts.signature() {
         messages.push(Message::SetSignature(draft.accounts.signature().to_owned()));

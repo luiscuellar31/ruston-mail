@@ -36,8 +36,13 @@ fn a_draft_opens_with_the_signature_below_a_line_to_write_on() {
     assert_eq!(body(&app), "", "none by default");
     let _ = app.update(Message::CloseCompose);
 
-    // Trailing blank lines of the text typed in Settings are left out.
+    // Typed in Settings, it waits until it is chosen; trailing blank lines
+    // are left out.
     let _ = app.update(Message::SetSignature("Alex\nSent from my desk\n\n".into()));
+    let _ = app.update(Message::OpenCompose);
+    assert_eq!(body(&app), "", "typing chooses nothing");
+    let _ = app.update(Message::CloseCompose);
+    let _ = app.update(Message::SetSignWith(Some(SignWith::Own)));
     let _ = app.update(Message::OpenCompose);
     assert_eq!(body(&app), "\n\nAlex\nSent from my desk");
     assert!(
@@ -77,6 +82,38 @@ fn a_draft_opens_with_the_signature_below_a_line_to_write_on() {
     let _ = app.update(Message::SetSignature(" \n ".into()));
     let _ = app.update(Message::OpenCompose);
     assert_eq!(body(&app), "");
+}
+
+#[test]
+fn protons_signature_is_that_of_the_address_mail_goes_out_from() {
+    let mut app = loaded_demo_app();
+    let body = |app: &App| app.compose().unwrap().field(ComposeField::Body).to_owned();
+    let theirs = "\n\nDemo User\nSent from the Ruston Mail demo";
+    let _ = app.update(Message::SetSignature("Own text".into()));
+    let _ = app.update(Message::SetSignWith(Some(SignWith::Proton)));
+    let _ = app.update(Message::OpenCompose);
+    assert_eq!(
+        body(&app),
+        theirs,
+        "the first address's, in place of the own text"
+    );
+    assert!(app.compose().unwrap().is_untouched());
+
+    // An address with none in Proton opens nothing in its place.
+    let _ = app.update(Message::ComposeSender("demo@example.org".into()));
+    assert_eq!(body(&app), "");
+    assert!(app.compose().unwrap().is_untouched());
+    // Back to the first after writing: its signature goes below the text.
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, "Hello".into()));
+    let _ = app.update(Message::ComposeSender("demo@example.com".into()));
+    assert_eq!(body(&app), format!("Hello{theirs}"));
+    // One changed by hand stays as it is.
+    let _ = app.update(Message::ComposeChanged(
+        ComposeField::Body,
+        "Hello\n\nDemo".into(),
+    ));
+    let _ = app.update(Message::ComposeSender("demo@example.org".into()));
+    assert_eq!(body(&app), "Hello\n\nDemo");
 }
 
 #[test]

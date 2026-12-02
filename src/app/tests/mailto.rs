@@ -47,6 +47,7 @@ fn email_links_wait_through_login_and_open_only_an_editable_new_message() {
 fn an_email_links_text_comes_before_the_signature() {
     let mut app = loaded_demo_app();
     let _ = app.update(Message::SetSignature("Alex".into()));
+    let _ = app.update(Message::SetSignWith(Some(SignWith::Own)));
     let _ = receive_mailto(&mut app, "mailto:team@example.org?body=Hola");
     let _ = app.update(Message::OpenPendingMailto);
     assert_eq!(

@@ -276,7 +276,7 @@ async fn invalid_attachments_are_rejected_before_draft_creation() {
     let client = Client {
         http: HttpClient::new(server.uri(), "Other"),
         keys: crypto::keys::KeyStore { addresses: vec![] },
-        sender_names: Default::default(),
+        address_settings: Default::default(),
         storage: crate::session::ProfileStorage::new(
             crate::session::Paths::with_base(path.with_extension("session")),
             "test",
@@ -1420,12 +1420,16 @@ async fn mail_goes_out_under_the_name_its_address_sends_under() {
     let (me, _) = test_address("me@proton.me", "address-1");
     let (alias, _) = test_address("alias@proton.me", "address-2");
     let mut client = test_support::client(&server, vec![me, alias]);
+    client.address_settings.insert(
+        "address-1".into(),
+        crate::api::keys::AddressSettings {
+            display_name: "Me Myself".into(),
+            ..Default::default()
+        },
+    );
     client
-        .sender_names
-        .insert("address-1".into(), "Me Myself".into());
-    client
-        .sender_names
-        .insert("address-2".into(), String::new());
+        .address_settings
+        .insert("address-2".into(), Default::default());
 
     for from in [None, Some("alias@proton.me")] {
         let opts = SendOptions {

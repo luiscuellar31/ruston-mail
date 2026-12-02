@@ -81,6 +81,16 @@ impl MailBackend {
         }
     }
 
+    /// The signature Proton keeps for the address mail goes out `from`, as
+    /// plain text: the first address's when none is chosen; empty when it
+    /// has none.
+    pub fn signature(&self, from: Option<&str>) -> String {
+        match self {
+            Self::Proton(service) => service.signature(from).to_owned(),
+            Self::Demo(service) => service.signature(from).to_owned(),
+        }
+    }
+
     pub fn page_size(&self) -> u32 {
         match self {
             Self::Proton(_) => proton::PAGE_SIZE,

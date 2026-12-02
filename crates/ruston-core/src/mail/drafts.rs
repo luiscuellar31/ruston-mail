@@ -370,9 +370,13 @@ mod tests {
             &server,
             vec![address("primary@proton.me", "address-1"), second.clone()],
         );
-        client
-            .sender_names
-            .insert("address-2".into(), "Second".into());
+        client.address_settings.insert(
+            "address-2".into(),
+            crate::api::keys::AddressSettings {
+                display_name: "Second".into(),
+                ..Default::default()
+            },
+        );
         let opts = SendOptions {
             to: vec!["friend@proton.me".into()],
             body: "Revised.".into(),

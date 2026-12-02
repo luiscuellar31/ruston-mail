@@ -962,15 +962,22 @@ or an answer to an address that can no longer send, leaves the choice to core,
 which sends from the first. Core writes the draft under the display name the
 address's settings give it, as Proton's own apps do, read with the account's
 addresses when the session opens and kept in the client; without one, the
-draft names none. One draft is open at a time: asking
+draft names none. Each address's signature comes the same way (core's
+`AddressSettings`), and `Client::signature` gives it as plain text through
+`html::to_text`, a line under the last, without the blank line that would
+part the blocks Proton's editor writes for its lines. One draft is open at a time: asking
 for a new message, a reply or a forward while one is open leaves it as it is,
 marks it so the composer says why, and, in its own window, returns
 `UiEffect::RaiseComposer`, which the shell turns into un-minimizing and
-focusing that window. A draft opens with the open account's signature
-(`Accounts::signature`, Settings › Writing) below an empty line, after an
-email link's text when one opened it, and keeps what it opened with as
-`Compose::opened_body`: a body left that way, or emptied, is not writing, so
-closing it asks nothing, and its editor starts above the signature.
+focusing that window. A draft opens with the signature the open account
+chose (`Accounts::sign_with`, Settings › Writing, none by default): its own
+text (`Accounts::signature`), or Proton's for the address it goes out from,
+which `ProtonMailService` reads once a session and `MailBackend::signature`
+gives. It goes below an empty line, after an email link's text when one opened
+it, and the draft keeps what it opened with as `Compose::opened_body`: a body
+left that way, or emptied, is not writing, so closing it asks nothing, and its
+editor starts above the signature. Choosing another sender swaps the
+signature while the body still ends with the old one.
 
 A draft never crosses into another account's session. When Proton ends the
 session (`AuthError::SessionExpired`, a refused send included),
@@ -1648,8 +1655,8 @@ The desktop's settings record its accounts, at most five
 ([`src/accounts.rs`](../src/accounts.rs)): each one's profile, `ruston` for the
 first and the first free of `ruston-2` to `ruston-5` for the others, the
 address it last signed in as, the folder it last read, how long its Trash and
-Spam keep mail before deleting it on their own, the signature it writes with,
-and which one is open; a
+Spam keep mail before deleting it on their own, which signature it writes with
+and its own text for one, and which one is open; a
 damaged or hand-edited list keeps only those profiles, each once. Another
 address signing in under a profile is another account, which starts in its own
 Inbox, deleting nothing on its own and with no signature. An account that deletes on its own keeps

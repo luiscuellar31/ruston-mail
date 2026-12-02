@@ -78,9 +78,10 @@ impl SenderKeyCache {
 pub struct Client {
     http: HttpClient,
     keys: KeyStore,
-    /// The name mail from each address goes out under, by address ID, as
-    /// its settings had it when the session opened: empty where none is set.
-    sender_names: HashMap<String, String>,
+    /// What each address's settings said about mail from it when the
+    /// session opened, by address ID: the name it goes out under and its
+    /// signature.
+    address_settings: HashMap<String, api::keys::AddressSettings>,
     /// Where the session it runs on is saved.
     storage: ProfileStorage,
     session_uid: String,
@@ -99,9 +100,26 @@ impl Client {
     /// The name mail from `address` goes out under, as Proton's own apps
     /// send it: the display name the address's settings give it.
     pub(crate) fn sender_name(&self, address: &AddressKeys) -> &str {
-        self.sender_names
+        self.address_settings
             .get(&address.address_id)
-            .map_or("", String::as_str)
+            .map_or("", |settings| settings.display_name.as_str())
+    }
+
+    /// The signature Proton's own apps add to mail from the address
+    /// `address_id`, as plain text: each of its lines under the last, links
+    /// followed by their address, formatting and pictures left out. Empty
+    /// where none is set.
+    pub fn signature(&self, address_id: &str) -> String {
+        let Some(settings) = self.address_settings.get(address_id) else {
+            return String::new();
+        };
+        // Proton's editor writes each line as a block, which text would part
+        // with a blank line.
+        crate::html::to_text(&settings.signature)
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The email of the account's primary address, which new mail is sent

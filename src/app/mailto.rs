@@ -67,7 +67,7 @@ impl App {
         let opened = self.open_compose();
         self.change_compose(ComposeField::To, request.to());
         self.change_compose(ComposeField::Subject, request.subject().to_owned());
-        let body = format!("{}{}", request.body(), self.signed_body());
+        let body = format!("{}{}", request.body(), self.signed_body(None));
         self.change_compose(ComposeField::Body, body);
         opened
     }

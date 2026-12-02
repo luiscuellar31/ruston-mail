@@ -65,6 +65,8 @@ pub struct ProtonMailService {
     email: Option<String>,
     /// The addresses mail can go out from, in Proton's order.
     addresses: Vec<AddressInfo>,
+    /// The signature each of those has in Proton, as plain text, by email.
+    signatures: HashMap<String, String>,
     own_addresses: OwnAddresses,
     inspection_limiter: Arc<Semaphore>,
     listed: ListedAttachments,
@@ -112,6 +114,15 @@ impl ListedAttachments {
 impl ProtonMailService {
     pub fn email(&self) -> Option<&str> {
         self.email.as_deref()
+    }
+
+    /// The signature Proton keeps for the address mail goes out `from`, as
+    /// plain text: the primary address's when none is chosen; empty when it
+    /// has none.
+    pub fn signature(&self, from: Option<&str>) -> &str {
+        from.or(self.email())
+            .and_then(|email| self.signatures.get(email))
+            .map_or("", String::as_str)
     }
 
     /// The addresses mail can go out from, in Proton's order: new mail goes
@@ -526,15 +537,20 @@ impl ProtonMailService {
             .iter()
             .map(|address| threading::normalize_address(&address.email))
             .collect();
-        let addresses = addresses
+        let addresses: Vec<AddressInfo> = addresses
             .into_iter()
             .filter(|address| address.can_send)
+            .collect();
+        let signatures = addresses
+            .iter()
+            .map(|address| (address.email.clone(), client.signature(&address.id)))
             .collect();
 
         Self {
             client,
             email,
             addresses,
+            signatures,
             own_addresses,
             inspection_limiter: Arc::new(Semaphore::new(INSPECTION_CONCURRENCY)),
             listed: ListedAttachments::default(),

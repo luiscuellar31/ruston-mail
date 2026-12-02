@@ -299,8 +299,10 @@ trying the demo reaches a real account. It
 contains preferences, the window's size and place on screen, whether it was
 maximized, pane widths, and the accounts signed in to, up to five: each one's
 session profile, the address it signed in as, the folder or label last read in
-it, how long its Trash and Spam keep mail, and the signature written for it,
-all of which signing out of that account removes. A folder or label you
+it, how long its Trash and Spam keep mail, which signature it adds and the one
+written for it, all of which signing out of that account removes. The
+signature each address has in Proton is read with the addresses when the
+session opens and kept in memory only. A folder or label you
 created, and your signature, stay with their own account: another account
 signing in under the same profile opens its own Inbox with no signature, so
 neither reaches it. It does not
