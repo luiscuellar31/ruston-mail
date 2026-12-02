@@ -701,10 +701,13 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag, and how many
+tree would cost, a step for each element open around each tag and for each
+node before the one another is put in front of (markup in a table outside its
+cells goes before the table, and the sanitizer's tree looks for the table among
+what holds it, from the first), and how many
 nodes the tree would hold (elements with their attributes, and comments, which
 keep the text on either side apart), running html5ever's tree builder
-over a tree that keeps nothing, and keeps a body over either limit
+over a tree that keeps only where each node sits, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a
 copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
