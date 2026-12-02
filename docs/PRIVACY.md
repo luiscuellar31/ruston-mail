@@ -400,7 +400,10 @@ Attachments with a nonempty detached signature are verified against available
 sender keys before their plaintext reaches a file writer. Keys Proton marks as
 compromised are never used to verify attachments or message bodies, and sender
 keys are fetched again after ten minutes, so a key marked compromised during a
-session stops verifying. Missing usable keys, malformed signatures, and
+session stops verifying. That a sender has no keys is remembered for those ten
+minutes too, in memory only, so opening their mail again asks Proton nothing;
+the desktop lists those senders under Settings › Advanced, where **Ask again**
+forgets them. Missing usable keys, malformed signatures, and
 signature mismatches fail the download; plaintext
 discarded on this path is zeroized. This check is shared by desktop and CLI
 downloads, including bulk downloads and EML export. Unsigned attachments remain

@@ -497,11 +497,11 @@ async fn cancelling_logout_during_local_cleanup_does_not_stop_the_worker() {
 }
 
 #[test]
-fn sender_key_cache_is_lru_bounded_and_skips_negative_results() {
+fn sender_key_cache_is_lru_bounded_and_remembers_senders_without_keys() {
     let now = Instant::now();
     let mut cache = SenderKeyCache::default();
     cache.insert("missing@example.com".into(), Vec::new(), now);
-    assert!(cache.get("missing@example.com", now).is_none());
+    assert_eq!(cache.get("missing@example.com", now), Some(Vec::new()));
 
     for index in 0..SENDER_KEY_CACHE_CAPACITY {
         cache.insert(
@@ -518,6 +518,80 @@ fn sender_key_cache_is_lru_bounded_and_skips_negative_results() {
     assert_eq!(cache.entries.len(), SENDER_KEY_CACHE_CAPACITY);
     assert!(cache.get("sender-0@example.com", now).is_some());
     assert!(cache.get("sender-1@example.com", now).is_none());
+}
+
+#[test]
+fn senders_without_keys_are_listed_while_remembered_and_can_be_forgotten() {
+    let fetched = Instant::now();
+    let mut cache = SenderKeyCache::default();
+    cache.insert("zed@example.com".into(), Vec::new(), fetched);
+    cache.insert("ann@example.com".into(), Vec::new(), fetched);
+    cache.insert("keyed@example.com".into(), vec!["key".into()], fetched);
+    assert_eq!(
+        cache.without_keys(fetched),
+        ["ann@example.com", "zed@example.com"]
+    );
+    assert!(
+        cache
+            .without_keys(fetched + SENDER_KEY_CACHE_TTL)
+            .is_empty(),
+        "no longer remembered"
+    );
+
+    cache.forget_without_keys();
+    assert!(cache.without_keys(fetched).is_empty());
+    assert!(cache.get("keyed@example.com", fetched).is_some());
+    assert_eq!(cache.recency, ["keyed@example.com"]);
+}
+
+#[tokio::test]
+async fn a_sender_without_keys_is_asked_about_once_while_remembered() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Code": 1000, "Address": { "Keys": [] }
+        })))
+        .mount(&server)
+        .await;
+    let client = test_support::client(&server, Vec::new());
+    let asked = || async { server.received_requests().await.unwrap().len() };
+
+    for _ in 0..2 {
+        assert!(
+            client
+                .sender_pubkeys("Nobody@Example.org")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(asked().await, 1);
+    assert_eq!(client.senders_without_keys().await, ["nobody@example.org"]);
+
+    client.forget_senders_without_keys().await;
+    assert!(client.senders_without_keys().await.is_empty());
+    let _ = client.sender_pubkeys("nobody@example.org").await.unwrap();
+    assert_eq!(asked().await, 2, "asked again once forgotten");
+}
+
+#[tokio::test]
+async fn a_key_lookup_that_fails_is_never_remembered() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "Code": 2001, "Error": "Invalid input"
+        })))
+        .mount(&server)
+        .await;
+    let client = test_support::client(&server, Vec::new());
+
+    for _ in 0..2 {
+        assert!(client.sender_pubkeys("someone@example.org").await.is_err());
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    assert!(client.senders_without_keys().await.is_empty());
 }
 
 #[test]

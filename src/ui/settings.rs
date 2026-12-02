@@ -65,6 +65,7 @@ pub(super) fn show(
                     third_party_notices: app.third_party_notices(),
                     update_status: app.update_status(),
                     proton_signatures: &proton_signatures,
+                    senders_without_keys: app.senders_without_keys(),
                 };
                 page(ui, section, &mut edited, messages, facts);
                 messages.extend(preference_changes(app.settings(), &edited));
@@ -117,13 +118,15 @@ fn sections(ui: &mut egui::Ui, open: SettingsSection, messages: &mut Vec<Message
 
 /// What a page shows besides the choices it edits: whether notifications
 /// can show, the notices of the software that came with the app, what
-/// checking for updates found, and the signature each address has in Proton.
+/// checking for updates found, the signature each address has in Proton, and
+/// the senders found to have no keys.
 #[derive(Clone, Copy)]
 struct Facts<'a> {
     notification_status: super::notifications::Status,
     third_party_notices: Option<&'a Path>,
     update_status: Option<UpdateStatus>,
     proton_signatures: &'a [(String, String)],
+    senders_without_keys: &'a [String],
 }
 
 /// The card of one section.
@@ -139,7 +142,9 @@ fn page(
         SettingsSection::Writing => writing(ui, settings, facts.proton_signatures),
         SettingsSection::Appearance => appearance(ui, settings, messages),
         SettingsSection::General => general(ui, settings, facts.notification_status),
-        SettingsSection::Advanced => advanced(ui, settings),
+        SettingsSection::Advanced => {
+            advanced(ui, settings, messages, facts.senders_without_keys);
+        }
         SettingsSection::Keyboard => keyboard(ui, settings),
         SettingsSection::About => {
             about(
@@ -517,8 +522,14 @@ const UNREAD_BADGE: Option<(&str, &str)> = if cfg!(target_os = "macos") {
     None
 };
 
-/// Choices that ask Proton, or this device, for more than the defaults do.
-fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
+/// Choices that ask Proton, or this device, for more than the defaults do,
+/// and the senders Proton has no keys for.
+fn advanced(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    messages: &mut Vec<Message>,
+    senders_without_keys: &[String],
+) {
     section(ui, title(SettingsSection::Advanced), |ui| {
         ui.add(widgets::Checkbox::new(
             &mut settings.check_recipient_protection,
@@ -547,6 +558,23 @@ fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
         description(
             ui,
             "A search then looks in the index that ruston-cli index builds on this device, which Ruston Mail reads without changing. That index holds your mail decrypted and unencrypted; Ruston Mail never writes it, and opening a result still needs Proton.",
+        );
+        ui.add_space(6.0);
+
+        ui.label("Senders without keys");
+        if senders_without_keys.is_empty() {
+            description(ui, "None remembered now.");
+        } else {
+            for sender in senders_without_keys {
+                ui.label(sender.as_str());
+            }
+            if ui.button("Ask again").clicked() {
+                messages.push(Message::ForgetSendersWithoutKeys);
+            }
+        }
+        description(
+            ui,
+            "When Proton has no keys to check a sender's signatures with, Ruston Mail remembers it for ten minutes instead of asking again each time their mail opens. A key they publish meanwhile shows after that, or after Ask again.",
         );
     });
 }

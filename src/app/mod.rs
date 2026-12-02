@@ -254,6 +254,10 @@ pub enum Message {
     RevealAttachment(PathBuf),
     /// Shows or hides Settings beside the mailbox sidebar.
     ShowSettings(bool),
+    /// The senders found to have no keys, for Settings to list.
+    SendersWithoutKeys(SessionEpoch, Vec<String>),
+    /// Forgets which senders were found to have no keys.
+    ForgetSendersWithoutKeys,
     /// Shows one part of Settings in place of the one shown.
     ShowSettingsSection(SettingsSection),
     /// Opens the project's own repository from the About card.
@@ -429,6 +433,8 @@ struct SessionState {
     /// The checks for mail to delete on its own; the one under way stops
     /// with the session.
     auto_delete: auto_delete::Checks,
+    /// The senders found to have no keys, as Settings last asked.
+    senders_without_keys: Vec<String>,
 }
 
 pub struct App {
@@ -628,6 +634,34 @@ impl App {
             Some(account.to_owned()),
         );
         app
+    }
+
+    /// The senders found to have no keys to check their signatures with,
+    /// as Settings last asked.
+    pub fn senders_without_keys(&self) -> &[String] {
+        &self.session.senders_without_keys
+    }
+
+    /// Asks which senders were found to have no keys, for Settings to list.
+    fn list_senders_without_keys(&self) -> Effects {
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        let epoch = self.session_epoch;
+        Effects::perform(
+            async move { backend.senders_without_keys().await },
+            move |senders| Message::SendersWithoutKeys(epoch, senders),
+        )
+    }
+
+    /// Forgets which senders were found to have no keys, so the next message
+    /// from one asks Proton again; Settings lists none from then on.
+    fn forget_senders_without_keys(&mut self) -> Effects {
+        self.session.senders_without_keys.clear();
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        Effects::background(async move { backend.forget_senders_without_keys().await })
     }
 
     /// The confirmation to show at the foot of the mailbox.
@@ -1023,7 +1057,18 @@ impl App {
                 self.finish_attachment_save(request, outcome);
             }
             Message::RevealAttachment(path) => return reveal_in_file_manager(path),
-            Message::ShowSettings(showing) => self.showing_settings = showing,
+            Message::ShowSettings(showing) => {
+                self.showing_settings = showing;
+                if showing {
+                    return self.list_senders_without_keys();
+                }
+            }
+            Message::SendersWithoutKeys(epoch, senders) => {
+                if self.is_current_session(epoch) {
+                    self.session.senders_without_keys = senders;
+                }
+            }
+            Message::ForgetSendersWithoutKeys => return self.forget_senders_without_keys(),
             Message::ShowSettingsSection(section) => self.settings_section = section,
             Message::SetMarkReadOnOpen(on) => {
                 self.remember(|settings| settings.mark_read_on_open = on);

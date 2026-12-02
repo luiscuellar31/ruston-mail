@@ -52,13 +52,15 @@ fn every_shortcut_key_stays_inside_its_section() {
 
 /// What the page of `section` draws, 720 points wide.
 /// What a page shows besides its choices: notices at `notices`, and
-/// `proton_signatures`; notifications off and no update found.
+/// `proton_signatures`; notifications off, no update found and no sender
+/// without keys.
 fn facts<'a>(notices: Option<&'a Path>, proton_signatures: &'a [(String, String)]) -> Facts<'a> {
     Facts {
         notification_status: super::super::notifications::Status::Off,
         third_party_notices: notices,
         update_status: None,
         proton_signatures,
+        senders_without_keys: &[],
     }
 }
 
@@ -240,6 +242,57 @@ fn protons_signature_shows_as_each_address_has_it() {
         )
         .is_some()
     );
+}
+
+#[test]
+fn senders_without_keys_are_listed_under_advanced_with_a_way_to_ask_again() {
+    let none = drawn(SettingsSection::Advanced);
+    assert!(visible_text_rect(&none, "None remembered now.").is_some());
+    assert!(visible_text_rect(&none, "Ask again").is_none());
+
+    let senders = ["ann@example.com".to_owned(), "zed@example.org".to_owned()];
+    let context = egui::Context::default();
+    theme::install(&context);
+    let frame = |events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 4000.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let facts = Facts {
+                    senders_without_keys: &senders,
+                    ..facts(None, &[])
+                };
+                page(
+                    ui,
+                    SettingsSection::Advanced,
+                    &mut Settings::default(),
+                    &mut messages,
+                    facts,
+                );
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+
+    let (shapes, _) = frame(Vec::new());
+    for sender in &senders {
+        assert!(visible_text_rect(&shapes, sender).is_some(), "{sender}");
+    }
+    let ask = visible_text_rect(&shapes, "Ask again").expect("a way to ask again");
+    let (_, asked) = frame(click_events(ask.center(), egui::PointerButton::Primary));
+    assert!(matches!(
+        asked.as_slice(),
+        [Message::ForgetSendersWithoutKeys]
+    ));
 }
 
 #[test]

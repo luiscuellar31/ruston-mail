@@ -158,6 +158,12 @@ unencrypted, so the setting is off until you turn it on; without an index the
 search fails as before and says there was none to look in. Opening a result
 still needs Proton.
 
+When Proton has no keys to check a sender's signatures with, Ruston Mail
+remembers it for ten minutes instead of asking again each time their mail
+opens, so it opens sooner. Settings › Advanced lists those senders; a key one
+of them publishes meanwhile shows after the ten minutes, or at once after
+**Ask again**, which forgets them.
+
 Folder lists and server search load 50 conversations at a time. Use **Load more**
 at the end of the list to request another page when available. Loading another
 page keeps the open message and your position in the list. Refresh keeps verified
@@ -602,6 +608,8 @@ Settings control:
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
+- The senders Proton has no keys for, which Ruston Mail does not ask about
+  again for ten minutes, with **Ask again** (Advanced).
 - Whether mail left in Trash and Spam is deleted for good on its own, after a
   day, a week or a month, for the account open (General).
 - The folder shown at startup.

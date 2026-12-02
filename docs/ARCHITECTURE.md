@@ -1451,8 +1451,12 @@ instead of an unknown outcome.
   Before downloading a signed attachment, core resolves the sender's public
   keys through its bounded key cache, whose entries expire after ten minutes.
   Keys Proton marks as compromised are left out, for attachments and message
-  bodies alike. A failed lookup returns its own error, and a body read during
-  one is shown unverified. After decryption it verifies the nonempty
+  bodies alike. A sender Proton has no keys for is kept too, as an empty
+  entry, so their mail opens without asking again; `Client` lists those
+  senders (`senders_without_keys`) and forgets them, which the desktop's
+  Settings › Advanced shows and its **Ask again** does. A failed lookup
+  returns its own error, is never kept, and a body read during one is shown
+  unverified. After decryption it verifies the nonempty
   armored detached `Signature` against the plaintext. Missing usable keys,
   malformed signatures, and mismatches return `AttachmentVerificationFailed`
   before any bytes reach a caller or saving callback; discarded plaintext is

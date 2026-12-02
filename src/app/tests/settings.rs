@@ -378,3 +378,25 @@ fn the_sidebar_stays_folded_until_unfolded() {
     let _ = app.update(Message::FoldSidebar(false));
     assert!(!app.settings().sidebar_folded);
 }
+
+#[test]
+fn settings_list_the_senders_without_keys_and_ask_again_forgets_them() {
+    let mut app = loaded_demo_app();
+    assert_eq!(app.update(Message::ShowSettings(true)).units(), 1);
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::SendersWithoutKeys(
+        epoch,
+        vec!["ann@example.com".into()],
+    ));
+    assert_eq!(app.senders_without_keys(), ["ann@example.com"]);
+
+    // A list asked for in a session that ended shows nothing of it.
+    let _ = app.update(Message::SendersWithoutKeys(
+        epoch + 1,
+        vec!["old@example.com".into()],
+    ));
+    assert_eq!(app.senders_without_keys(), ["ann@example.com"]);
+
+    let _ = app.update(Message::ForgetSendersWithoutKeys);
+    assert!(app.senders_without_keys().is_empty());
+}

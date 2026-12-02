@@ -81,6 +81,22 @@ impl MailBackend {
         }
     }
 
+    /// The senders found to have no keys to check their signatures with,
+    /// which are not asked about again for a while; the demo has none.
+    pub async fn senders_without_keys(&self) -> Vec<String> {
+        match self {
+            Self::Proton(service) => service.senders_without_keys().await,
+            Self::Demo(_) => Vec::new(),
+        }
+    }
+
+    /// Forgets them, so the next message from one asks Proton again.
+    pub async fn forget_senders_without_keys(&self) {
+        if let Self::Proton(service) = self {
+            service.forget_senders_without_keys().await;
+        }
+    }
+
     /// The signature Proton keeps for the address mail goes out `from`, as
     /// plain text: the first address's when none is chosen; empty when it
     /// has none.

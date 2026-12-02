@@ -125,6 +125,17 @@ impl ProtonMailService {
             .map_or("", String::as_str)
     }
 
+    /// The senders Proton was found to have no keys for, not asked about
+    /// again for a while.
+    pub async fn senders_without_keys(&self) -> Vec<String> {
+        self.client.senders_without_keys().await
+    }
+
+    /// Forgets them, so the next message from one asks Proton again.
+    pub async fn forget_senders_without_keys(&self) {
+        self.client.forget_senders_without_keys().await;
+    }
+
     /// The addresses mail can go out from, in Proton's order: new mail goes
     /// from the first unless another is chosen.
     pub fn addresses(&self) -> &[AddressInfo] {
