@@ -18,7 +18,7 @@ pub async fn run(ctx: &Ctx, cmd: LabelsCmd) -> Result<()> {
                 render::LabelKind::Labels => client.list_labels().await?,
                 render::LabelKind::Folders => client.list_folders().await?,
             };
-            render::labels_list(ctx.json, &labels, kind);
+            render::labels_list(ctx.output, &labels, kind);
             return Ok(());
         }
         LabelsCmd::Create {
@@ -28,7 +28,7 @@ pub async fn run(ctx: &Ctx, cmd: LabelsCmd) -> Result<()> {
             parent,
         } => {
             render::label_created(
-                ctx.json,
+                ctx.output,
                 &client
                     .create_label(&name, &color, folder, parent.as_deref())
                     .await?,
@@ -51,6 +51,6 @@ pub async fn run(ctx: &Ctx, cmd: LabelsCmd) -> Result<()> {
             ("update", vec![id])
         }
     };
-    render::action_result(ctx.json, action, &ids);
+    render::action_result(ctx.output, action, &ids);
     Ok(())
 }

@@ -59,7 +59,7 @@ pub async fn login(ctx: &Ctx, args: LoginArgs) -> Result<()> {
     };
     let client = Client::login_with_prompts(opts, prompts).await?;
     let email = client.primary_email().unwrap_or("(unknown)");
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({ "status": "ok", "email": email }));
     } else {
         terminal::println!("Logged in as {email}");
@@ -146,7 +146,7 @@ pub async fn logout(ctx: &Ctx) -> Result<()> {
     })
     .await?;
     let revoked = matches!(revocation, Revocation::Confirmed);
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({ "status": "ok", "revoked": revoked }));
     } else {
         match revocation {
@@ -171,7 +171,7 @@ pub async fn logout(ctx: &Ctx) -> Result<()> {
 pub async fn whoami(ctx: &Ctx) -> Result<()> {
     let client = Client::resume(&ctx.profile).await?;
     let email = client.primary_email().unwrap_or("(unknown)");
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({ "email": email }));
     } else {
         terminal::println!("{email}");

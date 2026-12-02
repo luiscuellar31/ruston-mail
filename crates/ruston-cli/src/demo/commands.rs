@@ -28,7 +28,7 @@ use std::path::PathBuf;
 
 /// Says the demo is signed in.
 pub(super) fn login(ctx: &Ctx) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({
             "status": "ok",
             "email": DEMO_EMAIL,
@@ -42,7 +42,7 @@ pub(super) fn login(ctx: &Ctx) -> Result<()> {
 
 /// Says the demo session ended.
 pub(super) fn logout(ctx: &Ctx) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({
             "status": "ok",
             "message": "Demo session ended"
@@ -55,7 +55,7 @@ pub(super) fn logout(ctx: &Ctx) -> Result<()> {
 
 /// Names the demo's user.
 pub(super) fn whoami(ctx: &Ctx) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({
             "email": DEMO_EMAIL,
             "mode": "demo"
@@ -92,7 +92,7 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
             let total = matching.len() as u32;
             let paged = page_of(matching, page, page_size);
 
-            render::messages_list(ctx.json, total, &paged);
+            render::messages_list(ctx.output, total, &paged);
             Ok(())
         }
         MessagesCmd::Search(args) => {
@@ -144,7 +144,7 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
             if let Some(limit) = args.limit {
                 results.truncate(limit as usize);
             }
-            render::messages_list(ctx.json, results.len() as u32, &results);
+            render::messages_list(ctx.output, results.len() as u32, &results);
             Ok(())
         }
         MessagesCmd::Read {
@@ -158,10 +158,10 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
             let full = msg.to_full();
             if let Some(path) = output {
                 fs::write(&path, &full.body)?;
-                render::body_written(ctx.json, full.body.len(), &path);
+                render::body_written(ctx.output, full.body.len(), &path);
             } else {
                 render::full_message(
-                    ctx.json,
+                    ctx.output,
                     &full,
                     format,
                     render::MessageView::chosen(body_only),
@@ -172,8 +172,8 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
         MessagesCmd::Send(args) => {
             let id = "msg-demo-sent-101";
             match args.send_at {
-                Some(at) => render::scheduled(ctx.json, id, at),
-                None => render::sent(ctx.json, id),
+                Some(at) => render::scheduled(ctx.output, id, at),
+                None => render::sent(ctx.output, id),
             }
             Ok(())
         }
@@ -181,48 +181,48 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
         MessagesCmd::Reply { reference, .. } => {
             let original = message_named(&messages, &reference)?;
             let id = format!("msg-demo-reply-{}", demo_number(original));
-            render::sent(ctx.json, &id);
+            render::sent(ctx.output, &id);
             Ok(())
         }
         MessagesCmd::Forward { reference, .. } => {
             let original = message_named(&messages, &reference)?;
             let id = format!("msg-demo-fwd-{}", demo_number(original));
-            render::sent(ctx.json, &id);
+            render::sent(ctx.output, &id);
             Ok(())
         }
         MessagesCmd::CancelSend { reference } => {
             let ids = ids_named(&messages, &[reference])?;
-            render::action_result(ctx.json, "cancel-send", &ids);
+            render::action_result(ctx.output, "cancel-send", &ids);
             Ok(())
         }
         MessagesCmd::Trash { references } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "trash", &ids);
+            render::action_result(ctx.output, "trash", &ids);
             Ok(())
         }
         // The fictional mailbox loses nothing, so there is nothing to confirm.
         MessagesCmd::Delete { references, .. } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "delete", &ids);
+            render::action_result(ctx.output, "delete", &ids);
             Ok(())
         }
         MessagesCmd::Spam { references } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "spam", &ids);
+            render::action_result(ctx.output, "spam", &ids);
             Ok(())
         }
         MessagesCmd::Ham { references } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "ham", &ids);
+            render::action_result(ctx.output, "ham", &ids);
             Ok(())
         }
         MessagesCmd::Unsubscribe { reference } => {
             let ids = ids_named(&messages, &[reference])?;
-            render::action_result(ctx.json, "unsubscribe", &ids);
+            render::action_result(ctx.output, "unsubscribe", &ids);
             Ok(())
         }
         MessagesCmd::Empty { folder, .. } => {
-            render::folder_emptied(ctx.json, folder);
+            render::folder_emptied(ctx.output, folder);
             Ok(())
         }
         MessagesCmd::Label {
@@ -236,18 +236,18 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
                 LabelAction::Add => "label",
                 LabelAction::Rm => "unlabel",
             };
-            render::action_result(ctx.json, action, &ids);
+            render::action_result(ctx.output, action, &ids);
             Ok(())
         }
         MessagesCmd::Receipt { reference } => {
             let ids = ids_named(&messages, &[reference])?;
-            render::action_result(ctx.json, "receipt", &ids);
+            render::action_result(ctx.output, "receipt", &ids);
             Ok(())
         }
         MessagesCmd::Move { references, dest } => {
             folder_id_among(&demo_labels(), &dest)?;
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "move", &ids);
+            render::action_result(ctx.output, "move", &ids);
             Ok(())
         }
         MessagesCmd::Mark {
@@ -255,17 +255,17 @@ pub(super) fn messages(ctx: &Ctx, cmd: MessagesCmd, messages: Vec<DemoMessage>) 
             references,
         } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "mark", &ids);
+            render::action_result(ctx.output, "mark", &ids);
             Ok(())
         }
         MessagesCmd::Star { references } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "star", &ids);
+            render::action_result(ctx.output, "star", &ids);
             Ok(())
         }
         MessagesCmd::Unstar { references } => {
             let ids = ids_named(&messages, &references)?;
-            render::action_result(ctx.json, "unstar", &ids);
+            render::action_result(ctx.output, "unstar", &ids);
             Ok(())
         }
     }
@@ -298,7 +298,7 @@ pub(super) fn conversations(
                 page,
                 page_size,
             );
-            render::conversations_list(ctx.json, total, &paged);
+            render::conversations_list(ctx.output, total, &paged);
             Ok(())
         }
         ConversationsCmd::Search(args) => {
@@ -314,21 +314,21 @@ pub(super) fn conversations(
             if let Some(limit) = opts.limit {
                 results.truncate(limit as usize);
             }
-            render::conversations_list(ctx.json, results.len() as u32, &results);
+            render::conversations_list(ctx.output, results.len() as u32, &results);
             Ok(())
         }
         ConversationsCmd::Read { id } => {
             let (conv, conv_messages) = read_conversation(messages, conversations, &id)?;
-            render::conversation_read(ctx.json, &conv, &conv_messages);
+            render::conversation_read(ctx.output, &conv, &conv_messages);
             Ok(())
         }
         ConversationsCmd::Move { ids, dest } => {
             folder_id_among(&demo_labels(), &dest)?;
-            render::action_result(ctx.json, "move", &ids);
+            render::action_result(ctx.output, "move", &ids);
             Ok(())
         }
         ConversationsCmd::Trash { ids } => {
-            render::action_result(ctx.json, "trash", &ids);
+            render::action_result(ctx.output, "trash", &ids);
             Ok(())
         }
         ConversationsCmd::Mark {
@@ -337,15 +337,15 @@ pub(super) fn conversations(
             ids,
         } => {
             folder_id_among(&demo_labels(), &folder)?;
-            render::action_result(ctx.json, "mark", &ids);
+            render::action_result(ctx.output, "mark", &ids);
             Ok(())
         }
         ConversationsCmd::Star { ids } => {
-            render::action_result(ctx.json, "star", &ids);
+            render::action_result(ctx.output, "star", &ids);
             Ok(())
         }
         ConversationsCmd::Unstar { ids } => {
-            render::action_result(ctx.json, "unstar", &ids);
+            render::action_result(ctx.output, "unstar", &ids);
             Ok(())
         }
         ConversationsCmd::Snooze {
@@ -355,11 +355,11 @@ pub(super) fn conversations(
         } => {
             // Refuse what the live command refuses.
             crate::commands::conversations::snooze_time(until, relative, 0)?;
-            render::action_result(ctx.json, "snooze", &ids);
+            render::action_result(ctx.output, "snooze", &ids);
             Ok(())
         }
         ConversationsCmd::Unsnooze { ids } => {
-            render::action_result(ctx.json, "unsnooze", &ids);
+            render::action_result(ctx.output, "unsnooze", &ids);
             Ok(())
         }
     }
@@ -373,7 +373,7 @@ pub(super) fn attachments(ctx: &Ctx, cmd: AttachmentsCmd, messages: &[DemoMessag
             include_inline: _,
         } => {
             let msg = message_named(messages, &message)?;
-            render::attachments_list(ctx.json, &msg.attachments);
+            render::attachments_list(ctx.output, &msg.attachments);
             Ok(())
         }
         AttachmentsCmd::Download {
@@ -404,7 +404,7 @@ pub(super) fn attachments(ctx: &Ctx, cmd: AttachmentsCmd, messages: &[DemoMessag
                 let path = save_under_free_name(&out_dir, &a.name, &simulated_attachment(&a.name))?;
                 written.push(path.to_string_lossy().to_string());
             }
-            render::downloaded(ctx.json, &written);
+            render::downloaded(ctx.output, &written);
             Ok(())
         }
     }
@@ -423,19 +423,19 @@ pub(super) fn drafts(ctx: &Ctx, cmd: DraftsCmd, messages: Vec<DemoMessage>) -> R
             let total = drafts.len() as u32;
             let paged = page_of(drafts, page, page_size);
 
-            render::messages_list(ctx.json, total, &paged);
+            render::messages_list(ctx.output, total, &paged);
             Ok(())
         }
         DraftsCmd::Save(_) => {
-            render::draft_saved(ctx.json, "draft-demo-saved-01");
+            render::draft_saved(ctx.output, "draft-demo-saved-01");
             Ok(())
         }
         DraftsCmd::Edit { id, .. } => {
-            render::action_result(ctx.json, "edit", &[id]);
+            render::action_result(ctx.output, "edit", &[id]);
             Ok(())
         }
         DraftsCmd::Delete { ids, .. } => {
-            render::action_result(ctx.json, "delete", &ids);
+            render::action_result(ctx.output, "delete", &ids);
             Ok(())
         }
     }
@@ -445,11 +445,11 @@ pub(super) fn drafts(ctx: &Ctx, cmd: DraftsCmd, messages: Vec<DemoMessage>) -> R
 pub(super) fn filters(ctx: &Ctx, cmd: FiltersCmd) -> Result<()> {
     match cmd {
         FiltersCmd::List => {
-            render::filters_list(ctx.json, &demo_filters());
+            render::filters_list(ctx.output, &demo_filters());
             Ok(())
         }
         FiltersCmd::Check { .. } => {
-            if ctx.json {
+            if ctx.output.is_json() {
                 render::json_out(&json!({ "valid": true }));
             } else {
                 terminal::println!("Sieve script is valid.");
@@ -463,19 +463,19 @@ pub(super) fn filters(ctx: &Ctx, cmd: FiltersCmd) -> Result<()> {
                 status: filter::ENABLED,
                 version: filter::SIEVE_VERSION,
             };
-            render::filter_created(ctx.json, &f);
+            render::filter_created(ctx.output, &f);
             Ok(())
         }
         FiltersCmd::Delete { id } => {
-            render::action_result(ctx.json, "delete", &[id]);
+            render::action_result(ctx.output, "delete", &[id]);
             Ok(())
         }
         FiltersCmd::Enable { id } => {
-            render::action_result(ctx.json, "enable", &[id]);
+            render::action_result(ctx.output, "enable", &[id]);
             Ok(())
         }
         FiltersCmd::Disable { id } => {
-            render::action_result(ctx.json, "disable", &[id]);
+            render::action_result(ctx.output, "disable", &[id]);
             Ok(())
         }
     }
@@ -488,7 +488,7 @@ pub(super) fn contacts(ctx: &Ctx, cmd: ContactsCmd) -> Result<()> {
             let contacts = demo_contacts();
             let total = contacts.len() as u32;
             let paged = page_of(contacts, page, page_size);
-            render::contacts_list(ctx.json, total, &paged);
+            render::contacts_list(ctx.output, total, &paged);
             Ok(())
         }
         ContactsCmd::Emails { email } => {
@@ -503,7 +503,7 @@ pub(super) fn contacts(ctx: &Ctx, cmd: ContactsCmd) -> Result<()> {
                     }
                 })
                 .collect();
-            render::contact_emails(ctx.json, &emails);
+            render::contact_emails(ctx.output, &emails);
             Ok(())
         }
     }
@@ -513,11 +513,11 @@ pub(super) fn contacts(ctx: &Ctx, cmd: ContactsCmd) -> Result<()> {
 pub(super) fn addresses(ctx: &Ctx, cmd: AddressesCmd) -> Result<()> {
     match cmd {
         AddressesCmd::List => {
-            render::addresses_list(ctx.json, &demo_addresses());
+            render::addresses_list(ctx.output, &demo_addresses());
             Ok(())
         }
         AddressesCmd::Update { id, .. } => {
-            render::action_result(ctx.json, "update", &[id]);
+            render::action_result(ctx.output, "update", &[id]);
             Ok(())
         }
     }
@@ -536,12 +536,12 @@ pub(super) fn settings(ctx: &Ctx, cmd: SettingsCmd) -> Result<()> {
             Ok(())
         }
         SettingsCmd::Sign { value } => {
-            render::setting_changed(ctx.json, "sign", SIGN, value.is_on());
+            render::setting_changed(ctx.output, "sign", SIGN, value.is_on());
             Ok(())
         }
         SettingsCmd::AttachPublicKey { value } => {
             render::setting_changed(
-                ctx.json,
+                ctx.output,
                 "attach_public_key",
                 ATTACH_PUBLIC_KEY,
                 value.is_on(),
@@ -553,7 +553,7 @@ pub(super) fn settings(ctx: &Ctx, cmd: SettingsCmd) -> Result<()> {
 
 /// `counts`, of the demo's mail.
 pub(super) fn counts(ctx: &Ctx, conversations: bool) -> Result<()> {
-    render::counts(ctx.json, &demo_counts(conversations));
+    render::counts(ctx.output, &demo_counts(conversations));
     Ok(())
 }
 
@@ -570,7 +570,7 @@ pub(super) fn labels(ctx: &Ctx, cmd: LabelsCmd) -> Result<()> {
                 .into_iter()
                 .filter(|l| l.label_type == listed)
                 .collect();
-            render::labels_list(ctx.json, &labels, kind);
+            render::labels_list(ctx.output, &labels, kind);
             Ok(())
         }
         LabelsCmd::Create {
@@ -593,15 +593,15 @@ pub(super) fn labels(ctx: &Ctx, cmd: LabelsCmd) -> Result<()> {
                 order: 99,
                 notify: None,
             };
-            render::label_created(ctx.json, &l);
+            render::label_created(ctx.output, &l);
             Ok(())
         }
         LabelsCmd::Delete { ids } => {
-            render::action_result(ctx.json, "delete", &ids);
+            render::action_result(ctx.output, "delete", &ids);
             Ok(())
         }
         LabelsCmd::Update { id, .. } => {
-            render::action_result(ctx.json, "update", &[id]);
+            render::action_result(ctx.output, "update", &[id]);
             Ok(())
         }
     }
@@ -656,7 +656,7 @@ pub(super) fn export(
         written += 1;
     }
 
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({
             "exported": written,
             "already_exported": already_exported,
@@ -678,13 +678,13 @@ pub(super) fn export(
 /// `search`, in the demo's local index.
 pub(super) fn search(ctx: &Ctx, query: String, limit: u32) -> Result<()> {
     let results = search_local(&query, limit);
-    render::messages_list(ctx.json, results.len() as u32, &results);
+    render::messages_list(ctx.output, results.len() as u32, &results);
     Ok(())
 }
 
 /// `sync`, with nothing to bring.
 pub(super) fn sync(ctx: &Ctx) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         // As a real sync reports it, with nothing new and nothing cached.
         let mut reported = render::sync_report_json(&nothing_new());
         reported["backfilled"] = 0.into();
@@ -697,7 +697,7 @@ pub(super) fn sync(ctx: &Ctx) -> Result<()> {
 
 /// `index`, of the demo's `indexed` messages.
 pub(super) fn index(ctx: &Ctx, indexed: usize) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({ "indexed": indexed }));
     } else {
         terminal::println!("Indexed {indexed} message(s) for local search.");
@@ -720,7 +720,7 @@ fn nothing_new() -> SyncReport {
 
 /// `watch`, with no events to wait for.
 pub(super) fn watch(ctx: &Ctx, interval: u64) -> Result<()> {
-    if ctx.json {
+    if ctx.output.is_json() {
         // One round with nothing new, as a real watch reports each.
         render::json_out(&render::sync_report_json(&nothing_new()));
     } else {

@@ -1,6 +1,7 @@
 //! The commands and options `ruston-cli` takes. Clap parses them, and their
 //! doc comments are the text `--help` shows.
 
+use crate::render::Output;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use ruston_core::{SearchOpts, SendOptions};
 use std::path::PathBuf;
@@ -252,7 +253,7 @@ impl ClientPreset {
 /// `RUSTON_DEMO` asks for it.
 pub struct Ctx {
     pub profile: String,
-    pub json: bool,
+    pub output: Output,
     pub demo: bool,
 }
 
@@ -263,7 +264,7 @@ impl From<&Cli> for Ctx {
 
         Ctx {
             profile: c.profile.clone(),
-            json: c.json,
+            output: if c.json { Output::Json } else { Output::Text },
             demo: c.demo || env_demo,
         }
     }

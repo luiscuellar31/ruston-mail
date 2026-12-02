@@ -14,17 +14,17 @@ pub async fn run(ctx: &Ctx, cmd: FiltersCmd) -> Result<()> {
     // filter is reported the same way whichever it is.
     let (action, id) = match cmd {
         FiltersCmd::List => {
-            render::filters_list(ctx.json, &client.list_filters().await?);
+            render::filters_list(ctx.output, &client.list_filters().await?);
             return Ok(());
         }
         FiltersCmd::Create { name, sieve } => {
             let script = read_body(&sieve)?;
-            render::filter_created(ctx.json, &client.create_filter(&name, &script).await?);
+            render::filter_created(ctx.output, &client.create_filter(&name, &script).await?);
             return Ok(());
         }
         FiltersCmd::Check { sieve } => {
             client.check_filter(&read_body(&sieve)?).await?;
-            if ctx.json {
+            if ctx.output.is_json() {
                 render::json_out(&serde_json::json!({ "valid": true }));
             } else {
                 terminal::println!("Sieve script is valid.");
@@ -44,6 +44,6 @@ pub async fn run(ctx: &Ctx, cmd: FiltersCmd) -> Result<()> {
             ("disable", id)
         }
     };
-    render::action_result(ctx.json, action, &[id]);
+    render::action_result(ctx.output, action, &[id]);
     Ok(())
 }

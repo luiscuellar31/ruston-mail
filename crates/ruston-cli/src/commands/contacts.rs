@@ -13,11 +13,11 @@ pub async fn run(ctx: &Ctx, cmd: ContactsCmd) -> Result<()> {
         ContactsCmd::List { page, page_size } => client
             .list_contacts(page, page_size)
             .await
-            .map(|(total, contacts)| render::contacts_list(ctx.json, total, &contacts)),
+            .map(|(total, contacts)| render::contacts_list(ctx.output, total, &contacts)),
         ContactsCmd::Emails { email } => client
             .list_contact_emails(email.as_deref())
             .await
-            .map(|emails| render::contact_emails(ctx.json, &emails)),
+            .map(|emails| render::contact_emails(ctx.output, &emails)),
     }
 }
 
@@ -32,7 +32,7 @@ pub async fn addresses(ctx: &Ctx, cmd: AddressesCmd) -> Result<()> {
                 .into_iter()
                 .filter(|address| address.can_send)
                 .collect();
-            render::addresses_list(ctx.json, &addresses);
+            render::addresses_list(ctx.output, &addresses);
             Ok(())
         }
         AddressesCmd::Update {
@@ -42,7 +42,7 @@ pub async fn addresses(ctx: &Ctx, cmd: AddressesCmd) -> Result<()> {
         } => client
             .update_address(&id, display_name.as_deref(), signature.as_deref())
             .await
-            .map(|()| render::action_result(ctx.json, "update", &[id])),
+            .map(|()| render::action_result(ctx.output, "update", &[id])),
     }
 }
 
@@ -64,12 +64,12 @@ pub async fn settings(ctx: &Ctx, cmd: SettingsCmd) -> Result<()> {
             client
                 .set_sign(on)
                 .await
-                .map(|()| render::setting_changed(ctx.json, "sign", SIGN, on))
+                .map(|()| render::setting_changed(ctx.output, "sign", SIGN, on))
         }
         SettingsCmd::AttachPublicKey { value } => {
             let on = value.is_on();
             client.set_attach_public_key(on).await.map(|()| {
-                render::setting_changed(ctx.json, "attach_public_key", ATTACH_PUBLIC_KEY, on)
+                render::setting_changed(ctx.output, "attach_public_key", ATTACH_PUBLIC_KEY, on)
             })
         }
     }
@@ -84,5 +84,5 @@ pub async fn counts(ctx: &Ctx, conversations: bool) -> Result<()> {
     } else {
         client.message_counts().await
     };
-    counted.map(|counts| render::counts(ctx.json, &counts))
+    counted.map(|counts| render::counts(ctx.output, &counts))
 }

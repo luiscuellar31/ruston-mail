@@ -19,7 +19,7 @@ pub fn prompt_line(prompt: &str) -> std::io::Result<String> {
 /// Whether there is someone to ask: a terminal on both ends, and output
 /// that is not JSON for a script.
 pub(crate) fn can_prompt(ctx: &Ctx) -> bool {
-    !ctx.json && io::stdin().is_terminal() && io::stderr().is_terminal()
+    !ctx.output.is_json() && io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
 /// Asks a yes/no question; anything short of an explicit yes is a no.
@@ -94,6 +94,7 @@ fn ask_deletion(
 mod tests {
     use super::{ask_deletion, require_consent};
     use crate::cli::Ctx;
+    use crate::render::Output;
     use std::io::Cursor;
 
     #[test]
@@ -101,7 +102,7 @@ mod tests {
         // JSON output is for scripts, so it never stops to ask.
         let ctx = Ctx {
             profile: "test".into(),
-            json: true,
+            output: Output::Json,
             demo: false,
         };
         assert!(require_consent(&ctx, false).is_err());

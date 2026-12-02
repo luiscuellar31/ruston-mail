@@ -67,7 +67,7 @@ pub async fn run(ctx: &Ctx, interval: u64, folder: Option<String>) -> Result<()>
             Ok(r) => {
                 round = Round::Steady;
                 failures = 0;
-                if ctx.json {
+                if ctx.output.is_json() {
                     // An object a round, as `sync --json` reports one.
                     render::json_out(&render::sync_report_json(&r));
                 } else {
