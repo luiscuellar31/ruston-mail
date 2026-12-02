@@ -470,9 +470,14 @@ pub fn conversation_read(json: bool, conv: &Conversation, msgs: &[ConversationMe
 }
 
 /// What a thread shows of an opened message: what `messages read` shows by
-/// default, HTML as text and a huge body cut short.
+/// default, HTML as text and a huge body cut short. A plain one is cut at the
+/// same size: the terminal interface lays out every line of it at each key.
 pub(crate) fn thread_body(message: &FullMessage) -> Cow<'_, str> {
-    displayed_body(&message.body, &message.mime_type, ReadFormat::Text)
+    if ruston_core::html::is_html_mime(&message.mime_type) {
+        displayed_body(&message.body, &message.mime_type, ReadFormat::Text)
+    } else {
+        html::within_bound(&message.body)
+    }
 }
 
 pub fn labels_list(json: bool, labels: &[Label], kind: LabelKind) {
@@ -739,6 +744,23 @@ mod tests {
         let read = thread_body(&huge_message);
         assert!(read.len() < huge.len());
         assert!(read.contains("[Message truncated."));
+
+        // Plain text is cut at the same size, and kept as it is below it.
+        let plain = |body: String| FullMessage {
+            mime_type: "text/plain".into(),
+            ..message(body)
+        };
+        let lines = "é\n".repeat(1024 * 1024);
+        let read = thread_body(&plain(lines.clone())).into_owned();
+        assert!(read.len() <= 1024 * 1024, "{}", read.len());
+        assert!(
+            read.ends_with(
+                "[Message truncated. Use --format raw or --output to read the full body.]"
+            )
+        );
+        assert!(lines.starts_with(read.split("\n\n[Message").next().unwrap()));
+        let short = plain("Hello\nteam".into());
+        assert!(matches!(thread_body(&short), Cow::Borrowed("Hello\nteam")));
     }
 
     #[test]

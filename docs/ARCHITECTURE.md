@@ -1251,7 +1251,9 @@ instead of an unknown outcome.
   default read format and for every message `conversations read` shows: each
   word within its style's markers, struck text included, and each line of a
   link within its brackets. It represents at most eight levels of quotes and
-  lists and caps converted output at 1 MiB, including a truncation notice.
+  lists and caps converted output at 1 MiB, including a truncation notice, and
+  a thread cuts a plain body at the same size, which the terminal interface
+  would otherwise lay out whole at every key.
   Output is accumulated directly in a bounded buffer, and core's
   `rich::parse_within` keeps the body's text, span storage, link targets and
   blocks within the same budget, so conversion stops earlier when that is full.
