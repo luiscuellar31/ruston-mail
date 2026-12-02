@@ -1839,13 +1839,16 @@ Linux validates the desktop entry and the AppStream metadata in
 software centers and AppImage catalogs. Windows additionally builds both
 executables and checks them with
 [`verify-windows.ps1`](../packaging/windows/verify-windows.ps1): architecture,
-window or console subsystem, DLLs Windows includes, manifest, and version
+window or console subsystem, the exploit mitigations (high-entropy ASLR, DEP
+and Control Flow Guard), DLLs Windows includes, manifest, and version
 information. Root [`build.rs`](../build.rs) uses `winresource` only for Windows
 targets to embed the ICO, Cargo version and an application manifest in
 `ruston.exe`; the CLI's [`build.rs`](../crates/ruston-cli/build.rs) embeds its
 version and manifest, inline so the published crate needs no files outside it.
 [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically
-for MSVC targets, so neither executable needs the Visual C++ redistributable.
+for MSVC targets, so neither executable needs the Visual C++ redistributable,
+and builds them, the C that build scripts compile included, with Control Flow
+Guard.
 Committed Linux PNGs
 and the Windows ICO are derived from the existing logo by
 [`packaging/generate-desktop-icons.py`](../packaging/generate-desktop-icons.py).

@@ -105,8 +105,9 @@ AppStream metadata with `appstreamcli validate`. Windows builds `ruston.exe`
 and `ruston-cli.exe` and checks them with
 [`verify-windows.ps1`](../packaging/windows/verify-windows.ps1): their
 architecture, that the desktop is a window app and the CLI a console program,
-that they load only DLLs Windows includes, their manifest, and their version
-information against each package. This catches a missing resource or C
+that they ask for address randomization, data that does not run, and Control
+Flow Guard, that they load only DLLs Windows includes, their manifest, and
+their version information against each package. This catches a missing resource or C
 runtime. [`test-mailto-registration.ps1`](../packaging/windows/test-mailto-registration.ps1)
 registers it as a `mailto` handler twice and unregisters it, checking that
 other apps' registrations and the default email app stay as they were. Then
