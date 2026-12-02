@@ -1355,8 +1355,9 @@ instead of an unknown outcome.
   Conversation reads fetch missing bodies with at most three requests in flight,
   then decrypt them in oldest-first order before returning the complete thread
   to either frontend. The keys of every distinct sender are asked for together
-  first, so each sender is looked up once and no body waits for another's
-  lookup. Decrypting, MIME parsing and sanitizing run on the blocking pool, up
+  while the bodies download, so each sender is looked up once, no body waits
+  for another's lookup, and a body waits for its sender's only to be opened.
+  Decrypting, MIME parsing and sanitizing run on the blocking pool, up
   to three bodies at a time while the next ones download. A decrypted MIME body
   reads as every part of its HTML version, in order, or of its text version
   when it has none, so text around an image is not cut after the first part.

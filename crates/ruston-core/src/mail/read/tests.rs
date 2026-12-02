@@ -248,6 +248,47 @@ async fn the_senders_keys_are_asked_for_together() {
 }
 
 #[tokio::test]
+async fn a_conversations_bodies_download_while_its_senders_keys_are_asked_for() {
+    let server = wiremock::MockServer::start().await;
+    let (client, address, public) = conversation_client(&server);
+    let messages = [("alice@example.org", 10), ("bob@example.org", 20)];
+    // The keys take a second to come; the bodies need them only to open.
+    serve_conversation(
+        &server,
+        &address,
+        &public,
+        &messages,
+        Duration::from_secs(1),
+    )
+    .await;
+
+    let started = std::time::Instant::now();
+    let first_body_asked_for = async {
+        loop {
+            let requests = server.received_requests().await.unwrap();
+            if requests
+                .iter()
+                .any(|request| request.url.path() == "/mail/v4/messages/m0")
+            {
+                return started.elapsed();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (read, asked_after) = tokio::join!(client.read_conversation("c1"), first_body_asked_for);
+
+    assert!(
+        asked_after < Duration::from_millis(500),
+        "asked for after {asked_after:?}"
+    );
+    let (_, read) = read.unwrap();
+    assert!(
+        read.iter()
+            .all(|message| message.verdict == Verdict::Verified)
+    );
+}
+
+#[tokio::test]
 async fn an_undecryptable_message_leaves_the_rest_of_the_thread_readable() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};

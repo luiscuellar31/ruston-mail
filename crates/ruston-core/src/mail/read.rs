@@ -9,7 +9,7 @@ use crate::model::enums::resolve_folder;
 use crate::model::message::{Attachment, Message, MessageMetadata, Recipient};
 use crate::model::{Conversation, MimeType};
 use crate::transport::Doer;
-use futures::{Stream, StreamExt, TryStreamExt, stream};
+use futures::{FutureExt, Stream, StreamExt, TryStreamExt, stream};
 use jiff::civil::Date;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -556,23 +556,13 @@ impl Client {
             .or_else(|| self.keys().addresses.first())
     }
 
-    /// The keys of every distinct sender, asked for at once, a few at a time,
-    /// so no body waits for another sender's lookup. Each body takes its
-    /// sender's from here, none included: most senders outside Proton have
-    /// none, and are not asked about again for each of their messages. A
-    /// lookup that fails is left out, to be tried again, and reported, by the
-    /// body that needs it.
-    async fn sender_keys_of(&self, messages: &[Message]) -> HashMap<String, Vec<String>> {
-        // Each address as its sender wrote it, under the one spelling the
-        // bodies look it up by.
-        let mut senders: Vec<(String, String)> = Vec::new();
-        for message in messages {
-            let written = &message.meta.sender.address;
-            let sender = written.to_ascii_lowercase();
-            if !sender.is_empty() && senders.iter().all(|(known, _)| *known != sender) {
-                senders.push((sender, written.clone()));
-            }
-        }
+    /// The keys of every one of `senders`, from [`distinct_senders`], asked
+    /// for at once, a few at a time, so no body waits for another sender's
+    /// lookup. Each body takes its sender's from here, none included: most
+    /// senders outside Proton have none, and are not asked about again for
+    /// each of their messages. A lookup that fails is left out, to be tried
+    /// again, and reported, by the body that needs it.
+    async fn sender_keys_of(&self, senders: Vec<(String, String)>) -> HashMap<String, Vec<String>> {
         stream::iter(senders)
             .map(|(sender, written)| async move {
                 let keys = self.sender_pubkeys(&written).await.ok()?;
@@ -640,19 +630,29 @@ impl Client {
     ) -> Result<(Conversation, Vec<ConversationMessage>)> {
         let (conv, mut msgs) = api::conversations::get_conversation(self.http(), id).await?;
         msgs.sort_by_key(|m| m.meta.time);
-        // The senders are known now: fetch their keys together up front.
-        let keys = &self.sender_keys_of(&msgs).await;
+        // The senders are known now: their keys are asked for while the
+        // bodies download, and each body waits for them only to open.
+        let keys = self
+            .sender_keys_of(distinct_senders(&msgs))
+            .map(std::sync::Arc::new)
+            .shared();
+        // Polled from the start, so the lookups run while the first bodies
+        // download rather than once one of them is in.
+        let asking = keys.clone().map(|_| Ok(()));
         // Bodies download and decrypt at the same time, three of each at
         // most, and still come out in conversation order.
-        let out = fetch_conversation_bodies(self.http(), msgs)
-            .map_ok(|message| async move {
-                let sender = message.meta.sender.address.to_ascii_lowercase();
-                let sender_pubs = keys.get(&sender).cloned();
-                Ok::<_, Error>(self.open_or_unreadable(message, sender_pubs).await)
+        let bodies = fetch_conversation_bodies(self.http(), msgs)
+            .map_ok(|message| {
+                let keys = keys.clone();
+                async move {
+                    let sender = message.meta.sender.address.to_ascii_lowercase();
+                    let sender_pubs = keys.await.get(&sender).cloned();
+                    Ok::<_, Error>(self.open_or_unreadable(message, sender_pubs).await)
+                }
             })
             .try_buffered(CONVERSATION_BODY_FETCH_CONCURRENCY)
-            .try_collect()
-            .await?;
+            .try_collect();
+        let ((), out) = futures::future::try_join(asking, bodies).await?;
         Ok((conv, out))
     }
 
@@ -726,6 +726,20 @@ fn read_body(m: Message, body: zeroize::Zeroizing<Vec<u8>>, verdict: Verdict) ->
         attachments,
         reply_tos: m.reply_tos,
     }
+}
+
+/// Each distinct sender of `messages`, under the one spelling the bodies
+/// look it up by, with the address as its sender wrote it.
+fn distinct_senders(messages: &[Message]) -> Vec<(String, String)> {
+    let mut senders: Vec<(String, String)> = Vec::new();
+    for message in messages {
+        let written = &message.meta.sender.address;
+        let sender = written.to_ascii_lowercase();
+        if !sender.is_empty() && senders.iter().all(|(known, _)| *known != sender) {
+            senders.push((sender, written.clone()));
+        }
+    }
+    senders
 }
 
 fn fetch_conversation_bodies<D: Doer>(
