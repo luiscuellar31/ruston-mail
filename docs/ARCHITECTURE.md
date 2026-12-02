@@ -37,8 +37,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   waits in `accept` and serves one connection at a time, which has 200 ms to
   present the token, compared in constant time, and a total deadline, so idle
   connections cannot use up a later launch's retries. It wakes egui through a
-  bounded channel; shutdown joins it before releasing the lock, then removes the
-  record and the socket. The private activation directory contains only the
+  bounded channel; shutdown wakes it and joins it before releasing the lock,
+  then removes the record and the socket. A worker nothing can wake, its
+  socket removed while the window was open, is left to end with the process. The private activation directory contains only the
   lock, the socket and a port/token/process-ID record, whose port is 0 for the
   socket, never email contents. Windows keeps it in the
   local application data, which does not roam with the profile. The record lives only as
