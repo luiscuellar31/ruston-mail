@@ -44,7 +44,12 @@ pub fn contacts_list(json: bool, total: u32, contacts: &[Contact]) {
     terminal::println!("{} contact(s) (total {total})", contacts.len());
     for c in contacts {
         let emails: Vec<&str> = c.emails.iter().map(|e| e.email.as_str()).collect();
-        terminal::println!("  {}  {}  [{}]", c.id, c.name, emails.join(", "));
+        terminal::println!(
+            "  {}  {}  [{}]",
+            c.id,
+            screen_line(&c.name),
+            emails.join(", ")
+        );
     }
 }
 
@@ -56,7 +61,7 @@ pub fn contact_emails(json: bool, emails: &[ContactEmail]) {
     }
     terminal::println!("{} email(s)", emails.len());
     for e in emails {
-        terminal::println!("  {}  {}", e.email, e.name);
+        terminal::println!("  {}  {}", e.email, screen_line(&e.name));
     }
 }
 
@@ -368,7 +373,12 @@ pub fn full_message(json: bool, msg: &FullMessage, format: ReadFormat, view: Mes
     if !msg.attachments.is_empty() {
         terminal::println!("Attachments:");
         for a in &msg.attachments {
-            terminal::println!("  - {} ({} bytes, id {})", a.name, a.size, a.id);
+            terminal::println!(
+                "  - {} ({} bytes, id {})",
+                screen_line(&a.name),
+                a.size,
+                a.id
+            );
         }
     }
     terminal::println!();
