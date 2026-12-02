@@ -702,7 +702,8 @@ the draft, if it is still the open one. Core's
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
 tree would cost, a step for each element open around each tag, and how many
-elements and attributes the tree would hold, running html5ever's tree builder
+nodes the tree would hold (elements with their attributes, and comments, which
+keep the text on either side apart), running html5ever's tree builder
 over a tree that keeps nothing, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a

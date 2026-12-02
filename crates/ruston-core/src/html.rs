@@ -149,7 +149,9 @@ struct TreeCost {
     /// element only where the parser surely does. A `<b>`, a `<font>` or the
     /// like costs more: see [`FORMATTING_ATTRIBUTE_STEPS`].
     work: usize,
-    /// The elements of the tree, each with its attributes.
+    /// The nodes of the tree: its elements, each with its attributes, and
+    /// its comments. Text between two of them is one node more, so counting
+    /// them bounds the text as well.
     size: usize,
 }
 
@@ -332,8 +334,8 @@ struct Sized {
     mathml_annotation_xml_integration_point: bool,
 }
 
-/// A tree that keeps none of its nodes, and counts the elements made for it
-/// with their attributes.
+/// A tree that keeps none of its nodes, and counts those made for it: the
+/// elements with their attributes, and the comments.
 #[derive(Default)]
 struct SizeSink {
     size: Cell<usize>,
@@ -379,10 +381,12 @@ impl TreeSink for SizeSink {
     }
 
     fn create_comment(&self, _text: StrTendril) -> Rc<Sized> {
+        self.size.set(self.size.get().saturating_add(1));
         Self::other_node()
     }
 
     fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Rc<Sized> {
+        self.size.set(self.size.get().saturating_add(1));
         Self::other_node()
     }
 
@@ -971,6 +975,28 @@ mod tests {
         assert!(cost.work < MAX_TREE_WORK / 10 && cost.size < MAX_TREE_SIZE);
         // A character of several bytes may fall where two pieces meet.
         assert!(sanitize(&"<p>añ€😀</p>".repeat(1_000)).ends_with("<p>añ€😀</p>"));
+    }
+
+    #[test]
+    fn comments_between_words_count_toward_the_tree() {
+        // A comment is a node of the tree, and keeps the words on either side
+        // of it apart, two more: two million of them took nearly a gigabyte.
+        let hostile = "x<!>".repeat(MAX_TREE_SIZE + 1_000);
+        assert!(tree_cost(&hostile).size > MAX_TREE_SIZE);
+        let kept = sanitize(&hostile);
+        assert!(
+            kept.starts_with("xxx") && !kept.contains('<'),
+            "{}",
+            &kept[..40]
+        );
+
+        // What real mail comments, as the conditional markup for Outlook, is
+        // built as before.
+        let conditional = "<!--[if mso]><table><tr><td><![endif]--><p>word</p>\
+                           <!--[if mso]></td></tr></table><![endif]-->"
+            .repeat(2_000);
+        assert!(tree_cost(&conditional).size < MAX_TREE_SIZE / 10);
+        assert!(sanitize(&conditional).contains("<p>word</p>"));
     }
 
     #[test]
