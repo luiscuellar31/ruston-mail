@@ -10,7 +10,7 @@ use objc2::{
     rc::Retained,
     runtime::{Bool, ProtocolObject},
 };
-use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
     UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
@@ -18,6 +18,9 @@ use objc2_user_notifications::{
 };
 
 use super::{SharedStatus, Status};
+
+/// The one identifier Ruston's notifications have, so each replaces the last.
+const NEW_MAIL: &str = "ruston-new-mail";
 
 /// Whether this is the packaged application, whose identity a notification
 /// center needs: `currentNotificationCenter` can raise an Objective-C
@@ -138,7 +141,13 @@ pub(super) fn show(
         }
         status.set(Status::Ready);
         context.request_repaint();
-        deliver(&sender, &subject, status.clone(), context.clone());
+        deliver(
+            &sender,
+            &subject,
+            enabled.clone(),
+            status.clone(),
+            context.clone(),
+        );
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .getNotificationSettingsWithCompletionHandler(&settings);
@@ -151,14 +160,19 @@ pub(super) fn clear() {
     }
 }
 
-fn deliver(sender: &str, subject: &str, status: SharedStatus, context: egui::Context) {
+fn deliver(
+    sender: &str,
+    subject: &str,
+    enabled: Arc<AtomicBool>,
+    status: SharedStatus,
+    context: egui::Context,
+) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(sender));
     content.setBody(&NSString::from_str(subject));
     content.setSound(Some(&UNNotificationSound::defaultSound()));
-    // One owned identifier replaces the previous incoming-mail notification.
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str("ruston-new-mail"),
+        &NSString::from_str(NEW_MAIL),
         &content,
         None,
     );
@@ -166,10 +180,22 @@ fn deliver(sender: &str, subject: &str, status: SharedStatus, context: egui::Con
         if !error.is_null() {
             status.set(Status::Unavailable);
             context.request_repaint();
+        } else if !enabled.load(Ordering::Acquire) {
+            // Turned off as it went out, after `clear` had run: taken away
+            // again, since its account is gone.
+            take_back();
         }
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
+}
+
+/// Takes Ruston's notification away, delivered or about to be.
+fn take_back() {
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let identifiers = NSArray::from_retained_slice(&[NSString::from_str(NEW_MAIL)]);
+    center.removePendingNotificationRequestsWithIdentifiers(&identifiers);
+    center.removeDeliveredNotificationsWithIdentifiers(&identifiers);
 }
 
 #[cfg(test)]

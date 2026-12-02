@@ -891,13 +891,15 @@ apartment stays up from the first toast on, so a click still reaches the
 callback after the worker that showed the toast has returned. Every toast
 carries one tag, so a new one replaces the last, and when notifications stop
 for an account the history Windows keeps for the app ID is cleared on a thread
-of its own. Windows reports no notification setting for the app until its
+of its own; a toast that went out as they stopped is hidden and the history
+cleared again. Windows reports no notification setting for the app until its
 first toast shows, so only a reported setting denies one. COM and file
 operations stay on a blocking worker. macOS uses UserNotifications authorization
 only with the matching `.app` bundle; it rereads authorization for each arrival
 and submits local notifications through completion blocks, under one
 identifier, so a new one replaces the last, and when notifications stop for an
-account it removes what it delivered from Notification Center. With the first
+account it removes what it delivered from Notification Center; one whose
+delivery completes after they stopped is removed again. With the first
 authorization request it sets the notification center's delegate, which
 answers a click by restoring and focusing the mailbox window, as on Windows;
 the center holds it weakly, so it stays for the life of the process. Native errors
