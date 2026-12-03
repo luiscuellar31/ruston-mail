@@ -522,7 +522,10 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   chooses a destination before downloading; cancellation starts no download,
   and stale or duplicate choices/completions cannot change a later save. A
   save that lands becomes `App`'s `Notice::Saved`, and a failed one is kept
-  with its attachment's ID for that attachment's row to report. Both
+  with its attachment's ID, so the files listed after a message's body
+  ([`ui/reader/attachments.rs`](../src/ui/reader/attachments.rs), a chip each,
+  with an icon for the kind its name's extension says) mark its chip and say
+  why under them. Both
   save actions use the backend's signature checks before starting filesystem
   work on a blocking worker. Downloads use sanitized sender names with numeric
   collision suffixes; explicit destinations use the user's exact absolute path.
@@ -1649,7 +1652,7 @@ instead of an unknown outcome.
 | Desktop email links and instance activation | [`src/mailto.rs`](../src/mailto.rs), [`src/launch.rs`](../src/launch.rs), [`src/app/mailto.rs`](../src/app/mailto.rs) | [`src/launch/macos.rs`](../src/launch/macos.rs), [`src/ui/mod.rs`](../src/ui/mod.rs), platform packaging |
 | CLI message reading | [`commands/messages.rs`](../crates/ruston-cli/src/commands/messages.rs) | [`render.rs`](../crates/ruston-cli/src/render.rs), [`render/html.rs`](../crates/ruston-cli/src/render/html.rs), core [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) and [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs) |
 | Compose, send, and outgoing attachments | [`src/app/compose.rs`](../src/app/compose.rs), [`src/mail/outgoing.rs`](../src/mail/outgoing.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/send.rs`](../crates/ruston-core/src/mail/send.rs), [`mail/recipients.rs`](../crates/ruston-core/src/mail/recipients.rs), [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
-| Downloading received attachments | Desktop [`src/app/attachments.rs`](../src/app/attachments.rs), [`src/downloads.rs`](../src/downloads.rs); CLI [`commands/attachments.rs`](../crates/ruston-cli/src/commands/attachments.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
+| Downloading received attachments | Desktop [`src/app/attachments.rs`](../src/app/attachments.rs), [`src/ui/reader/attachments.rs`](../src/ui/reader/attachments.rs), [`src/downloads.rs`](../src/downloads.rs); CLI [`commands/attachments.rs`](../crates/ruston-cli/src/commands/attachments.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
 | Desktop update notice | [`src/releases.rs`](../src/releases.rs), [`src/app/updates.rs`](../src/app/updates.rs) | [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/ui/mailbox.rs`](../src/ui/mailbox.rs), [`src/ui/mod.rs`](../src/ui/mod.rs) |
 | Native file dialogs and revealing saved files | [`src/ui/dialogs.rs`](../src/ui/dialogs.rs), [`src/file_manager.rs`](../src/file_manager.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/app/effect.rs`](../src/app/effect.rs) |
 | CLI EML export | [`commands/export.rs`](../crates/ruston-cli/src/commands/export.rs) | Core [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs), [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs), [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |

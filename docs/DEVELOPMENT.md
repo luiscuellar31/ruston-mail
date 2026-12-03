@@ -364,7 +364,7 @@ composer must not add files to another draft.
 Downloads require an explicitly authorized test account because the desktop
 demo has no attachment bytes. Use harmless test files and verify:
 
-- **Save** still writes distinct numbered copies in Downloads.
+- Choosing a file still writes distinct numbered copies in Downloads.
 - **Save as…** opens the native selector, suggests a safe filename, and saves
   verified bytes to the chosen path. Test spaces, Unicode, `%`, `#`, and quotes.
 - Cancelling **Save as…** starts no download. Selecting an existing file leaves

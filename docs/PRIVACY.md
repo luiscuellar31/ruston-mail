@@ -372,9 +372,10 @@ delete the folders above to remove settings and the cache.
 
 ## Attachments
 
-Desktop attachments are downloaded only after **Save** or a confirmed **Save as…**
-destination. **Save** uses the system Downloads folder; **Save as…** uses the
-exact path chosen by the user, and cancelling its dialog starts no download.
+Desktop attachments are downloaded only when a file is chosen in the reader,
+which saves it in the system Downloads folder, or after a confirmed
+**Save as…** destination. **Save as…** uses the exact path chosen by the user,
+and cancelling its dialog starts no download.
 The CLI saves them in `--output-dir`, or the current directory
 by default. Both reduce sender-provided paths to a plain file name. Invisible
 direction marks are removed, so a name cannot disguise its real extension.

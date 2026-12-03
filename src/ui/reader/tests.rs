@@ -5,7 +5,7 @@ use jiff::civil::date;
 use super::*;
 use crate::mail::ConversationDetail;
 use crate::test_support::{message, summary};
-use crate::ui::test_support::{click_events, text_rect, visible_text_rect};
+use crate::ui::test_support::{click_events, contrast, text_rect, visible_text_rect};
 use ruston_core::html::rich::ListMarker;
 
 /// A message with no pictures fetched, nor parts to fetch them from.
@@ -2634,66 +2634,14 @@ fn a_message_of_images_says_how_many_are_not_shown_rather_than_that_it_has_no_te
     assert_eq!(drawn(0, ""), (true, false));
 }
 
-#[test]
-fn a_failed_save_is_told_beside_its_own_file() {
+/// A message saying "See the report." with `files`, by name and whether each
+/// is a part of the body, in a reader.
+fn reader_with_files(files: &[(&str, bool)]) -> ConversationReader {
     let mut message = header_message(Some("Alex Rivera"));
-    message.attachments = ["report.pdf", "photo.jpg"]
-        .into_iter()
-        .map(|name| MailAttachment {
-            id: name.into(),
-            name: name.into(),
-            size: 1_024,
-            inline: false,
-            content_id: None,
-        })
-        .collect();
-    let reader = ConversationReader::new(ConversationDetail {
-        id: "conversation".into(),
-        subject: None,
-        labels: Vec::new(),
-        messages: vec![message],
-    });
-    let context = egui::Context::default();
-    theme::install(&context);
-    let saves = AttachmentSaves {
-        saving: None,
-        failed: Some((
-            reader.detail().messages[0].id.as_str(),
-            "photo.jpg",
-            crate::downloads::SaveError::Failed,
-        )),
-        images: None,
-    };
-    let output = context.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(680.0);
-        message_card(
-            ui,
-            &reader.detail().messages[0],
-            reader.preview_at(0),
-            &reader,
-            saves,
-            Reading::default(),
-            &mut Vec::new(),
-        );
-    });
-
-    let error = text_rect(&output.shapes, "Ruston Mail could not save the file.");
-    let report = text_rect(&output.shapes, "Attachment: report.pdf");
-    let photo = text_rect(&output.shapes, "Attachment: photo.jpg");
-    assert!(
-        photo.bottom() <= error.top() && error.top() - photo.bottom() < 20.0,
-        "the error belongs under its file: {photo:?} then {error:?}"
-    );
-    assert!(report.bottom() <= photo.top(), "not under the other file");
-    output.drop_without_applying_deltas();
-}
-
-#[test]
-fn the_parts_of_the_body_are_offered_after_the_files_attached() {
-    let mut message = header_message(Some("Alex Rivera"));
-    message.attachments = [("logo.png", true), ("report.pdf", false)]
-        .into_iter()
-        .map(|(name, inline)| MailAttachment {
+    message.body = MessageBody::PlainText("See the report.".into());
+    message.attachments = files
+        .iter()
+        .map(|&(name, inline)| MailAttachment {
             id: name.into(),
             name: name.into(),
             size: 1_024,
@@ -2701,38 +2649,197 @@ fn the_parts_of_the_body_are_offered_after_the_files_attached() {
             content_id: None,
         })
         .collect();
-    let reader = ConversationReader::new(ConversationDetail {
+    ConversationReader::new(ConversationDetail {
         id: "conversation".into(),
         subject: None,
         labels: Vec::new(),
         messages: vec![message],
-    });
+    })
+}
+
+fn no_saves() -> AttachmentSaves<'static> {
+    AttachmentSaves {
+        saving: None,
+        failed: None,
+        images: None,
+    }
+}
+
+/// A frame of the first message's card, 680 points wide, after `events`:
+/// what it drew and what it asked for.
+fn card_frame(
+    context: &egui::Context,
+    reader: &ConversationReader,
+    saves: AttachmentSaves<'_>,
+    events: Vec<egui::Event>,
+) -> (Vec<egui::epaint::ClippedShape>, Vec<Message>) {
+    let mut messages = Vec::new();
+    let output = context.run_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            ui.set_width(680.0);
+            message_card(
+                ui,
+                &reader.detail().messages[0],
+                reader.preview_at(0),
+                reader,
+                saves,
+                Reading::default(),
+                &mut messages,
+            );
+        },
+    );
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, messages)
+}
+
+/// The outline of the chip of the file `name`, and its color.
+fn chip_outline(shapes: &[egui::epaint::ClippedShape], name: &str) -> (egui::Rect, Color32) {
+    let name = text_rect(shapes, name);
+    shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Rect(outline)
+                if outline.stroke.width > 0.0
+                    && outline.corner_radius
+                        == egui::CornerRadius::same(theme::WIDGET_CORNER_RADIUS)
+                    && outline.rect.contains_rect(name) =>
+            {
+                Some((outline.rect, outline.stroke.color))
+            }
+            _ => None,
+        })
+        .expect("a chip around the name")
+}
+
+#[test]
+fn files_come_after_the_body_as_chips_that_save_them() {
+    let reader = reader_with_files(&[("report.pdf", false)]);
     let context = egui::Context::default();
     theme::install(&context);
-    let output = context.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(680.0);
-        message_card(
-            ui,
-            &reader.detail().messages[0],
-            reader.preview_at(0),
-            &reader,
-            AttachmentSaves {
-                saving: None,
-                failed: None,
-                images: None,
-            },
-            Reading::default(),
-            &mut Vec::new(),
-        );
-    });
-
-    let report = text_rect(&output.shapes, "Attachment: report.pdf");
-    let logo = text_rect(&output.shapes, "In the message: logo.png");
+    let (shapes, _) = card_frame(&context, &reader, no_saves(), Vec::new());
+    let body = text_rect(&shapes, "See the report.");
+    let summary = text_rect(&shapes, "1 attachment · 1.0 KB");
+    let name = text_rect(&shapes, "report.pdf");
+    let (chip, _) = chip_outline(&shapes, "report.pdf");
     assert!(
-        report.bottom() <= logo.top(),
-        "the files attached come first"
+        body.bottom() <= summary.top() && summary.bottom() <= chip.top(),
+        "the body, the count, then the file: {body:?}, {summary:?}, {chip:?}"
     );
-    output.drop_without_applying_deltas();
+    assert!(chip.contains_rect(text_rect(&shapes, "1.0 KB")));
+
+    // The chip saves its file in Downloads; the folder at its end asks where.
+    let (_, saved) = card_frame(
+        &context,
+        &reader,
+        no_saves(),
+        click_events(name.center(), egui::PointerButton::Primary),
+    );
+    assert!(
+        matches!(saved.as_slice(), [Message::SaveAttachment { message_id, attachment_id }]
+            if message_id == "message" && attachment_id == "report.pdf"),
+        "{} messages",
+        saved.len()
+    );
+    let folder = egui::pos2(chip.right() - 8.0, chip.center().y);
+    let (_, asked) = card_frame(
+        &context,
+        &reader,
+        no_saves(),
+        click_events(folder, egui::PointerButton::Primary),
+    );
+    assert!(
+        matches!(asked.as_slice(), [Message::SaveAttachmentAs { attachment_id, name, .. }]
+            if attachment_id == "report.pdf" && name == "report.pdf"),
+        "{} messages",
+        asked.len()
+    );
+
+    // While it is saved, its chip says so and no chip takes a click.
+    let saving = AttachmentSaves {
+        saving: Some(("message", "report.pdf")),
+        ..no_saves()
+    };
+    let (shapes, _) = card_frame(&context, &reader, saving, Vec::new());
+    assert!(visible_text_rect(&shapes, "Saving…").is_some());
+    let (_, sent) = card_frame(
+        &context,
+        &reader,
+        saving,
+        click_events(name.center(), egui::PointerButton::Primary),
+    );
+    assert!(sent.is_empty(), "{} messages", sent.len());
+}
+
+#[test]
+fn a_failed_save_is_told_under_the_files_naming_its_own() {
+    let reader = reader_with_files(&[("report.pdf", false), ("photo.jpg", false)]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let saves = AttachmentSaves {
+        failed: Some(("message", "photo.jpg", crate::downloads::SaveError::Failed)),
+        ..no_saves()
+    };
+    let (shapes, _) = card_frame(&context, &reader, saves, Vec::new());
+
+    let error = text_rect(&shapes, "photo.jpg: Ruston Mail could not save the file.");
+    let (photo, marked) = chip_outline(&shapes, "photo.jpg");
+    let (report, unmarked) = chip_outline(&shapes, "report.pdf");
+    assert!(
+        photo.bottom() <= error.top() && report.bottom() <= error.top(),
+        "the error comes under the files: {photo:?}, {report:?}, {error:?}"
+    );
+    assert_eq!(marked, theme::DARK.danger, "its chip is marked");
+    assert_ne!(unmarked, theme::DARK.danger, "the other is not");
+}
+
+#[test]
+fn the_parts_of_the_body_are_offered_after_the_files_attached() {
+    let reader = reader_with_files(&[("logo.png", true), ("report.pdf", false)]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (shapes, _) = card_frame(&context, &reader, no_saves(), Vec::new());
+
+    text_rect(&shapes, "2 attachments · 2.0 KB");
+    let report = text_rect(&shapes, "report.pdf");
+    let caption = text_rect(&shapes, "In the message");
+    let logo = text_rect(&shapes, "logo.png");
+    assert!(
+        report.bottom() <= caption.top() && caption.bottom() <= logo.top(),
+        "the files attached come first: {report:?}, {caption:?}, {logo:?}"
+    );
+}
+
+#[test]
+fn a_files_kind_comes_from_its_name() {
+    use attachments::FileKind;
+    for (name, kind) in [
+        ("report.PDF", FileKind::Pdf),
+        ("photo.jpeg", FileKind::Image),
+        ("backup.tar.gz", FileKind::Archive),
+        ("notes.txt", FileKind::Text),
+        ("budget.xlsx", FileKind::Spreadsheet),
+        ("deck.pptx", FileKind::Slides),
+        ("song.mp3", FileKind::Audio),
+        ("clip.mov", FileKind::Video),
+        ("setup.exe", FileKind::Other),
+        ("README", FileKind::Other),
+        ("trailing.", FileKind::Other),
+    ] {
+        assert_eq!(FileKind::of(name), kind, "{name}");
+    }
+}
+
+#[test]
+fn every_kind_of_file_has_a_mark_that_stands_out_on_its_tile() {
+    for kind in attachments::FileKind::ALL {
+        let ratio = contrast(kind.mark(), kind.tile());
+        assert!(ratio >= 3.0, "{kind:?}: {ratio:.2}");
+    }
 }
 
 #[test]

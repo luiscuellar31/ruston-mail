@@ -1,3 +1,5 @@
+mod attachments;
+
 use std::collections::HashMap;
 
 use eframe::egui::text::LayoutJob;
@@ -1173,17 +1175,12 @@ fn message_card(
             }
             header.context_menu(|ui| address_menu(ui, message, messages));
             if expanded {
-                // The parts of the body come after the files attached.
-                let (inline, attached): (Vec<_>, Vec<_>) =
-                    message.attachments.iter().partition(|file| file.inline);
-                for attachment in attached.into_iter().chain(inline) {
-                    attachment_row(ui, &message.id, attachment, saves, messages);
-                }
                 reply_toolbar(ui, Some(&message.id), messages);
                 ui.separator();
                 theme::selectable_text(ui, |ui| {
                     message_body(ui, message, reader, pictures, reading, messages);
                 });
+                attachments::files(ui, &message.id, &message.attachments, saves, messages);
             }
         });
     });
@@ -1652,56 +1649,6 @@ pub(super) fn chevron_points(center: egui::Pos2, expanded: bool) -> [egui::Pos2;
             center + egui::vec2(2.0, 0.0),
             center + egui::vec2(-2.0, 4.0),
         ]
-    }
-}
-
-fn attachment_row(
-    ui: &mut egui::Ui,
-    message_id: &str,
-    attachment: &MailAttachment,
-    saves: AttachmentSaves<'_>,
-    messages: &mut Vec<Message>,
-) {
-    let saving = saves.saving.is_some();
-    let this_one = saves.saving == Some((message_id, attachment.id.as_str()));
-    ui.horizontal_wrapped(|ui| {
-        let kind = if attachment.inline {
-            "In the message"
-        } else {
-            "Attachment"
-        };
-        detail(ui, &format!("{kind}: {}", attachment.name));
-        detail(ui, &size_label(attachment.size));
-        if ui
-            .add_enabled(
-                !saving,
-                widgets::compact_button(ui, if this_one { "Saving…" } else { "Save" }),
-            )
-            .clicked()
-        {
-            messages.push(Message::SaveAttachment {
-                message_id: message_id.to_owned(),
-                attachment_id: attachment.id.clone(),
-            });
-        }
-        if ui
-            .add_enabled(!saving, widgets::compact_button(ui, "Save as…"))
-            .clicked()
-        {
-            messages.push(Message::SaveAttachmentAs {
-                message_id: message_id.to_owned(),
-                attachment_id: attachment.id.clone(),
-                name: attachment.name.clone(),
-            });
-        }
-    });
-    // A failed save is told beside its own file, not above every
-    // conversation opened after it.
-    if let Some((_, _, error)) = saves
-        .failed
-        .filter(|(message, id, _)| *message == message_id && *id == attachment.id)
-    {
-        ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
     }
 }
 

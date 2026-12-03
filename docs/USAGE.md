@@ -392,7 +392,9 @@ Apps > Default apps.
 
 ## Attachments
 
-Choose **Save** to save an attachment in the system Downloads folder. Ruston Mail
+A message's files are listed after its text, under a line that counts them and
+adds up their size, each with an icon for its kind, its name and its size.
+Choose a file to save it in the system Downloads folder. Ruston Mail
 uses a safe file name and never replaces an existing file; it adds a number to
 the new name instead. Saved attachments are marked as downloaded from the
 internet, like a browser's downloads: on macOS, Gatekeeper checks a program
@@ -400,18 +402,18 @@ before it opens, and on Windows, SmartScreen checks it before it runs and
 Office opens documents in Protected View.
 
 The parts of a message's body, such as a picture some mail apps place within
-the text, are listed after its files, as **In the message**. The reader does
-not show them within the text, but they save the same way.
+the text, are listed after its files, under **In the message**, and save the
+same way.
 
-Choose **Save as…** to select another folder or filename in the native save
-dialog. Cancelling does not download or write the attachment. Choose a new
+Choose the folder at the end of a file, **Save as…**, to select another folder
+or filename in the native save dialog. Cancelling does not download or write the attachment. Choose a new
 filename: this action also never replaces an existing file, even if the native
 dialog offers replacement. If the destination exists, Ruston shows an error
 and you can choose another name.
 
 A saved attachment is confirmed at the foot of the list, with a button that
-reveals it in the file manager; a save that fails says why under the
-attachment itself. Use **Attach…**
+reveals it in the file manager; a save that fails marks its file and says why
+under the files. Use **Attach…**
 beside **Send** in the composer to add local files to an outgoing message, or
 drop files on the window that shows the message being written. Dropping files
 is not available on Wayland.

@@ -199,6 +199,17 @@ pub enum Icon {
     Sliders,
     Keyboard,
     About,
+    // The marks of the kinds of file a message can carry, each drawn on a
+    // tile of its kind's color.
+    FilePdf,
+    FileImage,
+    FileArchive,
+    FileText,
+    FileSpreadsheet,
+    FileSlides,
+    FileAudio,
+    FileVideo,
+    File,
 }
 
 impl Icon {
@@ -239,6 +250,23 @@ impl Icon {
             Self::Sliders => egui::include_image!("../../assets/icons/bootstrap/sliders.svg"),
             Self::Keyboard => egui::include_image!("../../assets/icons/bootstrap/keyboard.svg"),
             Self::About => egui::include_image!("../../assets/icons/bootstrap/info-circle.svg"),
+            Self::FilePdf => {
+                egui::include_image!("../../assets/icons/bootstrap/file-pdf-mark.svg")
+            }
+            Self::FileImage => egui::include_image!("../../assets/icons/bootstrap/image-alt.svg"),
+            Self::FileArchive => {
+                egui::include_image!("../../assets/icons/bootstrap/file-zip-mark.svg")
+            }
+            Self::FileText => egui::include_image!("../../assets/icons/bootstrap/text-left.svg"),
+            Self::FileSpreadsheet => {
+                egui::include_image!("../../assets/icons/bootstrap/table.svg")
+            }
+            Self::FileSlides => egui::include_image!("../../assets/icons/bootstrap/easel-fill.svg"),
+            Self::FileAudio => {
+                egui::include_image!("../../assets/icons/bootstrap/music-note-beamed.svg")
+            }
+            Self::FileVideo => egui::include_image!("../../assets/icons/bootstrap/play-fill.svg"),
+            Self::File => egui::include_image!("../../assets/icons/bootstrap/file-earmark.svg"),
         }
     }
 }
