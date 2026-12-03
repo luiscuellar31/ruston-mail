@@ -202,17 +202,16 @@ fn rows_chosen(
         ui.add_space(8.0);
         if view.actions_available {
             ui.horizontal_wrapped(|ui| {
-                move_and_flag_buttons(
-                    ui,
+                let buttons = action_buttons(
                     mailbox.selection_location(),
                     mailbox.folder(),
                     view.places,
+                    Vec::new(),
                     group_flags(rows),
-                    // An action asked for while another is on its way waits
-                    // its turn.
-                    mailbox.takes_actions(),
-                    messages,
                 );
+                // An action asked for while another is on its way waits its
+                // turn.
+                actions_group(ui, buttons, mailbox.takes_actions(), messages);
                 delete_forever_button(ui, mailbox, mailbox.takes_actions(), messages);
             });
             if let Some(error) = mailbox.action_error() {
@@ -380,6 +379,8 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
                     );
                     if view.actions_available {
                         disabled_action_toolbar(ui, summary, view.mailbox, view.places);
+                    } else {
+                        toolbar_row(ui, 0.0, |_, _| {}, None, &mut Vec::new());
                     }
                 } else {
                     skeleton_label(
@@ -390,12 +391,14 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
                         fill,
                     );
                     skeleton_label(ui, egui::RichText::new("1 message").small(), fill);
-                    ui.add_space(8.0);
+                    toolbar_row(ui, 0.0, |_, _| {}, None, &mut Vec::new());
                 }
                 ui.add_space(8.0);
                 let expanded = view.reading.expand_all_messages
                     || summary.is_none_or(|summary| summary.message_count <= 1);
-                skeleton_message_card(ui, fill, expanded);
+                // In a thread, the card answers its message itself.
+                let answers = summary.is_some_and(|summary| summary.message_count > 1);
+                skeleton_message_card(ui, fill, expanded, answers);
             });
         })
         .response;
@@ -419,7 +422,12 @@ struct SkeletonLine {
     height: f32,
 }
 
-fn skeleton_message_card(ui: &mut egui::Ui, fill: Color32, expanded: bool) -> egui::Response {
+fn skeleton_message_card(
+    ui: &mut egui::Ui,
+    fill: Color32,
+    expanded: bool,
+    answers: bool,
+) -> egui::Response {
     theme::card(ui)
         .show(ui, |ui| {
             let width = ui.available_width();
@@ -500,7 +508,9 @@ fn skeleton_message_card(ui: &mut egui::Ui, fill: Color32, expanded: bool) -> eg
                 fill,
             );
             if expanded {
-                reply_toolbar(ui, None, &mut Vec::new());
+                if answers {
+                    replies_at_end(ui, None, &mut Vec::new());
+                }
                 ui.separator();
                 let body_font = FontId::proportional(theme::BODY_SIZE * scale);
                 let line_height = ui.fonts_mut(|fonts| fonts.row_height(&body_font));
@@ -546,20 +556,32 @@ fn reading_column(
     let summary = mailbox
         .selected_summary()
         .filter(|_| view.actions_available);
+    let newest = detail_data
+        .messages
+        .last()
+        .map(|message| message.id.as_str());
     if let Some(summary) = summary {
+        let buttons = action_buttons(
+            mailbox.selected_location(),
+            mailbox.folder(),
+            view.places,
+            labels_carried(view.places, &detail_data.labels),
+            flags(summary.unread, summary.starred),
+        );
+        // An action asked for while another is on its way waits its turn.
         action_toolbar(
             ui,
-            summary,
             mailbox,
-            &detail_data.labels,
-            view.places,
-            // An action asked for while another is on its way waits its turn.
+            buttons,
             mailbox.takes_actions(),
+            newest,
             messages,
         );
         if let Some(error) = mailbox.action_error() {
             ui.label(egui::RichText::new(error.action_message()).color(theme::colors(ui).danger));
         }
+    } else {
+        toolbar_row(ui, 0.0, |_, _| {}, newest, messages);
     }
     ui.add_space(8.0);
 
@@ -618,32 +640,110 @@ fn disabled_action_toolbar(
     mailbox: &Mailbox,
     places: &[Folder],
 ) {
-    action_toolbar(ui, summary, mailbox, &[], places, false, &mut Vec::new());
+    let buttons = action_buttons(
+        mailbox.selected_location(),
+        mailbox.folder(),
+        places,
+        labels_carried(places, &[]),
+        flags(summary.unread, summary.starred),
+    );
+    action_toolbar(ui, mailbox, buttons, false, None, &mut Vec::new());
 }
 
+/// The row over a conversation: `buttons` as one group, and in Trash or Spam
+/// the way to delete it for good, then the replies to its `newest` message.
 fn action_toolbar(
     ui: &mut egui::Ui,
-    summary: &ConversationSummary,
     mailbox: &Mailbox,
-    carried_labels: &[String],
-    places: &[Folder],
+    buttons: Vec<ActionButton<'_>>,
     enabled: bool,
+    newest: Option<&str>,
     messages: &mut Vec<Message>,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        move_and_flag_buttons(
-            ui,
-            mailbox.selected_location(),
-            mailbox.folder(),
-            places,
-            flags(summary.unread, summary.starred),
-            enabled,
-            messages,
-        );
-        label_menu(ui, carried_labels, places, enabled, messages);
-        delete_forever_button(ui, mailbox, enabled, messages);
-    });
+    let deletes = mailbox.deletes_for_good();
+    let mut width = widgets::segmented_width(ui, buttons.len());
+    if deletes {
+        width += ui.spacing().item_spacing.x + button_width(ui, DELETE_FOREVER);
+    }
+    toolbar_row(
+        ui,
+        width,
+        |ui, messages| {
+            actions_group(ui, buttons, enabled, messages);
+            delete_forever_button(ui, mailbox, enabled, messages);
+        },
+        newest,
+        messages,
+    );
 }
+
+/// The reader's row of buttons: what `left` draws, `left_width` wide, at its
+/// start, and the replies to the `newest` message at its end. A reader too
+/// narrow for both gives the replies a row of their own.
+fn toolbar_row(
+    ui: &mut egui::Ui,
+    left_width: f32,
+    left: impl FnOnce(&mut egui::Ui, &mut Vec<Message>),
+    newest: Option<&str>,
+    messages: &mut Vec<Message>,
+) {
+    let height = widgets::icon_button_size(ui).y;
+    let replies = widgets::segmented_width(ui, ANSWERS.len());
+    let both = left_width + 2.0 * ui.spacing().item_spacing.x + replies <= ui.available_width();
+    if both {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                left(ui, messages);
+                replies_at_end(ui, newest, messages);
+            },
+        );
+    } else {
+        ui.horizontal_wrapped(|ui| left(ui, messages));
+        replies_at_end(ui, newest, messages);
+    }
+}
+
+/// The replies to `message_id` at the end of what is left of the row.
+fn replies_at_end(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
+        Layout::right_to_left(Align::Center),
+        |ui| reply_group(ui, message_id, messages),
+    );
+}
+
+/// The ways to answer a message, as core addresses each from the message
+/// answered.
+const ANSWERS: [(theme::Icon, &str, AnswerKind); 3] = [
+    (theme::Icon::Reply, "Reply", AnswerKind::Reply),
+    (theme::Icon::ReplyAll, "Reply all", AnswerKind::ReplyAll),
+    (theme::Icon::Forward, "Forward", AnswerKind::Forward),
+];
+
+/// Reply, Reply all and Forward as one group, answering `message_id`; held
+/// off while it is not known yet.
+fn reply_group(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+    let segments = ANSWERS.map(|(icon, label, _)| widgets::Segment::new(icon, label));
+    let responses = ui
+        .add_enabled_ui(message_id.is_some(), |ui| widgets::segmented(ui, &segments))
+        .inner;
+    let Some(message_id) = message_id else {
+        return;
+    };
+    for ((_, _, kind), response) in ANSWERS.iter().zip(responses) {
+        if response.clicked() {
+            messages.push(Message::Answer {
+                message_id: message_id.to_owned(),
+                kind: *kind,
+            });
+        }
+    }
+}
+
+/// What the toolbar's button for deleting for good says.
+const DELETE_FOREVER: &str = "Delete permanently";
 
 /// In Trash or Spam, the toolbar's way to delete what it acts on for good,
 /// at its end, after a question.
@@ -656,9 +756,8 @@ fn delete_forever_button(
     if !mailbox.deletes_for_good() {
         return;
     }
-    let title = "Delete permanently";
-    wrap_for(ui, button_width(ui, title));
-    let button = egui::Button::new(title).wrap_mode(egui::TextWrapMode::Extend);
+    wrap_for(ui, button_width(ui, DELETE_FOREVER));
+    let button = egui::Button::new(DELETE_FOREVER).wrap_mode(egui::TextWrapMode::Extend);
     if ui
         .add_enabled_ui(enabled, |ui| {
             ui.add(widgets::emphasized(button, widgets::Emphasis::Danger))
@@ -670,53 +769,129 @@ fn delete_forever_button(
     }
 }
 
-/// The moves out of `location` and the flags a toolbar offers, for the rows
-/// it acts on, listed in `view`.
-fn move_and_flag_buttons(
-    ui: &mut egui::Ui,
+/// A button of the actions group: how it shows, and what choosing it does.
+struct ActionButton<'a> {
+    icon: theme::Icon,
+    label: String,
+    /// Whether what it switches is on, for a button that switches.
+    selected: Option<bool>,
+    /// The move that deletes, drawn as a warning.
+    danger: bool,
+    does: Does<'a>,
+}
+
+/// What choosing an action button does.
+enum Does<'a> {
+    Apply(MailAction),
+    /// Opens the Move to menu, with these places.
+    MoveTo(Vec<&'a Folder>),
+    /// Opens the labels menu: each label, and whether the rows carry it.
+    Labels(Vec<(&'a Folder, bool)>),
+}
+
+/// The buttons the toolbar offers the rows it acts on, which are in
+/// `location` and listed in `view`: the moves out of there, Move to, the
+/// `labels`, if any, and the flags.
+fn action_buttons<'a>(
     location: Option<&Folder>,
     view: &Folder,
-    places: &[Folder],
+    places: &'a [Folder],
+    labels: Vec<(&'a Folder, bool)>,
     flags: [FlagButton; 2],
+) -> Vec<ActionButton<'a>> {
+    let mut buttons: Vec<_> = moves(location)
+        .into_iter()
+        .map(|button| ActionButton {
+            icon: button.icon,
+            label: button.label.to_owned(),
+            selected: None,
+            danger: button.risky,
+            does: Does::Apply(MailAction::MoveTo(button.destination)),
+        })
+        .collect();
+    let destinations = move_destinations(location, view, places);
+    if !destinations.is_empty() {
+        buttons.push(ActionButton {
+            icon: theme::Icon::MoveTo,
+            label: "Move to…".to_owned(),
+            selected: None,
+            danger: false,
+            does: Does::MoveTo(destinations),
+        });
+    }
+    if !labels.is_empty() {
+        // Filled, like the star, while the rows carry any.
+        let applied = labels.iter().filter(|&&(_, carried)| carried).count();
+        buttons.push(ActionButton {
+            icon: theme::Icon::Label,
+            label: if applied == 0 {
+                "Labels".to_owned()
+            } else {
+                format!("Labels ({applied})")
+            },
+            selected: (applied > 0).then_some(true),
+            danger: false,
+            does: Does::Labels(labels),
+        });
+    }
+    for flag in flags {
+        buttons.push(ActionButton {
+            icon: flag.icon,
+            label: flag.label.to_owned(),
+            selected: Some(flag.on),
+            danger: false,
+            does: Does::Apply(flag.action),
+        });
+    }
+    buttons
+}
+
+/// `buttons` as one group of icons, doing what the one chosen does.
+fn actions_group(
+    ui: &mut egui::Ui,
+    buttons: Vec<ActionButton<'_>>,
     enabled: bool,
     messages: &mut Vec<Message>,
 ) {
-    for MoveButton {
-        icon,
-        label,
-        destination,
-        risky,
-    } in moves(location)
-    {
-        let mut button = widgets::IconButton::new(icon, label);
-        if risky {
-            button = button.danger();
-        }
-        let response = ui.add_enabled(enabled, button);
-        if response.clicked() {
-            messages.push(Message::ApplyAction(MailAction::MoveTo(destination)));
-        }
-    }
-    move_menu(
-        ui,
-        &move_destinations(location, view, places),
-        enabled,
-        messages,
-    );
-
-    ui.separator();
-    for FlagButton {
-        icon,
-        label,
-        on,
-        action,
-    } in flags
-    {
-        if ui
-            .add_enabled(enabled, widgets::IconButton::new(icon, label).selected(on))
-            .clicked()
-        {
-            messages.push(Message::ApplyAction(action));
+    let segments: Vec<_> = buttons
+        .iter()
+        .map(|button| {
+            let mut segment = widgets::Segment::new(button.icon, &button.label);
+            if let Some(on) = button.selected {
+                segment = segment.selected(on);
+            }
+            if button.danger {
+                segment = segment.danger();
+            }
+            segment
+        })
+        .collect();
+    let responses = ui
+        .add_enabled_ui(enabled, |ui| widgets::segmented(ui, &segments))
+        .inner;
+    for (button, response) in buttons.into_iter().zip(responses) {
+        match button.does {
+            Does::Apply(action) => {
+                if response.clicked() {
+                    messages.push(Message::ApplyAction(action));
+                }
+            }
+            Does::MoveTo(destinations) => {
+                widgets::menu_below(ui, &response, |ui| {
+                    if let Some(action) = destination_list(ui, &destinations) {
+                        messages.push(Message::ApplyAction(action));
+                        ui.close();
+                    }
+                });
+            }
+            Does::Labels(labels) => {
+                widgets::menu_below(ui, &response, |ui| {
+                    if let Some(action) = label_list(ui, &labels) {
+                        messages.push(Message::ApplyAction(action));
+                        ui.close();
+                    }
+                });
+            }
         }
     }
 }
@@ -971,29 +1146,6 @@ pub(super) fn move_targets(
         .collect()
 }
 
-fn move_menu(
-    ui: &mut egui::Ui,
-    destinations: &[&Folder],
-    enabled: bool,
-    messages: &mut Vec<Message>,
-) {
-    if destinations.is_empty() {
-        return;
-    }
-    // In a narrow reader the toolbar wraps between buttons, never inside one.
-    let title = "Move to…";
-    let button = egui::Button::new(title).wrap_mode(egui::TextWrapMode::Extend);
-    wrap_for(ui, button_width(ui, title));
-    ui.add_enabled_ui(enabled, |ui| {
-        egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
-            if let Some(action) = destination_list(ui, destinations) {
-                messages.push(Message::ApplyAction(action));
-                ui.close();
-            }
-        });
-    });
-}
-
 /// The places of a Move to menu, each with the icon the sidebar gives it:
 /// the move to the one clicked, if any.
 fn destination_list(ui: &mut egui::Ui, destinations: &[&Folder]) -> Option<MailAction> {
@@ -1073,40 +1225,6 @@ fn wrap_for(ui: &mut egui::Ui, width: f32) {
     }
 }
 
-fn label_menu(
-    ui: &mut egui::Ui,
-    carried_labels: &[String],
-    places: &[Folder],
-    enabled: bool,
-    messages: &mut Vec<Message>,
-) {
-    let labels = labels_carried(places, carried_labels);
-    if labels.is_empty() {
-        return;
-    }
-    let applied = labels.iter().filter(|&&(_, carried)| carried).count();
-    let title = if applied == 0 {
-        "Labels".to_owned()
-    } else {
-        format!("Labels ({applied})")
-    };
-    // The tag, as the sidebar marks labels; filled, like the star, while the
-    // conversation carries any. Its size never changes, so a count arriving
-    // with the detail cannot move the card.
-    let mut button = widgets::IconButton::new(theme::Icon::Label, &title);
-    if applied > 0 {
-        button = button.selected(true);
-    }
-
-    ui.separator();
-    widgets::icon_menu(ui, enabled, button, |ui| {
-        if let Some(action) = label_list(ui, &labels) {
-            messages.push(Message::ApplyAction(action));
-            ui.close();
-        }
-    });
-}
-
 /// The account's labels among `places`, each with whether `carried`, a
 /// conversation's labels, names it.
 fn labels_carried<'a>(places: &'a [Folder], carried: &[String]) -> Vec<(&'a Folder, bool)> {
@@ -1175,7 +1293,11 @@ fn message_card(
             }
             header.context_menu(|ui| address_menu(ui, message, messages));
             if expanded {
-                reply_toolbar(ui, Some(&message.id), messages);
+                // A message alone is answered from the row over it; in a
+                // thread each open one is answered here too, where it is read.
+                if reader.detail().messages.len() > 1 {
+                    replies_at_end(ui, Some(&message.id), messages);
+                }
                 ui.separator();
                 theme::selectable_text(ui, |ui| {
                     message_body(ui, message, reader, pictures, reading, messages);
@@ -1204,36 +1326,6 @@ fn address_menu(ui: &mut egui::Ui, message: &MailMessage, messages: &mut Vec<Mes
         messages.push(Message::CopyAddresses(recipients));
         ui.close();
     }
-}
-
-fn reply_toolbar(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), widgets::compact_button_height(ui)),
-        // A narrow reader moves a button to the next row rather than letting
-        // the row widen the card past the pane, which would cut off the body.
-        Layout::left_to_right(Align::Center)
-            .with_main_align(Align::Max)
-            .with_main_wrap(true),
-        |ui| {
-            // Core addresses replies from the message being answered.
-            for (label, kind) in [
-                ("Reply", AnswerKind::Reply),
-                ("Reply all", AnswerKind::ReplyAll),
-                ("Forward", AnswerKind::Forward),
-            ] {
-                if ui
-                    .add_enabled(message_id.is_some(), widgets::compact_button(ui, label))
-                    .clicked()
-                    && let Some(message_id) = message_id
-                {
-                    messages.push(Message::Answer {
-                        message_id: message_id.to_owned(),
-                        kind,
-                    });
-                }
-            }
-        },
-    );
 }
 
 /// Only a verified body signature earns a closed lock, regardless of the

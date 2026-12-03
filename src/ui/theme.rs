@@ -199,6 +199,11 @@ pub enum Icon {
     Sliders,
     Keyboard,
     About,
+    /// Moving a conversation to a place chosen from a menu.
+    MoveTo,
+    Reply,
+    ReplyAll,
+    Forward,
     // The marks of the kinds of file a message can carry, each drawn on a
     // tile of its kind's color.
     FilePdf,
@@ -250,6 +255,14 @@ impl Icon {
             Self::Sliders => egui::include_image!("../../assets/icons/bootstrap/sliders.svg"),
             Self::Keyboard => egui::include_image!("../../assets/icons/bootstrap/keyboard.svg"),
             Self::About => egui::include_image!("../../assets/icons/bootstrap/info-circle.svg"),
+            Self::MoveTo => {
+                egui::include_image!("../../assets/icons/bootstrap/folder-symlink.svg")
+            }
+            Self::Reply => egui::include_image!("../../assets/icons/bootstrap/reply.svg"),
+            Self::ReplyAll => egui::include_image!("../../assets/icons/bootstrap/reply-all.svg"),
+            Self::Forward => {
+                egui::include_image!("../../assets/icons/bootstrap/reply-mirrored.svg")
+            }
             Self::FilePdf => {
                 egui::include_image!("../../assets/icons/bootstrap/file-pdf-mark.svg")
             }

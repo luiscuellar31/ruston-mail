@@ -340,7 +340,12 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   the offset the last one was left at. Explicit reveal
   requests take precedence, and sign-out clears the anchors. No complete listing snapshot or
   persistent scroll data is added.
-  The reader's buttons act on the rows chosen (`Message::ApplyAction`); a row's
+  The reader's buttons sit on one row over the conversation
+  (`reader::toolbar_row`): its actions joined in one group of icons
+  (`widgets::segmented`), then Reply, Reply all and Forward for its newest
+  message, which a reader too narrow for both moves to a row of their own; in a
+  thread, each open message ends with its own. They act on the rows chosen
+  (`Message::ApplyAction`); a row's
   context menu names its row (`Message::ApplyRowAction`) and offers the same
   moves and flags, built by `reader::moves` and `reader::flags`, with the
   toolbar's Move to… list and, for one row, its label list
@@ -538,7 +543,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   bounds connection and reply to three seconds and falls back to opening the
   containing folder with `xdg-open`. Finder's `open -R` and that `xdg-open`
   are waited for like the browser opener below.
-  The widgets the views share, icon buttons and their menus, the check box,
+  The widgets the views share, icon buttons, groups of joined icon buttons
+  and the menus a button opens, the check box,
   text fields, buttons with their emphasis and confirmations, are in
   [`ui/widgets.rs`](../src/ui/widgets.rs), which takes its colours, sizes and
   icons from the theme.
@@ -604,7 +610,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   password step.
 - [`app/layout.rs`](../src/app/layout.rs) owns the minimum widths for usable
   columns, 200 points for the sidebar and the list and 410 for the reader,
-  room for its toolbar on one line with the label menu at the usual text size,
+  room for its toolbar on one line, the label menu and the replies included,
+  at the usual text size,
   and chooses compact presentation when they cannot fit beside the sidebar as
   it is: below 812 available egui points, or, folded, the strip's width and
   612. Dragging a divider stops at the same minimums.

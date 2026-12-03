@@ -48,7 +48,7 @@ fn reader_scrollbar_overlays_without_resizing_content() {
 #[test]
 fn conversation_actions_share_one_compact_toolbar() {
     // Archived mail gets every control at once: the way back to the
-    // Inbox, both menus and a label count.
+    // Inbox, both menus, a label count, and the replies at the end.
     let (mailbox, _, _) = loading_reader("Message", Folder::System(MailFolder::Archive), 1);
     let summary = mailbox.selected_summary().unwrap();
     let places = [
@@ -61,13 +61,19 @@ fn conversation_actions_share_one_compact_toolbar() {
     context
         .run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
+            let buttons = action_buttons(
+                mailbox.selected_location(),
+                mailbox.folder(),
+                &places,
+                labels_carried(&places, &["work".to_owned()]),
+                flags(summary.unread, summary.starred),
+            );
             action_toolbar(
                 ui,
-                summary,
                 &mailbox,
-                &["work".to_owned()],
-                &places,
+                buttons,
                 true,
+                Some("message"),
                 &mut Vec::new(),
             );
             height = ui.min_rect().height();
@@ -143,15 +149,20 @@ fn the_first_action_outside_the_inbox_puts_the_conversation_back() {
             )),
             ..Default::default()
         };
-        let (shapes, _) = reader_frame(
-            &context,
-            &mailbox,
-            &[],
-            Reading::default(),
-            &mut state,
-            input.clone(),
+        let (_, _, buttons) =
+            named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+        let back = named(
+            &buttons,
+            back_to_inbox(Some(&Folder::System(folder))).unwrap(),
         );
-        let first = buttons(&shapes)[0].center();
+        assert!(
+            buttons
+                .iter()
+                .filter(|(_, rect)| (rect.top() - back.top()).abs() < 0.5)
+                .all(|(_, rect)| rect.left() >= back.left() - 0.5),
+            "the way back comes first in {folder:?}: {buttons:?}"
+        );
+        let first = back.center();
 
         let (_, messages) = reader_frame(
             &context,
@@ -187,15 +198,8 @@ fn the_conversation_takes_actions_while_the_list_refreshes() {
         )),
         ..Default::default()
     };
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
-    let archive = buttons(&shapes)[0].center();
+    let (_, _, buttons) = named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+    let archive = named(&buttons, "Archive").center();
 
     let (_, messages) = reader_frame(
         &context,
@@ -269,6 +273,9 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
         )),
         ..Default::default()
     };
+    let (_, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+
     let mut frame = |input: egui::RawInput| {
         reader_frame(
             &context,
@@ -280,8 +287,7 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
         )
     };
 
-    let (shapes, _) = frame(input.clone());
-    frame(click_at(&input, text_rect(&shapes, "Move to…").center()));
+    frame(click_at(&input, named(&buttons, "Move to…").center()));
     // A new popup is measured on its first frame and shown on the next.
     frame(input.clone());
     let (shapes, _) = frame(input.clone());
@@ -1045,20 +1051,6 @@ fn icons(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
         .collect()
 }
 
-/// The Labels button's tag: the last icon of the toolbar's first row.
-fn labels_button(shapes: &[egui::epaint::ClippedShape]) -> egui::Rect {
-    let icons = icons(shapes);
-    let row = icons
-        .iter()
-        .map(|icon| icon.top())
-        .fold(f32::INFINITY, f32::min);
-    icons
-        .into_iter()
-        .filter(|icon| (icon.top() - row).abs() <= 0.5)
-        .max_by(|a, b| a.left().total_cmp(&b.left()))
-        .expect("the toolbar shows its icons")
-}
-
 #[test]
 fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
     let places = [Folder::label("lW", "Work"), Folder::label("lF", "Family")];
@@ -1076,6 +1068,9 @@ fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
         )),
         ..Default::default()
     };
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+
     let mut frame = |input: egui::RawInput| {
         reader_frame(
             &context,
@@ -1087,8 +1082,7 @@ fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
         )
     };
 
-    let (shapes, _) = frame(input.clone());
-    let tag = labels_button(&shapes);
+    let tag = named(&buttons, "Labels (1)");
     let closed = icons(&shapes).len();
     // The conversation carries a label, so the tag is filled, like the star.
     assert!(
@@ -1138,16 +1132,10 @@ fn a_narrow_reader_keeps_its_buttons_and_body_inside_the_pane() {
         ..Default::default()
     };
     let mut shapes = Vec::new();
+    let mut buttons = Vec::new();
     for _ in 0..3 {
-        shapes = reader_frame(
-            &context,
-            &mailbox,
-            &places,
-            Reading::default(),
-            &mut state,
-            input.clone(),
-        )
-        .0;
+        (shapes, _, buttons) =
+            named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
     }
 
     for shape in &shapes {
@@ -1160,25 +1148,34 @@ fn a_narrow_reader_keeps_its_buttons_and_body_inside_the_pane() {
                 rect.right(),
                 pane.width()
             );
-            if text.galley.text() == "Move to…" {
-                assert_eq!(text.galley.rows.len(), 1, "Move to… wrapped");
-            }
         }
     }
-    text_rect(&shapes, "Forward");
-    // Every action, the folder and label menus too, on the toolbar's one line.
-    let card = cards(&shapes)[0];
-    let toolbar: Vec<_> = buttons(&shapes)
-        .into_iter()
-        .filter(|button| button.bottom() < card.top())
-        .collect();
-    assert!(toolbar.len() >= 7, "{toolbar:?}");
-    assert!(
-        toolbar
-            .iter()
-            .all(|button| (button.center().y - toolbar[0].center().y).abs() < 1.0),
-        "the toolbar wrapped: {toolbar:?}"
-    );
+    for (name, rect) in &buttons {
+        assert!(
+            rect.right() <= pane.right() + 0.5,
+            "{name} reaches {} in a {} pt pane",
+            rect.right(),
+            pane.width()
+        );
+    }
+    // Every action, the folder and label menus too, in one group on one line,
+    // and the replies after it.
+    let archive = named(&buttons, "Archive");
+    for name in [
+        "Move to Spam",
+        "Delete (move to Trash)",
+        "Move to…",
+        "Labels",
+    ] {
+        let rect = named(&buttons, name);
+        assert!(
+            (rect.center().y - archive.center().y).abs() < 1.0,
+            "{name} wrapped"
+        );
+    }
+    for name in ["Reply", "Reply all", "Forward"] {
+        assert!(named(&buttons, name).top() >= archive.top() - 0.5, "{name}");
+    }
 }
 
 #[test]
@@ -1319,7 +1316,7 @@ fn loading_message_card_fills_the_reading_column_and_shows_body_lines() {
             },
             |ui| {
                 ui.set_width(READING_WIDTH);
-                rect = skeleton_message_card(ui, Color32::GRAY, true).rect;
+                rect = skeleton_message_card(ui, Color32::GRAY, true, false).rect;
             },
         )
         .drop_without_applying_deltas();
@@ -1385,6 +1382,83 @@ fn loading_reader(
     (mailbox, request, detail)
 }
 
+/// A frame of the reader that also says where each button is, by the name
+/// a screen reader hears.
+fn named_reader_frame(
+    context: &egui::Context,
+    mailbox: &Mailbox,
+    places: &[Folder],
+    state: &mut UiState,
+    input: egui::RawInput,
+) -> (
+    Vec<egui::epaint::ClippedShape>,
+    Vec<Message>,
+    Vec<(String, egui::Rect)>,
+) {
+    context.enable_accesskit();
+    let mut messages = Vec::new();
+    let output = context.run_ui(input, |ui| {
+        let view = ReaderView {
+            mailbox,
+            places,
+            actions_available: true,
+            saves: AttachmentSaves::default(),
+            reading: Reading::default(),
+        };
+        show(ui, &view, state, &mut messages);
+    });
+    let named = named_buttons(&output);
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, messages, named)
+}
+
+/// Every button a frame announces, by its name, and where it is.
+fn named_buttons(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| update.nodes.iter())
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .filter_map(|(_, node)| {
+            let bounds = node.bounds()?;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            );
+            Some((node.label()?.to_owned(), rect))
+        })
+        .collect()
+}
+
+/// Where the button `name` is; the test fails if there is none.
+fn named(buttons: &[(String, egui::Rect)], name: &str) -> egui::Rect {
+    buttons
+        .iter()
+        .find(|(label, _)| label == name)
+        .map(|&(_, rect)| rect)
+        .unwrap_or_else(|| panic!("no button named {name}: {buttons:?}"))
+}
+
+/// The outlines of the groups of joined buttons drawn.
+fn outlines(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
+    shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Rect(rect)
+                if rect.fill == Color32::TRANSPARENT
+                    && rect.stroke.width > 0.0
+                    && rect.corner_radius
+                        == egui::CornerRadius::same(theme::WIDGET_CORNER_RADIUS) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn reader_frame(
     context: &egui::Context,
     mailbox: &Mailbox,
@@ -1407,11 +1481,6 @@ fn reader_frame(
     let shapes = output.shapes.clone();
     output.drop_without_applying_deltas();
     (shapes, messages)
-}
-
-/// The buttons drawn: rectangles with a widget's corners.
-fn buttons(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
-    rounded_rects(shapes, theme::WIDGET_CORNER_RADIUS)
 }
 
 /// The cards drawn, such as a message's.
@@ -1466,7 +1535,7 @@ fn assert_reader_geometry(
         assert_same_pixel_position(label, before.right_bottom(), after.right_bottom(), scale);
     }
     let controls = |shapes: &[egui::epaint::ClippedShape], top: f32| {
-        buttons(shapes)
+        outlines(shapes)
             .into_iter()
             .filter(|rect| rect.bottom() < top)
             .collect::<Vec<_>>()
@@ -1474,7 +1543,9 @@ fn assert_reader_geometry(
     let before_controls = controls(loading, before.top());
     let after_controls = controls(loaded, after.top());
     assert_eq!(before_controls.len(), after_controls.len());
-    assert!(before_controls.len() >= 5);
+    // The actions and the replies to the newest message, and in Trash or
+    // Spam the way to delete for good.
+    assert!(before_controls.len() >= 2, "{before_controls:?}");
     for (before, after) in before_controls.iter().zip(after_controls) {
         assert_same_pixel_position("toolbar", before.left_top(), after.left_top(), scale);
         assert_same_pixel_position(
@@ -1510,14 +1581,6 @@ fn assert_reader_geometry(
                 label,
                 egui::Rect::left_top,
                 text_rect(loaded, label).left_top(),
-            );
-        }
-        for label in ["Reply", "Reply all", "Forward"] {
-            assert_same_pixel_position(
-                label,
-                text_rect(loading, label).left_top(),
-                text_rect(loaded, label).left_top(),
-                scale,
             );
         }
         let body = loaded
@@ -1693,17 +1756,14 @@ fn loading_controls_do_not_dispatch_actions_and_loaded_reply_still_works() {
         ..Default::default()
     };
     let places = [Folder::label("work", "Work")];
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &places,
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
-    let reply = text_rect(&shapes, "Reply").center();
-    let controls = buttons(&shapes);
-    for position in [controls[0].center(), labels_button(&shapes).center(), reply] {
+    let (_, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+    let reply = named(&buttons, "Reply").center();
+    for position in [
+        named(&buttons, "Archive").center(),
+        named(&buttons, "Labels").center(),
+        reply,
+    ] {
         let click = click_at(&input, position);
         let (_, messages) = reader_frame(
             &context,
@@ -1754,16 +1814,10 @@ fn an_unreadable_message_shows_a_notice_and_can_still_be_answered() {
         ..Default::default()
     };
 
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
     text_rect(&shapes, UNREADABLE_NOTICE);
-    let reply = text_rect(&shapes, "Reply").center();
+    let reply = named(&buttons, "Reply").center();
     let click = click_at(&input, reply);
     let (_, messages) = reader_frame(
         &context,
@@ -3453,20 +3507,14 @@ fn rows_chosen_together_show_how_many_and_what_can_be_done_to_all() {
         )),
         ..Default::default()
     };
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
 
     assert!(visible_text_rect(&shapes, "2 conversations selected").is_some());
     // Archive, Spam and Trash, then read and star, as for one conversation;
-    // the labels menu shows only for one.
-    let toolbar = buttons(&shapes);
-    assert_eq!(toolbar.len(), 5, "{toolbar:?}");
+    // the labels menu shows only for one, and nothing answers several.
+    assert_eq!(buttons.len(), 5, "{buttons:?}");
+    let toolbar = [named(&buttons, "Archive")];
     let (_, messages) = reader_frame(
         &context,
         &mailbox,
@@ -3824,4 +3872,71 @@ fn text_being_selected_scrolls_with_the_wheel_and_toward_the_edge_it_is_held_at(
         copied.starts_with(&paragraph(2)) && copied.contains(&paragraph(later - 1)),
         "{copied}"
     );
+}
+
+#[test]
+fn the_row_over_a_thread_answers_its_newest_message_and_each_open_one_answers_itself() {
+    let (mut mailbox, request, mut detail) = loading_reader("Thread", Folder::INBOX, 2);
+    // Unread, the older message starts open too.
+    detail.messages[0].unread = true;
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(540.0, 1400.0),
+        )),
+        ..Default::default()
+    };
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+
+    let mut replies: Vec<_> = buttons
+        .iter()
+        .filter(|(name, _)| name == "Reply")
+        .map(|&(_, rect)| rect)
+        .collect();
+    replies.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let cards = cards(&shapes);
+    assert_eq!(
+        replies.len(),
+        3,
+        "the row's and each open message's: {buttons:?}"
+    );
+    assert!(
+        replies[0].bottom() <= cards[0].top(),
+        "the row over the thread"
+    );
+    assert!(
+        cards[0].contains_rect(replies[1]),
+        "the older message's own"
+    );
+    assert!(
+        cards[1].contains_rect(replies[2]),
+        "the newest message's own"
+    );
+
+    for (reply, answered) in [
+        (replies[0], "message-1"),
+        (replies[1], "message-0"),
+        (replies[2], "message-1"),
+    ] {
+        let (_, messages, _) = named_reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            &mut state,
+            click_at(&input, reply.center()),
+        );
+        let answers: Vec<_> = messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Answer { message_id, kind } => Some((message_id.as_str(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(answered, AnswerKind::Reply)]);
+    }
 }

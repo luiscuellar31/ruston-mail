@@ -232,3 +232,44 @@ fn vector_icon_buttons_are_consistent_click_targets() {
         }
     });
 }
+
+#[test]
+fn joined_buttons_take_equal_room_and_answer_one_at_a_time() {
+    let context = egui::Context::default();
+    install(&context);
+    let segments = [
+        Segment::new(Icon::Archive, "Archive"),
+        Segment::new(Icon::Star, "Add star").selected(true),
+        Segment::new(Icon::Trash, "Delete").danger(),
+    ];
+    let frame = |events: Vec<egui::Event>| {
+        let mut clicked = Vec::new();
+        let mut width = (0.0, 0.0);
+        context
+            .run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let responses = segmented(ui, &segments);
+                    width = (
+                        responses.iter().map(|response| response.rect.width()).sum(),
+                        segmented_width(ui, segments.len()),
+                    );
+                    clicked = responses.iter().map(Response::clicked).collect();
+                },
+            )
+            .drop_without_applying_deltas();
+        (clicked, width)
+    };
+
+    let (_, (drawn, said)) = frame(Vec::new());
+    assert!((drawn - said).abs() < 0.5, "{drawn} drawn, {said} said");
+    let middle = egui::pos2(said * 0.5, 10.0);
+    let (clicked, _) = frame(crate::ui::test_support::click_events(
+        middle,
+        egui::PointerButton::Primary,
+    ));
+    assert_eq!(clicked, [false, true, false]);
+}

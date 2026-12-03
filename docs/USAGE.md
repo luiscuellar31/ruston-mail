@@ -257,6 +257,10 @@ stays hidden, as in a browser: a newsletter's preview line, or a letter slipped
 into a word to get past filters. **Show text the sender hid** in Settings shows
 it, in grey; the command line always leaves it out.
 
+The reader's buttons sit on one row over the conversation: its actions,
+joined in one group of icons, each named when the pointer rests on it, and at
+the end **Reply**, **Reply all** and **Forward** for its newest message.
+
 The reader can:
 
 - Archive a conversation.
@@ -265,7 +269,8 @@ The reader can:
 - Move it to Spam or Trash.
 - Move it back to the Inbox. In Archive and Trash this is the first button; in
   Spam it is **Not spam**.
-- Move it into one of your folders, or back to the Inbox, with **Move to…**.
+- Move it into one of your folders, or back to the Inbox, with **Move to…**, the
+  folder with an arrow.
 - Add or remove a custom label from the tag button, which is filled while the
   conversation carries one. In the list, a conversation shows a dot in the
   color of each of your labels it carries, up to three and a count of the
@@ -544,7 +549,9 @@ working with `Cmd+Z` and `Shift+Cmd+Z`. **View** has **Hide Sidebar**
 interface scale from Settings, and **Enter Full Screen**. **Window > Minimize**
 (`Cmd+M`), **Zoom** and the list of open windows work as in other Mac apps.
 
-The reader also offers **Reply**, **Reply all**, and **Forward**. A reply opens
+The reader also offers **Reply**, **Reply all**, and **Forward**: at the end of
+the row over the conversation, for its newest message, and in a conversation of
+several messages at the end of each open message too. A reply opens
 addressed to the addresses the original message asks replies to go to (its
 Reply-To), or to its sender; **Reply all** also copies in its other recipients,
 except your own addresses. Replying to a message you sent continues with the
