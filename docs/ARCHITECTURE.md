@@ -1486,7 +1486,7 @@ instead of an unknown outcome.
   one fetches and decrypts the message again with the sender's keys and
   returns that part, while `for_each_attachment` opens the body once with
   them for all its parts, and export takes them from the body it opens for
-  the file, without keys; only an `Invalid` body verdict
+  the file, the only body it asks the sender's keys for; only an `Invalid` body verdict
   refuses it with `AttachmentVerificationFailed`, while an unsigned body, or
   one left unverified because no sender keys were found, lets it through, as
   reading shows such a body. Core reads such a body with mail-parser and lets

@@ -456,8 +456,11 @@ The command never replaces an existing file. In live export, each file is
 written under a hidden temporary name (`.message-….eml.tmp`) and moved to its
 final name only once complete, so a file under its final name is always
 whole, and running the export again skips it. A message that cannot be
-decrypted, or whose attachments cannot, is skipped and its temporary file
-removed. A failed request or write stops the export and removes the
+decrypted, or whose attachments cannot or fail their signature check, is
+skipped and its temporary file removed. A PGP/MIME body's signature covers
+the attachments inside it, so the export checks it with the sender's keys, as
+reading does: an invalid one skips the message. Other bodies are written
+without checking their signature. A failed request or write stops the export and removes the
 temporary files of the messages under way; files already exported remain.
 An interrupted process may leave a hidden temporary file holding plaintext,
 which the next export into that directory replaces when it reaches that

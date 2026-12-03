@@ -1071,9 +1071,10 @@ The CLI's `export --out DIRECTORY` saves reconstructed `.eml` messages with
 their decrypted attachments. These files are plaintext on disk. Existing files
 are never replaced: running the same export again into the same directory
 resumes it, skipping the messages already there, so use an empty directory to
-start over. A message that cannot be decrypted, or whose attachments cannot,
-or for which Proton refuses a request, as it does for a sender's address it no
-longer has, is skipped and listed, the rest are still exported, and the command
+start over. A message that cannot be decrypted, or whose attachments cannot or
+fail their signature check, or for which Proton refuses a request, as it does
+for a sender's address it no longer has, is skipped and listed, the rest are
+still exported, and the command
 then exits with an error. A network or session failure, or Proton being busy,
 stops the export; run it again to continue. Mail that arrives, or is deleted or moved, while it runs does not
 make it count a message twice toward `--max` or pass over one that was in

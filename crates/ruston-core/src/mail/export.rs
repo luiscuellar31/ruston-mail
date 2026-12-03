@@ -187,9 +187,16 @@ impl Client {
         // its encrypted body and all, goes to be opened.
         let (meta, reply_tos) = (message.meta.clone(), message.reply_tos.clone());
         // The file carries no word on who signed the body, so the sender's
-        // keys are not asked for: one lookup a message is what gets a long
-        // export refused for asking too much.
-        let (full, mut inside) = match self.open_message_and_parts(message, Vec::new()).await {
+        // keys are asked for only for a PGP/MIME body, whose signature also
+        // covers the parts written from it: one lookup a message is what
+        // gets a long export refused for asking too much. A lookup that
+        // fails leaves that body unverified, as reading shows it.
+        let sender_pubs = if message.mime_type.starts_with("multipart/") {
+            self.verifier_keys(&message.meta.sender.address).await
+        } else {
+            Vec::new()
+        };
+        let (full, mut inside) = match self.open_message_and_parts(message, sender_pubs).await {
             Ok(opened) => opened,
             Err(error) => return Ok(skipped(meta, reply_tos, error)),
         };

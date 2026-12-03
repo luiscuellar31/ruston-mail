@@ -954,7 +954,8 @@ async fn an_export_carries_the_attachments_inside_a_pgp_mime_body() {
             ("attachment-2".to_owned(), logo)
         ]
     );
-    // Taken from the body opened for the file, with no keys asked for.
+    // Taken from the body opened for the file, checked with the sender's
+    // keys, asked for once.
     let requests = server.received_requests().await.unwrap();
     let asked = |route: &str| {
         requests
@@ -963,7 +964,80 @@ async fn an_export_carries_the_attachments_inside_a_pgp_mime_body() {
             .count()
     };
     assert_eq!(asked("/mail/v4/messages/message"), 1);
-    assert_eq!(asked("/core/v4/keys/all"), 0);
+    assert_eq!(asked("/core/v4/keys/all"), 1);
+}
+
+#[tokio::test]
+async fn an_export_skips_a_pgp_mime_body_only_with_an_invalid_signature() {
+    // Signed with a key that is not the sender's: invalid.
+    let server = MockServer::start().await;
+    let (client, _) = attachment_client(&server).await;
+    let unrelated = crypto::test_support::test_key("other@proton.me", "pass").public;
+    answer_key_lookup(
+        &server,
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Code": 1000,
+            "Address": { "Keys": [{
+                "PublicKey": unrelated,
+                "Flags": key_flag::NOT_COMPROMISED | key_flag::NOT_OBSOLETE
+            }] }
+        })),
+    )
+    .await;
+    let address = client.keys().primary_address().unwrap();
+    let mut plain = message_with_attachment(Attachment::default());
+    plain.attachments.clear();
+    plain.meta.id = "plain".into();
+    plain.body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    plain.mime_type = "text/plain".into();
+    serve_folder(&server, &[plain, pgp_mime_message(&client)]).await;
+    let folder = export_directory("export-pgp-mime-invalid");
+
+    let report = client.export_folder_report("inbox", &folder, 10).await;
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let report = report.unwrap();
+    assert_eq!(report.written, 1);
+    assert!(
+        matches!(
+            report.skipped.as_slice(),
+            [skipped] if skipped.meta.id == "message"
+                && matches!(skipped.error, Error::AttachmentVerificationFailed)
+        ),
+        "{:?}",
+        report.skipped
+    );
+    // "plain" in hex: the other message, and nothing of the refused one.
+    assert_eq!(files, ["message-706c61696e.eml"]);
+    // Only the PGP/MIME body asked for its sender's keys.
+    let keys_asked = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/core/v4/keys/all")
+        .count();
+    assert_eq!(keys_asked, 1);
+
+    // No keys to check it with: written, as reading shows such a body.
+    let server = MockServer::start().await;
+    let (client, _) = attachment_client(&server).await;
+    answer_key_lookup(
+        &server,
+        ResponseTemplate::new(503).insert_header("Retry-After", "0"),
+    )
+    .await;
+    serve_folder(&server, &[pgp_mime_message(&client)]).await;
+    let folder = export_directory("export-pgp-mime-unverified");
+
+    let written = client.export_folder("inbox", &folder, 10).await;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert_eq!(written.unwrap(), 1);
 }
 
 #[tokio::test]
