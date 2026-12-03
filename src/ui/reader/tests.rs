@@ -3519,3 +3519,202 @@ fn quoted_text_waits_behind_its_button_unless_the_message_is_all_quote() {
         ["Shall we meet?"]
     );
 }
+
+fn paragraph(n: usize) -> String {
+    format!("Paragraph {n} of the long letter.")
+}
+
+/// A letter of `paragraphs` paragraphs, open in the reader.
+fn long_letter(paragraphs: usize) -> Mailbox {
+    let html: String = (1..=paragraphs)
+        .map(|n| format!("<p>{}</p>", paragraph(n)))
+        .collect();
+    let (mut mailbox, request, mut detail) = loading_reader("Long letter", Folder::INBOX, 1);
+    detail.messages[0].body = MessageBody::Rich(ruston_core::html::rich::parse(&html));
+    mailbox.finish_conversation(&request, Ok(detail));
+    mailbox
+}
+
+/// A frame of the reader, 700 by 500, after `events`: what it drew and
+/// what it copied.
+fn selecting_frame(
+    context: &egui::Context,
+    mailbox: &Mailbox,
+    state: &mut UiState,
+    events: Vec<egui::Event>,
+) -> (Vec<egui::epaint::ClippedShape>, Option<String>) {
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            let view = ReaderView {
+                mailbox,
+                places: &[],
+                actions_available: true,
+                saves: AttachmentSaves::default(),
+                reading: Reading::default(),
+            };
+            show(ui, &view, state, &mut Vec::new());
+        },
+    );
+    let copied = output
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, copied)
+}
+
+fn press(pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    }
+}
+
+/// The wheel turned to bring `down` points more into view, up when it is
+/// negative, in steps small enough to go through at once.
+fn wheel(down: f32) -> Vec<egui::Event> {
+    (0..(down.abs() / 5.0) as usize)
+        .map(|_| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -5.0 * down.signum()),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        })
+        .collect()
+}
+
+/// The last paragraph whole in sight.
+fn last_in_sight(shapes: &[egui::epaint::ClippedShape]) -> usize {
+    (1..=60)
+        .rev()
+        .find(|&n| visible_text_rect(shapes, &paragraph(n)).is_some())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_selection_lasts_while_the_reader_scrolls_away_from_it() {
+    let mailbox = long_letter(60);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events| selecting_frame(&context, &mailbox, &mut state, events);
+    let none = egui::Modifiers::NONE;
+    let _ = frame(Vec::new());
+    let (shapes, _) = frame(Vec::new());
+    let from = text_rect(&shapes, &paragraph(2)).left_center() + egui::vec2(1.0, 0.0);
+    let to = text_rect(&shapes, &paragraph(3)).right_center() - egui::vec2(1.0, 0.0);
+    let _ = frame(vec![
+        egui::Event::PointerMoved(from),
+        press(from, true, none),
+    ]);
+    let _ = frame(vec![egui::Event::PointerMoved(to)]);
+    let _ = frame(vec![press(to, false, none)]);
+
+    // Where it starts goes out of sight, three screens away, where the
+    // reader leaves only room; a copy still takes all of it.
+    let mut events = vec![egui::Event::PointerMoved(to)];
+    events.extend(wheel(1500.0));
+    let _ = frame(events);
+    let (shapes, _) = frame(Vec::new());
+    assert!(visible_text_rect(&shapes, &paragraph(2)).is_none());
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    assert_eq!(
+        copied,
+        Some(format!("{}\n\n{}", paragraph(2), paragraph(3))),
+        "the selection was dropped"
+    );
+
+    // Nearer, still out of sight, Shift and a click take it further down.
+    let mut events = vec![egui::Event::PointerMoved(to)];
+    events.extend(wheel(-1100.0));
+    let _ = frame(events);
+    let (shapes, _) = frame(Vec::new());
+    assert!(visible_text_rect(&shapes, &paragraph(2)).is_none());
+    let shift = egui::Modifiers::SHIFT;
+    let further = text_rect(&shapes, &paragraph(15)).center();
+    let _ = frame(vec![
+        egui::Event::ModifiersChanged(shift),
+        egui::Event::PointerMoved(further),
+        press(further, true, shift),
+    ]);
+    let _ = frame(vec![
+        press(further, false, shift),
+        egui::Event::ModifiersChanged(none),
+    ]);
+    let _ = frame(Vec::new());
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    let copied = copied.expect("still selected");
+    assert!(
+        copied.starts_with(&paragraph(2))
+            && copied.contains(&paragraph(14))
+            && !copied.contains(&paragraph(15)),
+        "{copied}"
+    );
+}
+
+#[test]
+fn text_being_selected_scrolls_with_the_wheel_and_toward_the_edge_it_is_held_at() {
+    let mailbox = long_letter(60);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events| selecting_frame(&context, &mailbox, &mut state, events);
+    let none = egui::Modifiers::NONE;
+    let _ = frame(Vec::new());
+    let (shapes, _) = frame(Vec::new());
+    let second = text_rect(&shapes, &paragraph(2));
+    let edge = egui::pos2(second.center().x, 499.0);
+
+    // Near the edge with nothing being selected, it stays put.
+    let _ = frame(vec![egui::Event::PointerMoved(edge)]);
+    let (shapes, _) = frame(Vec::new());
+    assert_eq!(text_rect(&shapes, &paragraph(2)), second);
+
+    let from = second.left_center() + egui::vec2(1.0, 0.0);
+    let to = text_rect(&shapes, &paragraph(3)).right_center() - egui::vec2(1.0, 0.0);
+    let _ = frame(vec![
+        egui::Event::PointerMoved(from),
+        press(from, true, none),
+    ]);
+    let _ = frame(vec![egui::Event::PointerMoved(to)]);
+    let _ = frame(wheel(200.0));
+    let (shapes, _) = frame(Vec::new());
+    let moved = second.top() - text_rect(&shapes, &paragraph(2)).top();
+    assert!((moved - 200.0).abs() < 1.0, "the wheel moved it {moved}");
+
+    // Held at the bottom edge, it goes on scrolling with no more events,
+    // asking for each frame that does.
+    let _ = frame(vec![egui::Event::PointerMoved(edge)]);
+    let (shapes, _) = frame(Vec::new());
+    let seen = last_in_sight(&shapes);
+    for _ in 0..30 {
+        let _ = frame(Vec::new());
+        assert!(context.requested_repaint_last_pass());
+    }
+    let (shapes, _) = frame(Vec::new());
+    let later = last_in_sight(&shapes);
+    assert!(later > seen + 1, "from paragraph {seen} to {later}");
+
+    let _ = frame(vec![press(edge, false, none)]);
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    let copied = copied.expect("selected");
+    assert!(
+        copied.starts_with(&paragraph(2)) && copied.contains(&paragraph(later - 1)),
+        "{copied}"
+    );
+}

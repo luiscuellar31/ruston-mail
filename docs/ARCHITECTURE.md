@@ -854,8 +854,17 @@ table of data is one block, so `TableLayouts` keeps the same for its rows:
 laid out whole once, it remembers each row's height and each column's width,
 and after that only the rows near the screen are, with the columns as wide
 as the whole table made them, the first and last rows always. A screen
-reader, which reads what is out of sight too, and keyboard focus outside a
-text field, which moves among links, have everything laid out as before.
+reader, which reads what is out of sight too, keyboard focus outside a
+text field, which moves among links, and a text selection, which egui keeps
+only while it sees both its ends, have everything laid out as before. The
+reader's selectable text goes through `selectable_label`, which draws it as
+egui's `Label` does but, out of sight while text is selected, still hands it
+to egui's `LabelSelectionState` clipped to nothing: it keeps the end of the
+selection it holds and its part of a copy, paints nothing, and never takes
+the dragged end. While that text is dragged, `text_selection_scroll` scrolls
+the reader by the wheel, which egui's scroll areas refuse during any drag,
+and toward a pointer held at or past its top or bottom edge, moving the
+offset as egui's own wheel does, so the next frame shows it.
 
 The adapter maps the entire core `FullMessage` into `MailMessage`, preserving
 the body's `Verdict` through both conversation and individual message reads.

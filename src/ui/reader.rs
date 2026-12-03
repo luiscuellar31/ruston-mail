@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::text::LayoutJob;
+use eframe::egui::text_selection::LabelSelectionState;
 use eframe::egui::{self, Align, Color32, FontId, Layout, Sense, Stroke};
 use jiff::tz::TimeZone;
 
@@ -249,7 +250,7 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
             if std::mem::take(&mut state.scroll_reader_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            scroll.show(ui, |ui| {
+            let shown = scroll.show(ui, |ui| {
                 let (gap, width) = reading_column_place(ui.available_width());
                 ui.horizontal_top(|ui| {
                     ui.add_space(gap);
@@ -258,9 +259,101 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
                         content(ui);
                     });
                 });
+                text_selection_scroll(ui)
             });
+            // Moved as egui's own wheel moves it, so the next frame shows it.
+            if shown.inner != 0.0 {
+                let mut scrolled = shown.state;
+                let most = (shown.content_size.y - shown.inner_rect.height()).max(0.0);
+                scrolled.offset.y = (scrolled.offset.y + shown.inner).clamp(0.0, most);
+                scrolled.store(ui.ctx(), shown.id);
+                ui.ctx().request_repaint();
+            }
         },
     );
+}
+
+/// How far inside the reader's top or bottom edge a pointer selecting text
+/// scrolls it, so that a window as tall as the screen scrolls too.
+const SELECTION_SCROLL_EDGE: f32 = 12.0;
+/// How fast the reader scrolls toward that pointer: points a second for
+/// each point the pointer is past that line, up to the most.
+const SELECTION_SCROLL_RATE: f32 = 25.0;
+const SELECTION_SCROLL_MOST: f32 = 3000.0;
+
+/// What marks, for a frame, that text of the reader is being selected.
+fn text_drag_id() -> egui::Id {
+    egui::Id::new("reader-text-drag")
+}
+
+/// How far down to scroll the reader while its text is being selected: the
+/// wheel's turn, which egui's scroll areas refuse during any drag, and a
+/// pointer held at or past its top or bottom edge, as text views scroll.
+fn text_selection_scroll(ui: &egui::Ui) -> f32 {
+    let selecting = ui
+        .data_mut(|data| data.remove_temp::<bool>(text_drag_id()))
+        .unwrap_or(false);
+    if !selecting {
+        return 0.0;
+    }
+    let mut down = -ui.input(|input| input.smooth_scroll_delta.y);
+    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+        let view = ui.clip_rect();
+        let past = (pointer.y - (view.bottom() - SELECTION_SCROLL_EDGE)).max(0.0)
+            - (view.top() + SELECTION_SCROLL_EDGE - pointer.y).max(0.0);
+        if past != 0.0 {
+            let speed =
+                (past * SELECTION_SCROLL_RATE).clamp(-SELECTION_SCROLL_MOST, SELECTION_SCROLL_MOST);
+            down += speed * ui.input(|input| input.stable_dt).min(0.1);
+        }
+    }
+    down
+}
+
+/// Text of the reader that can be selected, drawn as `egui::Label` draws
+/// it, except that out of sight it still takes part in a selection: egui
+/// drops a selection as soon as the text holding either end of it is not
+/// drawn, so scrolling a long message lost what was selected.
+fn selectable_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
+    let (position, galley, response) = label.selectable(true).layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    if response.dragged() {
+        ui.data_mut(|data| data.insert_temp(text_drag_id(), true));
+    }
+    let color = ui.visuals().text_color();
+    if ui.is_rect_visible(response.rect) {
+        let underline = if response.has_focus() || response.highlighted() {
+            Stroke::new(1.0, color)
+        } else {
+            Stroke::NONE
+        };
+        LabelSelectionState::label_text_selection(
+            ui, &response, position, galley, color, underline,
+        );
+    } else if ui
+        .ctx()
+        .plugin::<LabelSelectionState>()
+        .lock()
+        .has_selection()
+    {
+        // Clipped to nothing it paints nothing, and egui never moves the
+        // selection's dragged end into it, yet it keeps the end it holds
+        // and gives its part to a copy.
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(egui::Rect::NOTHING);
+        LabelSelectionState::label_text_selection(
+            ui,
+            &response,
+            position,
+            galley,
+            color,
+            Stroke::NONE,
+        );
+        ui.set_clip_rect(clip);
+    }
+    response
 }
 
 /// Centers the bounded reading column, shrinking it when necessary.
@@ -502,13 +595,13 @@ fn land_on(ui: &egui::Ui, top: f32) {
 }
 
 fn conversation_heading(ui: &mut egui::Ui, subject: Option<&str>, count: usize) {
-    ui.add(
+    selectable_label(
+        ui,
         egui::Label::new(
             egui::RichText::new(subject.unwrap_or("(No subject)"))
                 .size(theme::text_size(ui, SUBJECT_SIZE))
                 .strong(),
         )
-        .selectable(true)
         .wrap(),
     );
     detail(ui, &message_count_label(count));
@@ -1622,11 +1715,11 @@ fn message_body(
 ) {
     match &message.body {
         MessageBody::PlainText(content) => {
-            ui.add(
+            selectable_label(
+                ui,
                 egui::Label::new(
                     egui::RichText::new(content).size(theme::text_size(ui, theme::BODY_SIZE)),
                 )
-                .selectable(true)
                 .wrap(),
             );
         }
@@ -1923,7 +2016,8 @@ const MAX_BLOCK_HEIGHTS: usize = 50_000;
 struct Sight {
     heights: BlockHeights,
     /// Whether everything is laid out: for a screen reader, which reads what
-    /// is out of sight too, and while the keyboard moves among the links.
+    /// is out of sight too, while the keyboard moves among the links, and
+    /// while text is selected, which egui keeps only while it sees both ends.
     /// Not while it types in a field: the keys go there, and the message
     /// behind would be laid out whole at each one and each blink of the
     /// cursor.
@@ -1958,7 +2052,12 @@ impl Sight {
                 || ui
                     .ctx()
                     .accesskit_node_builder(ui.unique_id(), |_| ())
-                    .is_some(),
+                    .is_some()
+                || ui
+                    .ctx()
+                    .plugin::<LabelSelectionState>()
+                    .lock()
+                    .has_selection(),
             stamp: hasher.finish(),
         }
     }
@@ -2129,12 +2228,12 @@ fn block(
                     egui::vec2(MARKER_WIDTH, 0.0),
                     Layout::right_to_left(Align::TOP),
                     |ui| {
-                        ui.add(
+                        selectable_label(
+                            ui,
                             egui::Label::new(
                                 egui::RichText::new(marker.label())
                                     .size(theme::text_size(ui, theme::BODY_SIZE)),
-                            )
-                            .selectable(true),
+                            ),
                         );
                     },
                 );
@@ -2147,13 +2246,13 @@ fn block(
                 .corner_radius(theme::BLOCK_CORNER_RADIUS)
                 .inner_margin(10)
                 .show(ui, |ui| {
-                    ui.add(
+                    selectable_label(
+                        ui,
                         egui::Label::new(
                             egui::RichText::new(content)
                                 .monospace()
                                 .size(theme::text_size(ui, theme::BODY_SIZE)),
                         )
-                        .selectable(true)
                         .wrap(),
                     );
                 });
@@ -2225,10 +2324,9 @@ fn block(
                             follow_link(response, link, messages);
                         }
                         None => {
-                            ui.add(
-                                egui::Label::new(note.color(theme::colors(ui).muted))
-                                    .selectable(true)
-                                    .wrap(),
+                            selectable_label(
+                                ui,
+                                egui::Label::new(note.color(theme::colors(ui).muted)).wrap(),
                             );
                         }
                     }
@@ -2521,7 +2619,7 @@ fn rich_spans(
         } else {
             // It wraps where the line it is in wraps; a table's cell keeps it
             // whole, as a grid gives an unknown column the least it can.
-            ui.add(egui::Label::new(job).selectable(true));
+            selectable_label(ui, egui::Label::new(job));
         }
     }
 }

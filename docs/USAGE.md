@@ -187,6 +187,11 @@ first unread message, or to its newest one. An open message lists the people
 it was sent to under **To**, and those copied under **Cc** and **Bcc** on
 lines of their own; Bcc is known only for mail you sent.
 
+Text in a message can be selected with the mouse and copied. While you select,
+the wheel scrolls the message, and holding the pointer at the reader's top or
+bottom edge scrolls it that way. The selection stays when where it starts
+scrolls out of sight, so Shift and a click can take it further.
+
 Ruston checks some grouped conversations in the background to separate repeated
 incoming messages. These checks are limited and cancelled when you change
 folders, the filter or the order, submit a search, refresh, or sign out.
