@@ -589,9 +589,12 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   corner radii keep their size, which only the zoom changes. The reader stamps
   remembered block heights with the body text's height, so a new size lays
   the blocks out again.
-  Bundled typography stays primary by default. The optional system UI face is
-  San Francisco/Helvetica Neue on macOS, Segoe UI/Arial on Windows, or
-  Fontconfig's sans-serif family on Linux (with known local alternatives).
+  Bundled typography stays primary by default. It has one weight, so the
+  sidebar's chosen place is drawn twice, a physical pixel apart, to read as
+  bold (`fonts::single_weight`); the system's face is drawn once. The optional
+  system UI face is San Francisco/Helvetica Neue on macOS, Segoe UI/Arial on
+  Windows, or Fontconfig's sans-serif family on Linux (with known local
+  alternatives).
   Installed language fonts are appended to both families; the monospace
   primary and all existing sizes remain unchanged. Missing/invalid fonts are
   skipped. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;

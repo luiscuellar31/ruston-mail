@@ -827,8 +827,8 @@ fn folder_button(
 
 /// One place of the sidebar: its icon, in `icon_color` or else its text's,
 /// its name, and how many unread it holds at the right. The chosen one has
-/// the soft violet and its name in bold. A screen reader hears the name,
-/// and the unread.
+/// the soft violet, and its name in bold in the bundled typeface. A screen
+/// reader hears the name, and the unread.
 fn place_button(
     ui: &mut egui::Ui,
     icon: theme::Icon,
@@ -860,9 +860,13 @@ fn place_button(
         }
     });
     theme::paint_atom_icon(ui, &layout, icon, icon_color);
-    if selected && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID)) {
+    if selected
+        && super::fonts::single_weight(ui.ctx())
+        && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID))
+    {
         // The bundled font has one weight. A second pass one physical pixel
-        // to the right reads as bold at every display density.
+        // to the right reads as bold at every display density; the system's
+        // font, already heavier, would only smear, so it is drawn once.
         let offset = 1.0 / ui.ctx().pixels_per_point();
         let painter = ui.painter().with_clip_rect(rect);
         theme::paint_truncated_text_aligned(

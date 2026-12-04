@@ -7,7 +7,7 @@ use super::*;
 use crate::mail::{ConversationDetail, ConversationPage, MailboxError, SummaryKind};
 use crate::settings::Settings;
 use crate::test_support::summary;
-use crate::ui::test_support::{click_events, text_rect, visible_text_rect};
+use crate::ui::test_support::{click_events, shape_text_rect, text_rect, visible_text_rect};
 
 fn mailbox_frame(
     context: &egui::Context,
@@ -4222,4 +4222,28 @@ fn a_key_let_go_with_the_button_still_counts_for_the_click() {
     let (asked, _) = frame(input);
 
     assert!(matches!(asked.as_slice(), [Message::ToggleSelected(id)] if id == "demo-4"));
+}
+
+#[test]
+fn the_chosen_place_is_bold_only_in_the_typeface_with_one_weight() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let drawn = |context: &egui::Context| {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            place_button(ui, theme::Icon::Inbox, None, "Inbox", Some(5), true);
+        });
+        let names = output
+            .shapes
+            .iter()
+            .filter(|shape| shape_text_rect(&shape.shape, "Inbox").is_some())
+            .count();
+        output.drop_without_applying_deltas();
+        names
+    };
+
+    // The bundled face has one weight: a second pass reads as bold.
+    assert_eq!(drawn(&context), 2);
+    // The system's, already heavier, would only smear: one pass.
+    crate::ui::fonts::mark_applied(&context, crate::ui::fonts::Typeface::System);
+    assert_eq!(drawn(&context), 1);
 }
