@@ -634,8 +634,8 @@ Settings control:
   panes keep their size.
 - How long notices at the foot of the window, such as **Message sent**, stay:
   from 3 to 10 seconds, 5 by default.
-- The system's interface font, which a new install starts with, or Ruston's
-  own, which stay the fallback either way.
+- Ruston's own typeface, which a new install starts with, or the system's
+  interface font; Ruston's stays the fallback either way.
 - A button to reset the window and pane sizes to their defaults immediately.
 - Whether Ruston Mail asks GitHub for its latest release (About).
 - On macOS, whether the Dock icon shows the unread inbox count; on Windows,
@@ -657,8 +657,8 @@ screen, and a control beside each password field to show or hide what you
 type.
 
 **Use system interface font** under Settings → Appearance changes no text size.
-A new install starts with it, and with the System theme, so the app looks as
-native apps do; settings saved by an earlier version keep what they had. macOS
+A new install starts with Ruston's own typeface, and with the System theme;
+settings saved by an earlier version keep what they had. macOS
 tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
 sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They

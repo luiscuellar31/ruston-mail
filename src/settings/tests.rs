@@ -371,7 +371,8 @@ fn a_new_install_looks_as_the_system_does_where_it_can() {
         target_os = "linux"
     ));
     assert_eq!(settings.follow_system_appearance, follows);
-    assert_eq!(settings.system_font, follows);
+    // Ruston's own typeface, until Settings chooses the system's.
+    assert!(!settings.system_font);
     // The scheme kept for where the system tells none, and the rest, are
     // the defaults.
     assert_eq!(

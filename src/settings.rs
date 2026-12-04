@@ -346,12 +346,11 @@ impl Settings {
 
     /// What a new install starts with: the defaults, and where the system
     /// tells its light or dark mode, as macOS, Windows and a Linux desktop's
-    /// settings portal do, that mode and the system's interface font, as
-    /// native apps look.
+    /// settings portal do, that mode. Text keeps Ruston's own typeface until
+    /// Settings chooses the system's.
     fn first_run() -> Self {
         Self {
             follow_system_appearance: FOLLOWS_THE_SYSTEM,
-            system_font: FOLLOWS_THE_SYSTEM,
             ..Self::default()
         }
     }
@@ -409,7 +408,7 @@ fn enabled() -> bool {
     true
 }
 
-/// Whether a new install follows the system's appearance and font: where
+/// Whether a new install follows the system's light or dark mode: where
 /// the windowing library or, on Linux, the settings portal tells the
 /// system's light or dark mode.
 const FOLLOWS_THE_SYSTEM: bool = cfg!(any(
