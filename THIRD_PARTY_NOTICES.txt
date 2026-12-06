@@ -278,7 +278,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Rust crates (562)
+Rust crates (566)
 =================
 
 accesskit 0.24.1: MIT OR Apache-2.0
@@ -338,7 +338,7 @@ base16ct 0.2.0: Apache-2.0 OR MIT
 base64 0.22.1: MIT OR Apache-2.0
 base64 0.23.1: MIT OR Apache-2.0
 base64ct 1.8.3: Apache-2.0 OR MIT
-bcrypt 0.17.1: MIT
+bcrypt 0.19.3: MIT
 bit-set 0.10.0: Apache-2.0 OR MIT
 bit-vec 0.9.1: Apache-2.0 OR MIT
 bitfields 1.0.3: MIT
@@ -356,6 +356,7 @@ block2 0.5.1: MIT
 block2 0.6.2: MIT
     publishes no license file; by Mads Marquart <mads@marquart.dk> https://github.com/madsmtm/objc2
 blocking 1.7.0: Apache-2.0 OR MIT
+blowfish 0.10.0: MIT OR Apache-2.0
 blowfish 0.9.1: MIT OR Apache-2.0
 buffer-redux 1.1.0: MIT OR Apache-2.0
 bytes 1.12.1: MIT
@@ -407,11 +408,13 @@ crossbeam-utils 0.8.23: MIT OR Apache-2.0
 crossterm 0.29.0: MIT
 crossterm_winapi 0.9.1: MIT
 crypto-bigint 0.5.5: Apache-2.0 OR MIT
+crypto-bigint 0.7.11: Apache-2.0 OR MIT
 crypto-common 0.1.7: MIT OR Apache-2.0
 crypto-common 0.2.2: MIT OR Apache-2.0
+crypto-primes 0.7.2: Apache-2.0 OR MIT
 cssparser 0.37.0: MPL-2.0
 ctr 0.9.2: MIT OR Apache-2.0
-ctutils 0.4.5: Apache-2.0 OR MIT
+ctutils 0.4.8: Apache-2.0 OR MIT
 curve25519-dalek 4.1.3: BSD-3-Clause
 cx448 0.1.1: BSD-3-Clause
     publishes no license file; by its authors https://github.com/dignifiedquire/cx448
@@ -581,6 +584,7 @@ maplit 1.0.2: MIT/Apache-2.0
 markup5ever 0.39.0: MIT OR Apache-2.0
 matchers 0.2.0: MIT
 md-5 0.10.6: MIT OR Apache-2.0
+md-5 0.11.0: MIT OR Apache-2.0
 memmap2 0.9.11: MIT OR Apache-2.0
 memoffset 0.9.1: MIT
 mio 1.2.3: MIT
@@ -671,9 +675,9 @@ primeorder 0.13.6: Apache-2.0 OR MIT
 proc-macro2 1.0.107: MIT OR Apache-2.0
 profiling 1.0.18: MIT OR Apache-2.0
     publishes no license file; by Philip Degarmo <aclysma@gmail.com> https://github.com/aclysma/profiling
-proton-crypto 0.14.1: LICENSE
-proton-rpgp 0.9.0: LICENSE
-proton-srp 0.8.4: LICENSE
+proton-crypto 0.15.2: MIT
+proton-rpgp 0.11.1: MIT
+proton-srp 0.9.0: MIT
 psl-types 2.0.11: MIT/Apache-2.0
 publicsuffix 2.3.0: MIT/Apache-2.0
 pxfm 0.1.30: BSD-3-Clause OR Apache-2.0
@@ -683,7 +687,7 @@ quinn-proto 0.11.18: MIT OR Apache-2.0
 quinn-udp 0.5.15: MIT OR Apache-2.0
 quote 1.0.47: MIT OR Apache-2.0
 radium 0.7.0: MIT
-rand 0.10.2: MIT OR Apache-2.0
+rand 0.10.4: MIT OR Apache-2.0
 rand 0.8.8: MIT OR Apache-2.0
 rand_chacha 0.3.1: MIT OR Apache-2.0
 rand_core 0.10.1: MIT OR Apache-2.0
@@ -739,7 +743,7 @@ serdect 0.3.0: Apache-2.0 OR MIT
 sha1 0.10.7: MIT OR Apache-2.0
 sha1-checked 0.10.0: MIT OR Apache-2.0
 sha2 0.10.9: MIT OR Apache-2.0
-sha2 0.11.0: MIT OR Apache-2.0
+sha2 0.11.3: MIT OR Apache-2.0
 sha3 0.10.9: MIT OR Apache-2.0
 sharded-slab 0.1.7: MIT
 signal-hook 0.3.18: Apache-2.0/MIT
@@ -2243,7 +2247,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: bcrypt 0.17.1 ---
+--- Published by: bcrypt 0.19.3 ---
 
 The MIT License (MIT)
 
@@ -2435,6 +2439,34 @@ DEALINGS IN THE SOFTWARE.
 --- Published by: block-buffer 0.12.1, block-padding 0.4.2 ---
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: blowfish 0.10.0 ---
+
+Copyright (c) 2016-2024 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3275,6 +3307,34 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+--- Published by: crypto-bigint 0.7.11 ---
+
+Copyright (c) 2021-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
 --- Published by: crypto-common 0.1.7, ripemd 0.1.3 ---
 
 Copyright (c) 2021 RustCrypto Developers
@@ -3330,6 +3390,16 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+--- Published by: crypto-primes 0.7.2 ---
+
+Copyright 2022-* Bogdan Opanchuk
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --- Published by: cssparser 0.37.0, dtoa-short 0.3.5 ---
 
@@ -3707,7 +3777,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
---- Published by: ctutils 0.4.5 ---
+--- Published by: ctutils 0.4.8 ---
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
 
@@ -6836,6 +6906,37 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+--- Published by: md-5 0.11.0, sha2 0.11.3 ---
+
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
 --- Published by: memmap2 0.9.11 ---
 
 Copyright (c) 2020 Yevhenii Reizner
@@ -8128,7 +8229,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: proton-crypto 0.14.1, proton-rpgp 0.9.0, proton-srp 0.8.4 ---
+--- Published by: proton-crypto 0.15.2, proton-rpgp 0.11.1, proton-srp 0.9.0 ---
 
 (The MIT License)
 
@@ -8256,7 +8357,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: rand 0.10.2, rand 0.8.8, rand_chacha 0.3.1, rand_core 0.6.4 ---
+--- Published by: rand 0.10.4, rand 0.8.8, rand_chacha 0.3.1, rand_core 0.6.4 ---
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -9616,37 +9717,6 @@ SOFTWARE.
 --- Published by: sha1-checked 0.10.0 ---
 
 Copyright (c) 2024 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
---- Published by: sha2 0.11.0 ---
-
-Copyright (c) 2016-2026 The RustCrypto Project Developers
-Copyright (c) 2016 Artyom Pavlov
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2006-2009 Graydon Hoare
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
