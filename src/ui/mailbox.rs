@@ -42,11 +42,17 @@ pub(super) enum CompactView {
     Reader,
 }
 
+/// Where egui keeps the state of a panel of the window's root `Ui`: under
+/// that `Ui`'s id, salted with the panel's name.
+pub(super) fn panel_id(name: &str) -> egui::Id {
+    egui::ViewportId::ROOT.root_ui_id().with(name)
+}
+
 pub(super) fn reset_panel_sizes(context: &egui::Context) {
     // egui's remembered widths take precedence over each panel's default_size.
     context.data_mut(|data| {
-        for id in [SIDEBAR_PANEL_ID, CONVERSATION_PANEL_ID] {
-            data.remove::<egui::containers::panel::PanelState>(egui::Id::new(id));
+        for name in [SIDEBAR_PANEL_ID, CONVERSATION_PANEL_ID] {
+            data.remove::<egui::containers::panel::PanelState>(panel_id(name));
         }
     });
 }
@@ -465,7 +471,7 @@ fn sidebar(
     messages: &mut Vec<Message>,
 ) -> egui::scroll_area::ScrollAreaOutput<()> {
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-folder-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-folder-content")),
         |ui| {
             let available = ui.available_rect_before_wrap();
             let account = egui::Panel::bottom("sidebar-account-actions")
@@ -479,7 +485,7 @@ fn sidebar(
             // but only while the height is new: a block too tall to fit at
             // all would otherwise ask for every frame.
             let height = account.response.rect.height();
-            let measured = ui.id().with("sidebar-account-height");
+            let measured = ui.scope_id().with("sidebar-account-height");
             let remeasured = ui.ctx().data_mut(|data| {
                 let changed = data.get_temp::<f32>(measured) != Some(height);
                 data.insert_temp(measured, height);
@@ -677,7 +683,7 @@ fn accounts_menu(
     messages: &mut Vec<Message>,
 ) -> egui::Response {
     let chevron = egui::Atom::custom(
-        egui::Id::new(ACCOUNT_CHEVRON_ATOM_ID),
+        egui::IdSalt::new(ACCOUNT_CHEVRON_ATOM_ID),
         egui::Vec2::splat(ACCOUNT_CHEVRON_SIZE),
     );
     let button = egui::Button::new((label, chevron))
@@ -781,7 +787,7 @@ const ACCOUNT_CHEVRON_ATOM_ID: &str = "account-chevron";
 /// The room the accounts menu's chevron takes after the address.
 const ACCOUNT_CHEVRON_SIZE: f32 = 12.0;
 
-fn new_message_button(ui: &mut egui::Ui) -> egui::AtomLayoutResponse {
+fn new_message_button(ui: &mut egui::Ui) -> egui::WidgetAtomResponse {
     let width = ui.available_width();
     ui.scope(|ui| {
         widgets::primary_visuals(ui);
@@ -790,7 +796,7 @@ fn new_message_button(ui: &mut egui::Ui) -> egui::AtomLayoutResponse {
             egui::RichText::new("New message")
                 .size(theme::text_size(ui, theme::BODY_SIZE))
                 .color(theme::ON_ACCENT)
-                .atom_id(egui::Id::new(NEW_MESSAGE_LABEL_ID)),
+                .atom_id(egui::IdSalt::new(NEW_MESSAGE_LABEL_ID)),
             egui::Atom::grow(),
         ))
         .min_size(egui::vec2(width, theme::text_size(ui, NEW_MESSAGE_HEIGHT)))
@@ -837,7 +843,7 @@ fn place_button(
     unread: Option<u32>,
     selected: bool,
 ) -> egui::Response {
-    let text = place_text(ui, name, selected).atom_id(egui::Id::new(FOLDER_NAME_ATOM_ID));
+    let text = place_text(ui, name, selected).atom_id(egui::IdSalt::new(FOLDER_NAME_ATOM_ID));
     let mut button = egui::Button::new((theme::icon_atom(), text))
         .gap(ui.spacing().icon_spacing + 3.0)
         .wrap_mode(egui::TextWrapMode::Truncate)
@@ -862,7 +868,7 @@ fn place_button(
     theme::paint_atom_icon(ui, &layout, icon, icon_color);
     if selected
         && super::fonts::single_weight(ui.ctx())
-        && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID))
+        && let Some(rect) = layout.rect(egui::IdSalt::new(FOLDER_NAME_ATOM_ID))
     {
         // The bundled font has one weight. A second pass one physical pixel
         // to the right reads as bold at every display density; the system's
@@ -885,7 +891,7 @@ fn place_button(
             || name.to_owned(),
             |count| format!("{name}, {count} unread"),
         );
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
     });
     response
 }
@@ -893,7 +899,7 @@ fn place_button(
 /// Lays out a place of the sidebar. egui's grey hover is brighter than the
 /// soft violet of the selection; a place under the pointer gets a quieter
 /// tint of it.
-fn place_layout(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::AtomLayoutResponse {
+fn place_layout(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::WidgetAtomResponse {
     ui.scope(|ui| {
         let colors = theme::colors(ui);
         let widgets = &mut ui.visuals_mut().widgets;
@@ -938,8 +944,7 @@ fn back_to_mail_button(ui: &mut egui::Ui) -> egui::Response {
     let color = ui.style().interact(&layout.response).fg_stroke.color;
     theme::paint_atom_icon(ui, &layout, theme::Icon::Back, color);
     let response = layout.response;
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Back to mail"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back to mail"));
     response
 }
 
@@ -1164,8 +1169,7 @@ fn rail_button(
             theme::ACCENT,
         );
     }
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
     response.on_hover_text(name)
 }
 
@@ -1184,8 +1188,7 @@ fn rail_new_message(ui: &mut egui::Ui) -> egui::Response {
         .inner;
     theme::paint_atom_icon(ui, &layout, theme::Icon::Compose, theme::ON_ACCENT);
     let response = layout.response;
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New message"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New message"));
     response.on_hover_text("New message")
 }
 
@@ -1343,7 +1346,7 @@ fn conversation_pane(
         ));
         let response = ui.add(
             widgets::text_field(ui, &mut query)
-                .id(egui::Id::new(SEARCH_FIELD))
+                .id(egui::Id::unique(SEARCH_FIELD))
                 .hint_text("Search mail…")
                 .frame(frame)
                 .desired_width(f32::INFINITY),
@@ -1652,7 +1655,7 @@ fn bottom_notice(
             return;
         }
     };
-    let id = egui::Id::new("bottom-notice");
+    let id = egui::Id::unique("bottom-notice");
     let now = context.input(|input| input.time);
     // The notice is where it was laid out last frame.
     let pointer = match (
@@ -1829,6 +1832,8 @@ const LABEL_DOT_RADIUS: f32 = 3.5;
 const LABEL_DOT_GAP: f32 = 3.0;
 /// How far the paperclip reaches either side of its middle.
 const CLIP_HALF_WIDTH: f32 = 2.5;
+/// The side of the star that marks a starred conversation in its row.
+const STAR_SIDE: f32 = 10.0;
 /// The room between the marks at the end of a subject line, and before them.
 const MARK_GAP: f32 = 6.0;
 /// The width of the search field's outline, inside its padding.
@@ -1959,7 +1964,7 @@ fn conversation_list(
     let total = visible_count + usize::from(ends_with_load_more(mailbox));
 
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-list-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-list-content")),
         |ui| {
             // Read by `show_rows` to work out where each row goes, so it is set
             // on this `Ui` and not inside the closure.
@@ -1992,6 +1997,10 @@ fn conversation_list(
                     scroll = scroll.vertical_scroll_offset(0.0);
                 } else if let Some(offset) = saved.offset_after_update(mailbox, scroll_id) {
                     scroll = scroll.vertical_scroll_offset(offset);
+                    // egui springs an offset back toward the end the list had a
+                    // frame ago, and the rows that came in may have moved it:
+                    // this frame takes the offset as given.
+                    ui.spacing_mut().scroll.kinetic.rubber_band = false;
                 }
             }
 
@@ -2012,7 +2021,7 @@ fn conversation_list(
             state.conversation_scroll = Some(ConversationScroll::capture(
                 mailbox,
                 output.id,
-                output.state.offset.y,
+                output.state.unclamped_offset().y,
                 row_pitch(scale),
                 state.conversation_scroll.as_ref(),
             ));
@@ -2291,18 +2300,29 @@ fn conversation_row(
         theme::colors(ui).muted,
     );
 
-    let mut facts = Vec::new();
+    let mut facts = String::new();
     if conversation.message_count > 1 {
-        facts.push(conversation.message_count.to_string());
+        facts = conversation.message_count.to_string();
     }
+    let mut facts_right = lines.meta_right;
     if conversation.starred {
-        facts.push(theme::STAR.to_owned());
+        let star = egui::Rect::from_center_size(
+            egui::pos2(lines.meta_right - STAR_SIDE * scale / 2.0, lines.subject_y),
+            egui::Vec2::splat(STAR_SIDE * scale),
+        );
+        egui::Image::new(theme::Icon::StarFill.source())
+            .tint(theme::colors(ui).muted)
+            .paint_at(ui, star);
+        facts_right = star.left();
+        if !facts.is_empty() {
+            facts = format!("{facts} {} ", theme::DOT);
+        }
     }
     let facts_left = painter
         .text(
-            egui::pos2(lines.meta_right, lines.subject_y),
+            egui::pos2(facts_right, lines.subject_y),
             Align2::RIGHT_CENTER,
-            facts.join(&format!(" {} ", theme::DOT)),
+            facts,
             meta_font,
             theme::colors(ui).muted,
         )
@@ -2338,7 +2358,7 @@ fn conversation_row(
     let label_names: Vec<&str> = marks.iter().map(|label| label.name).collect();
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             true,
             selected,
             row_description(conversation, correspondents, subject, &time, &label_names),
@@ -2403,11 +2423,7 @@ fn conversation_skeleton(ui: &mut egui::Ui) {
         })
         .response;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::ProgressIndicator,
-            true,
-            "Loading conversations",
-        )
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Loading conversations")
     });
 }
 
@@ -2472,7 +2488,7 @@ fn load_more(ui: &mut egui::Ui, mailbox: &Mailbox, messages: &mut Vec<Message>) 
         let response = skeleton_conversation_row(ui, 0, fill);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::ProgressIndicator,
+                egui::Role::ProgressIndicator,
                 true,
                 "Loading more conversations",
             )
@@ -2546,7 +2562,7 @@ const SEARCH_FIELD: &str = "mail-search";
 /// searched for, so that it reaches no session after the one that closed.
 pub(super) fn forget_search(context: &egui::Context) {
     context.data_mut(|data| {
-        data.remove::<egui::text_edit::TextEditState>(egui::Id::new(SEARCH_FIELD));
+        data.remove::<egui::text_edit::TextEditState>(egui::Id::unique(SEARCH_FIELD));
     });
 }
 

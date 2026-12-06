@@ -12,6 +12,7 @@ fn bundled_ui_icons_render_and_can_be_tinted() {
         Icon::Drafts,
         Icon::Sent,
         Icon::Star,
+        Icon::StarFill,
         Icon::Archive,
         Icon::Spam,
         Icon::Trash,
@@ -46,11 +47,11 @@ fn bundled_ui_icons_render_and_can_be_tinted() {
         };
         let image = egui_extras::image::load_svg_bytes(bytes.as_ref(), &Default::default())
             .expect("bundled icon must render");
-        assert_eq!(image.size, [16, 16], "{icon:?}");
+        assert_eq!(image.resolution(), [16, 16], "{icon:?}");
         // White at whatever coverage: the colors are premultiplied, and the
         // one-pixel stroke of an arrow covers no pixel whole at this size.
         assert!(
-            image.pixels.iter().any(|pixel| {
+            image.pixels().iter().any(|pixel| {
                 pixel.a() > 0
                     && pixel.r() == pixel.a()
                     && pixel.g() == pixel.a()
@@ -277,7 +278,7 @@ fn every_mark_the_interface_draws_has_a_glyph() {
         .drop_without_applying_deltas();
     let font = egui::FontId::proportional(14.0);
     // The parser's list bullet must be available too.
-    for mark in [STAR, DOT, "•"] {
+    for mark in [DOT, "•"] {
         assert!(
             context.fonts_mut(|fonts| fonts.has_glyphs(&font, mark)),
             "{mark:?} has no glyph and would be drawn as the replacement box"

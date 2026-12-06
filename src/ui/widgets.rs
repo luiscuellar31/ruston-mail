@@ -3,7 +3,7 @@
 //! colours, sizes and icons are the theme's.
 
 use eframe::egui::{
-    self, Atom, Color32, CornerRadius, Id, Response, Stroke, Widget, WidgetInfo, WidgetType,
+    self, Atom, Color32, CornerRadius, Id, IdSalt, Response, Role, Stroke, Widget, WidgetInfo,
 };
 
 use super::theme::{
@@ -56,9 +56,9 @@ impl Widget for IconButton<'_> {
         let response = layout.response;
         response.widget_info(|| match self.selected {
             Some(selected) => {
-                WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), selected, self.label)
+                WidgetInfo::selected(Role::Button, ui.is_enabled(), selected, self.label)
             }
-            None => WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), self.label),
+            None => WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label),
         });
         response.on_hover_text(self.label)
     }
@@ -161,10 +161,8 @@ pub fn segmented(ui: &mut egui::Ui, segments: &[Segment<'_>]) -> Vec<Response> {
             egui::Rect::from_center_size(part.center(), egui::Vec2::splat(ICON_SIZE)),
         );
         response.widget_info(|| match segment.selected {
-            Some(selected) => {
-                WidgetInfo::selected(WidgetType::Button, enabled, selected, segment.label)
-            }
-            None => WidgetInfo::labeled(WidgetType::Button, enabled, segment.label),
+            Some(selected) => WidgetInfo::selected(Role::Button, enabled, selected, segment.label),
+            None => WidgetInfo::labeled(Role::Button, enabled, segment.label),
         });
         responses.push(response.on_hover_text(segment.label));
     }
@@ -228,11 +226,11 @@ impl Widget for Checkbox<'_> {
         let size = ui.spacing().icon_width;
         let height = ui.spacing().interact_size.y.max(size);
         atoms.push_left(Atom::custom(
-            Id::new(CHECKBOX_ATOM_ID),
+            IdSalt::new(CHECKBOX_ATOM_ID),
             egui::vec2(size, height),
         ));
         let text = atoms.text().map(String::from);
-        let mut prepared = egui::AtomLayout::new(atoms)
+        let mut prepared = egui::WidgetAtom::new(atoms)
             .sense(egui::Sense::click())
             .min_size(egui::Vec2::splat(height))
             .allocate(ui);
@@ -242,7 +240,7 @@ impl Widget for Checkbox<'_> {
         }
         prepared.response.widget_info(|| {
             WidgetInfo::selected(
-                WidgetType::Checkbox,
+                Role::CheckBox,
                 ui.is_enabled(),
                 *checked,
                 text.as_deref().unwrap_or(""),
@@ -254,7 +252,7 @@ impl Widget for Checkbox<'_> {
 
         prepared.fallback_text_color = ui.style().interact(&prepared.response).text_color();
         let laid_out = prepared.paint(ui);
-        if let Some(rect) = laid_out.rect(Id::new(CHECKBOX_ATOM_ID)) {
+        if let Some(rect) = laid_out.rect(IdSalt::new(CHECKBOX_ATOM_ID)) {
             let square = egui::Rect::from_center_size(
                 egui::pos2(rect.left() + size / 2.0, rect.center().y),
                 egui::Vec2::splat(size),
@@ -470,7 +468,7 @@ pub fn confirmation_with<T: Clone>(
     let mut decision = None;
     let width = (context.content_rect().width() - 48.0).clamp(0.0, 440.0);
     let frame = egui::Frame::popup(&context.style_of(context.theme())).inner_margin(20);
-    let modal = egui::Modal::new(Id::new(id))
+    let modal = egui::Modal::new(Id::unique(id))
         .frame(frame)
         .show(context, |ui| {
             ui.set_width(width);

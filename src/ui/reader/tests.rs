@@ -3749,6 +3749,7 @@ fn wheel(down: f32) -> Vec<egui::Event> {
             delta: egui::vec2(0.0, -5.0 * down.signum()),
             phase: egui::TouchPhase::Move,
             modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
         })
         .collect()
 }

@@ -144,10 +144,12 @@ def notices():
         text_of(ROOT / "assets" / "icons" / "bootstrap" / "LICENSE"),
         section("Fonts"),
         f"egui's default fonts, from {fonts['name']} {fonts['version']}: Hack, Ubuntu\n"
-        "Light, Noto Emoji and the emoji icon font.\n",
+        "Light and egui's icons, five glyphs of the emoji icon font.\n",
     ]
     for path in sorted(font_folder.glob("*.txt")):
-        out.append(f"--- {path.name} ---\n\n{text_of(path)}")
+        # OFL.txt is Noto Emoji's, which the binaries leave out.
+        if path.name != "OFL.txt":
+            out.append(f"--- {path.name} ---\n\n{text_of(path)}")
 
     # Each text once, after the list, with the crates that publish it.
     texts = {}

@@ -98,9 +98,7 @@ unfolds it. Ruston Mail remembers the choice, and
 column always shows the whole sidebar.
 While the desktop has focus, it checks for new mail about once a minute. While
 open without focus, it checks about every three minutes, including minimized
-windows. On Linux under Wayland, a window that is minimized or hidden checks
-nothing, and announces no new mail, until it shows again; it then checks at
-once. Returning after at least 30 seconds can trigger an earlier check,
+windows. Returning after at least 30 seconds can trigger an earlier check,
 unless one just succeeded or a failure is still backing off. Busy operations
 delay automatic checks; failed folder refreshes increase the wait to at most five minutes.
 Closing the app or signing out stops these checks. The demo does not poll Proton.
@@ -663,7 +661,8 @@ tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
 sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
 load in the background after the window opens, so text in other scripts can
-show placeholder boxes for a moment at startup.
+show placeholder boxes for a moment at startup. What none of those has, emoji
+included, comes from whichever font the system has for it, emoji in color.
 Coverage depends on local fonts; there are no font downloads. This expands
 glyph coverage but does not provide complete bidirectional/RTL text layout.
 

@@ -98,7 +98,7 @@ pub(super) fn show_dragged(context: &egui::Context) {
     } else {
         format!("Move {} conversations", dragged.count)
     };
-    egui::Area::new(egui::Id::new("dragged-conversations"))
+    egui::Area::new(egui::Id::unique("dragged-conversations"))
         .order(egui::Order::Tooltip)
         .fixed_pos(pointer + egui::vec2(14.0, 14.0))
         .interactable(false)
