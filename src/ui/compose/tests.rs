@@ -156,7 +156,9 @@ fn an_attachment_shows_its_size_once_read_away_from_the_interface() {
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Text(text) if text.galley.text().starts_with('📎') => {
+                egui::epaint::Shape::Text(text)
+                    if text.galley.text().starts_with("ruston-attachment-size") =>
+                {
                     Some(text.galley.text().to_owned())
                 }
                 _ => None,
@@ -814,8 +816,8 @@ fn a_forward_lists_the_files_it_carries_and_each_can_be_left_out() {
 
     let (shapes, _) = frame(&app, Vec::new());
     crate::ui::test_support::text_rect(&shapes, "Forwarded with it");
-    crate::ui::test_support::text_rect(&shapes, "📎 invoice.pdf (2.0 KB)");
-    crate::ui::test_support::text_rect(&shapes, "📎 receipt.png (2.0 KB)");
+    crate::ui::test_support::text_rect(&shapes, "invoice.pdf (2.0 KB)");
+    crate::ui::test_support::text_rect(&shapes, "receipt.png (2.0 KB)");
     // The first Remove is the invoice's.
     let remove = crate::ui::test_support::text_rect(&shapes, "Remove").center();
     let (_, asked) = frame(
@@ -842,7 +844,5 @@ fn a_forward_lists_the_files_it_carries_and_each_can_be_left_out() {
         .collect();
     assert_eq!(left, ["receipt.png"]);
     let (shapes, _) = frame(&app, Vec::new());
-    assert!(
-        crate::ui::test_support::visible_text_rect(&shapes, "📎 invoice.pdf (2.0 KB)").is_none()
-    );
+    assert!(crate::ui::test_support::visible_text_rect(&shapes, "invoice.pdf (2.0 KB)").is_none());
 }

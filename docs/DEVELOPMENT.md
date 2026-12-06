@@ -99,6 +99,9 @@ workflow, when dependencies or `deny.toml` change and weekly, so an advisory
 published meanwhile does not fail an unrelated pull request. After changing a
 dependency, run `python3 packaging/third-party-licenses.py` to bring
 `THIRD_PARTY_NOTICES.txt` up to date: a CI job fails while it lags behind.
+proton-crypto, proton-rpgp and proton-srp come from Proton's own registry,
+which `.cargo/config.toml` names and `deny.toml` allows beside crates.io; a
+build needs to reach both.
 
 Linux also validates the desktop entry with `desktop-file-validate` and its
 AppStream metadata with `appstreamcli validate`. Windows builds `ruston.exe`

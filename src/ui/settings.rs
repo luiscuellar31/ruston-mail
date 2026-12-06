@@ -633,7 +633,7 @@ fn about(
             "Built with Rust, egui, and proton-crypto. Not affiliated with Proton.",
         );
         ui.add(
-            egui::AtomLayout::new((
+            egui::WidgetAtom::new((
                 egui::RichText::new("Made with").color(theme::colors(ui).muted),
                 egui::Image::new(egui::include_image!(
                     "../../assets/icons/bootstrap/heart.svg"

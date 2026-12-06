@@ -372,9 +372,7 @@ fn attachment_list(
             .map(|bytes| format!(" ({})", reader::size_label(bytes)))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("📎 {name}{size}")).color(ui.visuals().text_color()),
-            );
+            file_label(ui, format!("{name}{size}"));
             if ui
                 .add_enabled(!leaving, widgets::compact_button(ui, "Remove"))
                 .clicked()
@@ -383,6 +381,16 @@ fn attachment_list(
             }
         });
     }
+}
+
+/// A file's line: a paperclip, painted as the reader's, then its name and
+/// size.
+fn file_label(ui: &mut egui::Ui, text: String) {
+    let color = ui.visuals().text_color();
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let (clip, _) = ui.allocate_exact_size(egui::vec2(6.0, height), egui::Sense::hover());
+    theme::paint_clip(ui.painter(), clip.center(), color);
+    ui.label(egui::RichText::new(text).color(color));
 }
 
 /// The original's files that go with a forward, each of which can be left
@@ -396,13 +404,9 @@ fn forwarded_list(
     detail(ui, "Forwarded with it");
     for file in compose.forwarded() {
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!(
-                    "📎 {} ({})",
-                    file.name,
-                    reader::size_label(file.size)
-                ))
-                .color(ui.visuals().text_color()),
+            file_label(
+                ui,
+                format!("{} ({})", file.name, reader::size_label(file.size)),
             );
             if ui
                 .add_enabled(!leaving, widgets::compact_button(ui, "Remove"))
@@ -454,7 +458,7 @@ fn body_editor(ui: &mut egui::Ui, compose: &Compose, leaving: bool, messages: &m
 /// as for a reply that opened addressed. Asked before the fields are made, so
 /// they take it on this pass.
 fn focus_new_draft(ui: &egui::Ui, compose: &Compose) {
-    let shown = egui::Id::new("compose-focused-draft");
+    let shown = egui::Id::unique("compose-focused-draft");
     let draft = compose.id();
     if ui.data(|data| data.get_temp::<ComposeId>(shown)) == Some(draft) {
         return;
@@ -584,7 +588,7 @@ const FIELDS: [ComposeField; 5] = [
 /// and must never reach into another draft or account. An editor is known by
 /// its field, never by the label it shows.
 fn field_id(field: ComposeField, draft: ComposeId) -> egui::Id {
-    egui::Id::new(("compose", field, draft))
+    egui::Id::unique(("compose", field, draft))
 }
 
 fn body_id(draft: ComposeId) -> egui::Id {

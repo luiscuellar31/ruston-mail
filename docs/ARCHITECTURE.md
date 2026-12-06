@@ -597,10 +597,13 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   alternatives).
   Installed language fonts are appended to both families; the monospace
   primary and all existing sizes remain unchanged. Missing/invalid fonts are
-  skipped. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;
+  skipped. A character none of them has, emoji included, egui finds among
+  the system's fonts through eframe's `system_fonts`, and draws color glyphs
+  in color. egui's bundled fonts carry no emoji or symbols, so the star and
+  the paperclip the interface draws are an icon and a painted wire, not text. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;
   at most 32 collection faces are examined for a normal, regular-weight face.
-  Accepted bytes are cached for the process lifetime as borrowed font data,
-  avoiding egui 0.36's copies of owned data per context/scale. Linux Fontconfig
+  Accepted bytes are cached for the process lifetime, and egui shares them
+  with each context and scale instead of copying them. Linux Fontconfig
   discovery has a one-second timeout and bounded output. Installed fonts load
   on a background thread, once per process, so reading them (about 23 MB on
   macOS) never delays the first window: the bundled fonts apply at once, and
@@ -666,7 +669,7 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   the draft is in, so the form under the question does not move. Why a send
   failed shows right under Send's row; what still stops a send shows under
   the fields it is about.
-  eframe 0.36 connects AccessKit only to the main window, so screen readers
+  eframe 0.38 connects AccessKit only to the main window, so screen readers
   find nothing in the composer's own window; Settings says so beside the
   placement, whose default is the reading pane.
 - With a mailbox open, [`ui/mailbox.rs`](../src/ui/mailbox.rs) replaces the
@@ -875,10 +878,9 @@ reader's selectable text goes through `selectable_label`, which draws it as
 egui's `Label` does but, out of sight while text is selected, still hands it
 to egui's `LabelSelectionState` clipped to nothing: it keeps the end of the
 selection it holds and its part of a copy, paints nothing, and never takes
-the dragged end. While that text is dragged, `text_selection_scroll` scrolls
-the reader by the wheel, which egui's scroll areas refuse during any drag,
-and toward a pointer held at or past its top or bottom edge, moving the
-offset as egui's own wheel does, so the next frame shows it.
+the dragged end. While that text is dragged, the wheel scrolls the reader as
+egui's scroll areas do during a drag, and `text_selection_scroll` scrolls it
+toward a pointer held at or past its top or bottom edge.
 
 The adapter maps the entire core `FullMessage` into `MailMessage`, preserving
 the body's `Verdict` through both conversation and individual message reads.

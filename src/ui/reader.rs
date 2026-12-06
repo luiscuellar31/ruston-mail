@@ -242,7 +242,7 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
     // Keep scrolling and message expansion attached to the reader when its
     // parent changes between a side-by-side layout and a compact central pane.
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-reader-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-reader-content")),
         |ui| {
             ui.spacing_mut().scroll = theme::panel_scroll_style();
             let mut scroll = egui::ScrollArea::vertical()
@@ -251,7 +251,7 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
             if std::mem::take(&mut state.scroll_reader_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            let shown = scroll.show(ui, |ui| {
+            scroll.show(ui, |ui| {
                 let (gap, width) = reading_column_place(ui.available_width());
                 ui.horizontal_top(|ui| {
                     ui.add_space(gap);
@@ -260,16 +260,15 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
                         content(ui);
                     });
                 });
-                text_selection_scroll(ui)
+                let down = text_selection_scroll(ui);
+                if down != 0.0 {
+                    ui.scroll_with_delta_animation(
+                        egui::vec2(0.0, -down),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                    ui.ctx().request_repaint();
+                }
             });
-            // Moved as egui's own wheel moves it, so the next frame shows it.
-            if shown.inner != 0.0 {
-                let mut scrolled = shown.state;
-                let most = (shown.content_size.y - shown.inner_rect.height()).max(0.0);
-                scrolled.offset.y = (scrolled.offset.y + shown.inner).clamp(0.0, most);
-                scrolled.store(ui.ctx(), shown.id);
-                ui.ctx().request_repaint();
-            }
         },
     );
 }
@@ -284,12 +283,12 @@ const SELECTION_SCROLL_MOST: f32 = 3000.0;
 
 /// What marks, for a frame, that text of the reader is being selected.
 fn text_drag_id() -> egui::Id {
-    egui::Id::new("reader-text-drag")
+    egui::Id::unique("reader-text-drag")
 }
 
-/// How far down to scroll the reader while its text is being selected: the
-/// wheel's turn, which egui's scroll areas refuse during any drag, and a
-/// pointer held at or past its top or bottom edge, as text views scroll.
+/// How far down to scroll the reader while its text is being selected, for
+/// a pointer held at or past its top or bottom edge, as text views scroll.
+/// The wheel's turn is egui's own, during a drag too.
 fn text_selection_scroll(ui: &egui::Ui) -> f32 {
     let selecting = ui
         .data_mut(|data| data.remove_temp::<bool>(text_drag_id()))
@@ -297,18 +296,14 @@ fn text_selection_scroll(ui: &egui::Ui) -> f32 {
     if !selecting {
         return 0.0;
     }
-    let mut down = -ui.input(|input| input.smooth_scroll_delta.y);
-    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
-        let view = ui.clip_rect();
-        let past = (pointer.y - (view.bottom() - SELECTION_SCROLL_EDGE)).max(0.0)
-            - (view.top() + SELECTION_SCROLL_EDGE - pointer.y).max(0.0);
-        if past != 0.0 {
-            let speed =
-                (past * SELECTION_SCROLL_RATE).clamp(-SELECTION_SCROLL_MOST, SELECTION_SCROLL_MOST);
-            down += speed * ui.input(|input| input.stable_dt).min(0.1);
-        }
-    }
-    down
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return 0.0;
+    };
+    let view = ui.clip_rect();
+    let past = (pointer.y - (view.bottom() - SELECTION_SCROLL_EDGE)).max(0.0)
+        - (view.top() + SELECTION_SCROLL_EDGE - pointer.y).max(0.0);
+    let speed = (past * SELECTION_SCROLL_RATE).clamp(-SELECTION_SCROLL_MOST, SELECTION_SCROLL_MOST);
+    speed * ui.input(|input| input.stable_dt).min(0.1)
 }
 
 /// Text of the reader that can be selected, drawn as `egui::Label` draws
@@ -318,7 +313,7 @@ fn text_selection_scroll(ui: &egui::Ui) -> f32 {
 fn selectable_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
     let (position, galley, response) = label.selectable(true).layout_in_ui(ui);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+        egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text())
     });
     if response.dragged() {
         ui.data_mut(|data| data.insert_temp(text_drag_id(), true));
@@ -403,11 +398,7 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
         })
         .response;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::ProgressIndicator,
-            true,
-            "Loading conversation",
-        )
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Loading conversation")
     });
 }
 
@@ -1191,15 +1182,15 @@ fn icon_submenu(
             ui.style_mut().visuals.widgets.inactive = ui.style().visuals.widgets.open;
         }
         let layout = egui::Button::new((theme::icon_atom(), label))
-            .right_text(SubMenuButton::RIGHT_ARROW)
+            .right_text(SubMenuButton::arrow_atom(None))
             .atom_ui(ui);
         let color = ui.style().interact(&layout.response).fg_stroke.color;
         theme::paint_atom_icon(ui, &layout, icon, color);
         ui.style_mut().visuals.widgets.inactive = resting;
         // Named by its words alone, not by the arrow drawn after them.
-        layout.response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-        });
+        layout
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         SubMenu::new().show(ui, &layout.response, content);
     });
 }
@@ -1443,7 +1434,7 @@ fn message_header(
     let identity = sender_identity(message, line);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::CollapsingHeader,
+            egui::Role::DisclosureTriangle,
             true,
             format!("{identity}, {status}"),
         )
@@ -2305,7 +2296,7 @@ fn block(
                 // A picture the message carries, no wider than the pane.
                 Found::Picture(attachment, picture) => {
                     let texture = texture(ui, pictures.message_id, attachment, picture);
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let width = size.x.min(ui.available_width());
                     let shown = ui.add(
                         egui::Image::new(&texture)

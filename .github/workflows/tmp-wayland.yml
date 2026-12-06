@@ -1,0 +1,58 @@
+name: Temporary Wayland check
+
+on:
+  push:
+    branches: ["tmp/egui-038-check"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  wayland:
+    name: Wayland (temporary)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            weston dbus libegl1 libgl1 libgl1-mesa-dri libgles2 \
+            libxkbcommon0 libwayland-client0 libwayland-egl1 libwayland-cursor0 \
+            fontconfig fonts-cantarell fonts-dejavu-core fonts-noto-color-emoji
+
+      - name: Build as it is
+        run: |
+          mkdir -p "$RUNNER_TEMP/builds"
+          cargo build --locked --release -p ruston-mail
+          cp target/release/ruston "$RUNNER_TEMP/builds/ruston-base"
+
+      - name: Build the D29 probe
+        run: |
+          python3 tmp-ci/d29-patch.py src/ui/mod.rs
+          cargo build --locked --release -p ruston-mail
+          cp target/release/ruston "$RUNNER_TEMP/builds/ruston-d29"
+
+      - name: Run under Wayland
+        run: dbus-run-session -- bash tmp-ci/wayland-check.sh "$RUNNER_TEMP/builds" "$RUNNER_TEMP/results"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: wayland-results
+          path: ${{ runner.temp }}/results
+          retention-days: 1

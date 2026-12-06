@@ -1261,7 +1261,7 @@ fn escape_closes_an_open_menu_and_nothing_behind_it() {
             .map(str::to_owned)
     };
 
-    egui::Popup::open_id(&context, egui::Id::new("labels-menu"));
+    egui::Popup::open_id(&context, egui::Id::unique("labels-menu"));
     context
         .run_ui(escape(), |ui| desktop.keyboard_shortcuts(ui.ctx()))
         .drop_without_applying_deltas();
@@ -1432,7 +1432,7 @@ fn opening_a_saved_session_shows_the_columns_it_opens_into_and_waits_alike() {
             output.drop_without_applying_deltas();
         }
         let width_of = |id: &str| {
-            egui::containers::panel::PanelState::load(&context, egui::Id::new(id))
+            egui::containers::panel::PanelState::load(&context, mailbox::panel_id(id))
                 .map(|state| state.outer_rect.width())
         };
         (
@@ -1654,7 +1654,7 @@ fn reset_layout_handles_window_resize_and_rejection() {
     let mut desktop = DesktopApp::with_context(&context, true, settings);
     desktop.remember_window_size(&context);
 
-    let panel_ids = ["mailbox-sidebar", "conversation-list"].map(egui::Id::new);
+    let panel_ids = ["mailbox-sidebar", "conversation-list"].map(mailbox::panel_id);
     context.data_mut(|data| {
         for id in panel_ids {
             data.insert_persisted(

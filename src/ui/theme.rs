@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use crate::settings::Appearance;
 use eframe::egui::{
-    self, Atom, AtomLayoutResponse, Color32, CornerRadius, Id, Response, Stroke, WidgetInfo,
-    WidgetType,
+    self, Atom, Color32, CornerRadius, Id, IdSalt, Response, Role, Stroke, WidgetAtomResponse,
+    WidgetInfo,
 };
 
 pub const ACCENT: Color32 = Color32::from_rgb(109, 92, 245);
@@ -175,6 +175,8 @@ pub enum Icon {
     Drafts,
     Sent,
     Star,
+    /// The mark of a starred conversation in its row.
+    StarFill,
     Archive,
     Spam,
     Trash,
@@ -226,6 +228,7 @@ impl Icon {
             }
             Self::Sent => egui::include_image!("../../assets/icons/bootstrap/send.svg"),
             Self::Star => egui::include_image!("../../assets/icons/bootstrap/star.svg"),
+            Self::StarFill => egui::include_image!("../../assets/icons/bootstrap/star-fill.svg"),
             Self::Archive => egui::include_image!("../../assets/icons/bootstrap/archive.svg"),
             Self::Spam => {
                 egui::include_image!("../../assets/icons/bootstrap/exclamation-circle.svg")
@@ -285,11 +288,11 @@ impl Icon {
 }
 
 pub fn icon_atom() -> Atom<'static> {
-    Atom::custom(Id::new(ICON_ATOM_ID), egui::Vec2::splat(ICON_SIZE))
+    Atom::custom(IdSalt::new(ICON_ATOM_ID), egui::Vec2::splat(ICON_SIZE))
 }
 
-pub fn paint_atom_icon(ui: &egui::Ui, response: &AtomLayoutResponse, icon: Icon, color: Color32) {
-    if let Some(rect) = response.rect(Id::new(ICON_ATOM_ID))
+pub fn paint_atom_icon(ui: &egui::Ui, response: &WidgetAtomResponse, icon: Icon, color: Color32) {
+    if let Some(rect) = response.rect(IdSalt::new(ICON_ATOM_ID))
         && ui.is_rect_visible(rect)
     {
         egui::Image::new(icon.source())
@@ -298,10 +301,9 @@ pub fn paint_atom_icon(ui: &egui::Ui, response: &AtomLayoutResponse, icon: Icon,
     }
 }
 
-/// Text marks guaranteed by egui's bundled fonts.
-/// Missing marks such as the paperclip and chevron are painted instead.
-pub const STAR: &str = "★";
-/// Separates the facts at the end of a conversation row.
+/// Separates the facts at the end of a conversation row. A text mark, as
+/// egui's bundled fonts have it; the star, the paperclip and the chevrons,
+/// which they lack, are painted instead.
 pub const DOT: &str = "·";
 
 pub fn install(context: &egui::Context) {
@@ -343,7 +345,7 @@ pub fn install(context: &egui::Context) {
         style.interaction.selectable_labels = false;
         context.set_style_of(mode, style);
     }
-    context.data_mut(|data| data.remove::<f32>(Id::new(TEXT_SCALE)));
+    context.data_mut(|data| data.remove::<f32>(Id::unique(TEXT_SCALE)));
     context.set_theme(egui::Theme::Dark);
     // The zoom is a setting, which the app reapplies every pass; egui's own
     // keys would draw one frame at another scale and snap back.
@@ -363,7 +365,7 @@ const TEXT_SCALE: &str = "ruston-text-scale";
 /// at it too; every other length keeps its size, which only the zoom changes.
 pub fn text_scale(context: &egui::Context) -> f32 {
     context
-        .data(|data| data.get_temp::<f32>(Id::new(TEXT_SCALE)))
+        .data(|data| data.get_temp::<f32>(Id::unique(TEXT_SCALE)))
         .unwrap_or(1.0)
 }
 
@@ -380,7 +382,7 @@ pub fn set_text_scale(context: &egui::Context, scale: f32) {
         return;
     }
     context.all_styles_mut(|style| style.text_styles = text_styles(scale));
-    context.data_mut(|data| data.insert_temp(Id::new(TEXT_SCALE), scale));
+    context.data_mut(|data| data.insert_temp(Id::unique(TEXT_SCALE), scale));
 }
 
 /// egui's text styles at `scale`: its own sizes, but for small text, whose
@@ -592,7 +594,7 @@ pub fn skeleton_fill(ui: &egui::Ui) -> Color32 {
 pub fn spinner(ui: &mut egui::Ui) -> Response {
     let size = ui.style().spacing.interact_size.y;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    response.widget_info(|| WidgetInfo::new(WidgetType::ProgressIndicator));
+    response.widget_info(|| WidgetInfo::new(Role::ProgressIndicator));
     if ui.is_rect_visible(rect) {
         let colors = colors(ui);
         let ink = pulse(animation_time(ui), colors.skeleton_high, colors.muted);
@@ -737,7 +739,7 @@ pub fn titlebar_inset(ctx: &egui::Context) -> f32 {
 const DEFAULT_TITLEBAR_HEIGHT: f32 = 28.0;
 
 fn native_titlebar_height_id() -> egui::Id {
-    egui::Id::new("native-titlebar-height")
+    egui::Id::unique("native-titlebar-height")
 }
 
 /// Keeps the height the window reports for its traffic lights, in macOS

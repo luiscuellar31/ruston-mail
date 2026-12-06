@@ -35,8 +35,8 @@ THE SOFTWARE.
 Fonts
 =====
 
-egui's default fonts, from epaint_default_fonts 0.36.2: Hack, Ubuntu
-Light, Noto Emoji and the emoji icon font.
+egui's default fonts, from epaint_default_fonts 0.38.0: Hack, Ubuntu
+Light and egui's icons, five glyphs of the emoji icon font.
 
 --- Hack-Regular.txt ---
 
@@ -71,101 +71,6 @@ The Font Software may be sold as part of a larger software package but no copy o
 THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 
 Except as contained in this notice, the names of Gnome, the Gnome Foundation, and Bitstream Inc., shall not be used in advertising or otherwise to promote the sale, use or other dealings in this Font Software without prior written authorization from the Gnome Foundation or Bitstream Inc., respectively. For further information, contact: fonts at gnome dot org.
-
---- OFL.txt ---
-
-This Font Software is licensed under the SIL Open Font License,
-Version 1.1.
-
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font
-creation efforts of academic and linguistic communities, and to
-provide a free and open framework in which fonts may be shared and
-improved in partnership with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply to
-any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software
-components as distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to,
-deleting, or substituting -- in part or in whole -- any of the
-components of the Original Version, by changing formats or by porting
-the Font Software to a new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed,
-modify, redistribute, and sell modified and unmodified copies of the
-Font Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components, in
-Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the
-corresponding Copyright Holder. This restriction only applies to the
-primary font name as presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created using
-the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
 
 --- UFL.txt ---
 
@@ -266,6 +171,32 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
 DEALINGS IN THE FONT SOFTWARE.
 
+--- egui-icons.txt ---
+
+egui-icons.ttf
+
+A subset of emoji-icon-font.ttf (https://github.com/jslegers/emoji-icon-font),
+containing only the five glyphs that egui exposes as `egui::special_emojis`:
+
+    U+E618  the Android logo
+    U+E61F  the Windows logo
+    U+E624  the GitHub logo
+    U+E625  the word `git`
+    U+F8FF  the Apple logo
+
+No platform font has these, so egui bundles them even when the rest of
+emoji-icon-font.ttf is left out (the `monochrome_emoji_fonts` feature).
+
+Regenerate with:
+
+    pip install fonttools
+    python3 -m fontTools.subset emoji-icon-font.ttf \
+        --unicodes=E618,E61F,E624,E625,F8FF \
+        --no-hinting --desubroutinize \
+        --output-file=egui-icons.ttf
+
+The license is that of emoji-icon-font.ttf: see emoji-icon-font-mit-license.txt.
+
 --- emoji-icon-font-mit-license.txt ---
 
 MIT License
@@ -278,26 +209,22 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Rust crates (562)
+Rust crates (580)
 =================
 
-accesskit 0.24.1: MIT OR Apache-2.0
+accesskit 0.25.2: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_atspi_common 0.18.1: MIT OR Apache-2.0
+accesskit_atspi_common 0.21.2: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_consumer 0.35.0: MIT OR Apache-2.0
+accesskit_consumer 0.39.3: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_consumer 0.36.0: MIT OR Apache-2.0
+accesskit_macos 0.27.3: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_consumer 0.38.0: MIT OR Apache-2.0
+accesskit_unix 0.24.2: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_macos 0.26.3: MIT OR Apache-2.0
+accesskit_windows 0.35.3: MIT OR Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_unix 0.21.1: MIT OR Apache-2.0
-    publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_windows 0.32.1: MIT OR Apache-2.0
-    publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
-accesskit_winit 0.32.2: Apache-2.0
+accesskit_winit 0.34.3: Apache-2.0
     publishes no license file; by The AccessKit contributors https://github.com/AccessKit/accesskit
 aead 0.5.2: MIT OR Apache-2.0
 aes 0.8.4: MIT OR Apache-2.0
@@ -314,7 +241,7 @@ anstyle-query 1.1.5: MIT OR Apache-2.0
 anstyle-wincon 3.0.11: MIT OR Apache-2.0
 apple-native-keyring-store 1.0.2: MIT OR Apache-2.0
 approx 0.5.1: Apache-2.0
-arboard 3.6.1: MIT OR Apache-2.0
+arboard 3.7.0: MIT OR Apache-2.0
 argon2 0.5.3: MIT OR Apache-2.0
 arrayref 0.3.9: BSD-2-Clause
 arrayvec 0.7.8: MIT OR Apache-2.0
@@ -338,7 +265,7 @@ base16ct 0.2.0: Apache-2.0 OR MIT
 base64 0.22.1: MIT OR Apache-2.0
 base64 0.23.1: MIT OR Apache-2.0
 base64ct 1.8.3: Apache-2.0 OR MIT
-bcrypt 0.17.1: MIT
+bcrypt 0.19.3: MIT
 bit-set 0.10.0: Apache-2.0 OR MIT
 bit-vec 0.9.1: Apache-2.0 OR MIT
 bitfields 1.0.3: MIT
@@ -356,6 +283,7 @@ block2 0.5.1: MIT
 block2 0.6.2: MIT
     publishes no license file; by Mads Marquart <mads@marquart.dk> https://github.com/madsmtm/objc2
 blocking 1.7.0: Apache-2.0 OR MIT
+blowfish 0.10.0: MIT OR Apache-2.0
 blowfish 0.9.1: MIT OR Apache-2.0
 buffer-redux 1.1.0: MIT OR Apache-2.0
 bytes 1.12.1: MIT
@@ -407,11 +335,13 @@ crossbeam-utils 0.8.23: MIT OR Apache-2.0
 crossterm 0.29.0: MIT
 crossterm_winapi 0.9.1: MIT
 crypto-bigint 0.5.5: Apache-2.0 OR MIT
+crypto-bigint 0.7.11: Apache-2.0 OR MIT
 crypto-common 0.1.7: MIT OR Apache-2.0
 crypto-common 0.2.2: MIT OR Apache-2.0
+crypto-primes 0.7.2: Apache-2.0 OR MIT
 cssparser 0.37.0: MPL-2.0
 ctr 0.9.2: MIT OR Apache-2.0
-ctutils 0.4.5: Apache-2.0 OR MIT
+ctutils 0.4.8: Apache-2.0 OR MIT
 curve25519-dalek 4.1.3: BSD-3-Clause
 cx448 0.1.1: BSD-3-Clause
     publishes no license file; by its authors https://github.com/dignifiedquire/cx448
@@ -436,33 +366,35 @@ dtoa 1.0.11: MIT OR Apache-2.0
 dtoa-short 0.3.5: MPL-2.0
 eax 0.5.0: Apache-2.0 OR MIT
 ecdsa 0.16.9: Apache-2.0 OR MIT
-ecolor 0.36.2: MIT OR Apache-2.0
+ecolor 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com>, Andreas Reich <reichandreas@gmx.de> https://github.com/emilk/egui
 ed25519 2.2.3: Apache-2.0 OR MIT
 ed25519-dalek 2.2.0: BSD-3-Clause
-eframe 0.36.2: MIT OR Apache-2.0
+eframe 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/eframe
-egui 0.36.2: MIT OR Apache-2.0
+egui 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui
-egui-wgpu 0.36.2: MIT OR Apache-2.0
+egui-wgpu 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Nils Hasenbanck <nils@hasenbanck.de>, embotech <opensource@embotech.com>, Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui-wgpu
-egui-winit 0.36.2: MIT OR Apache-2.0
+egui-winit 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui-winit
-egui_extras 0.36.2: MIT OR Apache-2.0
+egui_extras 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Dominik Rössler <dominik@freshx.de>, Emil Ernerfeldt <emil.ernerfeldt@gmail.com>, René Rössler <rene@freshx.de> https://github.com/emilk/egui
-egui_glow 0.36.2: MIT OR Apache-2.0
+egui_glow 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui_glow
+egui_system_font_provider 0.38.0: MIT OR Apache-2.0
+    publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui_system_font_provider
 either 1.18.0: MIT OR Apache-2.0
 elliptic-curve 0.13.8: Apache-2.0 OR MIT
-emath 0.36.2: MIT OR Apache-2.0
+emath 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/emath
 endi 1.1.1: MIT
-enum-map 2.7.3: MIT OR Apache-2.0
-    publishes no license file; by Kamila Borowska <kamila@borowska.pw> https://codeberg.org/xfix/enum-map
+enum-map 3.1.0: MIT OR Apache-2.0
+    publishes no license file; by Luna Borowska <luna@borowska.pw> https://codeberg.org/sugar700/enum-map
 enumflags2 0.7.12: MIT OR Apache-2.0
-epaint 0.36.2: MIT OR Apache-2.0
+epaint 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/epaint
-epaint_default_fonts 0.36.2: (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0
+epaint_default_fonts 0.38.0: (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/epaint_default_fonts
 equivalent 1.0.2: Apache-2.0 OR MIT
 errno 0.3.14: MIT OR Apache-2.0
@@ -474,12 +406,14 @@ fallible-streaming-iterator 0.1.9: MIT/Apache-2.0
 fastrand 2.5.0: Apache-2.0 OR MIT
 fax 0.2.7: MIT
 fdeflate 0.3.7: MIT OR Apache-2.0
-fearless_simd 0.4.1: Apache-2.0 OR MIT
+fearless_simd 1.3.0: Apache-2.0 OR MIT
 ff 0.13.1: MIT/Apache-2.0
+fixedbitset 0.5.9: MIT OR Apache-2.0
 flate2 1.1.10: MIT OR Apache-2.0
 float-cmp 0.9.0: MIT
 fnv 1.0.7: Apache-2.0 / MIT
-font-types 0.12.5: MIT OR Apache-2.0
+font-types 0.12.7: MIT OR Apache-2.0
+fontique 0.13.0: Apache-2.0 OR MIT
 foreign-types 0.5.0: MIT/Apache-2.0
 foreign-types-shared 0.3.1: MIT/Apache-2.0
 form_urlencoded 1.2.3: MIT OR Apache-2.0
@@ -500,7 +434,7 @@ getrandom 0.3.4: MIT OR Apache-2.0
 getrandom 0.4.3: MIT OR Apache-2.0
 ghash 0.5.1: Apache-2.0 OR MIT
 gif 0.14.2: MIT OR Apache-2.0
-glifo 0.2.0: Apache-2.0 OR MIT
+glifo 0.5.0: Apache-2.0 OR MIT
 glutin 0.32.3: Apache-2.0
 glutin-winit 0.5.0: MIT
 glutin_egl_sys 0.7.1: Apache-2.0
@@ -511,7 +445,8 @@ group 0.13.0: MIT/Apache-2.0
 guillotiere 0.7.0: MIT/Apache-2.0
 h2 0.4.19: MIT
 half 2.7.1: MIT OR Apache-2.0
-harfrust 0.12.0: MIT
+harfrust 0.15.0: MIT
+hashbrown 0.15.5: MIT OR Apache-2.0
 hashbrown 0.16.1: MIT OR Apache-2.0
 hashbrown 0.17.1: MIT OR Apache-2.0
 hashlink 0.12.2: MIT OR Apache-2.0
@@ -544,7 +479,7 @@ idna 1.1.0: MIT OR Apache-2.0
 idna_adapter 1.2.2: Apache-2.0 OR MIT
 image 0.25.10: MIT OR Apache-2.0
 image-webp 0.2.4: MIT OR Apache-2.0
-imagesize 0.13.0: MIT
+imagesize 0.15.0: MIT
 indexmap 2.14.2: Apache-2.0 OR MIT
 inout 0.1.4: MIT OR Apache-2.0
 inout 0.2.2: MIT OR Apache-2.0
@@ -559,7 +494,6 @@ keccak 0.1.6: Apache-2.0 OR MIT
 kem 0.3.0-pre.0: Apache-2.0 OR MIT
 keyring 4.2.0: MIT OR Apache-2.0
 keyring-core 1.0.0: MIT OR Apache-2.0
-kurbo 0.11.3: Apache-2.0 OR MIT
 kurbo 0.13.1: Apache-2.0 OR MIT
 lazy_static 1.5.0: MIT OR Apache-2.0
 libbz2-rs-sys 0.2.5: bzip2-1.0.6
@@ -573,7 +507,7 @@ linux-raw-sys 0.12.1: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 linux-raw-sys 0.4.15: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 litemap 0.8.3: Unicode-3.0
 lock_api 0.4.14: MIT OR Apache-2.0
-log 0.4.34: MIT OR Apache-2.0
+log 0.4.35: MIT OR Apache-2.0
 lru 0.18.5: MIT
 mail-parser 0.11.9: Apache-2.0 OR MIT
     publishes no license file; by Stalwart Labs <hello@stalw.art> https://github.com/stalwartlabs/mail-parser
@@ -581,6 +515,7 @@ maplit 1.0.2: MIT/Apache-2.0
 markup5ever 0.39.0: MIT OR Apache-2.0
 matchers 0.2.0: MIT
 md-5 0.10.6: MIT OR Apache-2.0
+md-5 0.11.0: MIT OR Apache-2.0
 memmap2 0.9.11: MIT OR Apache-2.0
 memoffset 0.9.1: MIT
 mio 1.2.3: MIT
@@ -608,7 +543,7 @@ objc-sys 0.3.5: MIT
     publishes no license file; by Mads Marquart <mads@marquart.dk> https://github.com/madsmtm/objc2
 objc2 0.5.2: MIT
     publishes no license file; by Steven Sheldon, Mads Marquart <mads@marquart.dk> https://github.com/madsmtm/objc2
-objc2 0.6.4: MIT
+objc2 0.6.5: MIT
     publishes no license file; by Mads Marquart <mads@marquart.dk> https://github.com/madsmtm/objc2
 objc2-app-kit 0.2.2: MIT
     publishes no license file; by its authors https://github.com/madsmtm/objc2
@@ -634,6 +569,7 @@ openssl-probe 0.2.1: MIT OR Apache-2.0
 option-ext 0.2.0: MPL-2.0
 ordered-float 5.5.0: MIT
 ordered-stream 0.2.0: MIT OR Apache-2.0
+os_pipe 1.2.4: MIT
 p256 0.13.2: Apache-2.0 OR MIT
 p384 0.13.1: Apache-2.0 OR MIT
 p521 0.13.3: Apache-2.0 OR MIT
@@ -642,20 +578,24 @@ palette_math 0.7.7: MIT OR Apache-2.0
 parking 2.2.1: Apache-2.0 OR MIT
 parking_lot 0.12.5: MIT OR Apache-2.0
 parking_lot_core 0.9.12: MIT OR Apache-2.0
+parlance 0.1.2: Apache-2.0 OR MIT
 password-hash 0.5.0: MIT OR Apache-2.0
 pem-rfc7468 0.7.0: Apache-2.0 OR MIT
 peniko 0.6.1: Apache-2.0 OR MIT
 percent-encoding 2.3.2: MIT OR Apache-2.0
+petgraph 0.8.3: MIT OR Apache-2.0
 pgp 0.21.1: MIT OR Apache-2.0
 phf 0.13.1: MIT
+phf 0.14.0: MIT
 phf_shared 0.13.1: MIT
+phf_shared 0.14.0: MIT
 pico-args 0.5.0: MIT
 pin-project-lite 0.2.17: Apache-2.0 OR MIT
 piper 0.2.5: MIT OR Apache-2.0
 pkcs1 0.7.5: Apache-2.0 OR MIT
 pkcs8 0.10.2: Apache-2.0 OR MIT
-png 0.17.16: MIT OR Apache-2.0
 png 0.18.1: MIT OR Apache-2.0
+poll-promise 0.3.0: MIT OR Apache-2.0
 polling 3.11.0: Apache-2.0 OR MIT
 pollster 0.4.0: Apache-2.0/MIT
 pollster 1.0.1: Apache-2.0/MIT
@@ -671,9 +611,9 @@ primeorder 0.13.6: Apache-2.0 OR MIT
 proc-macro2 1.0.107: MIT OR Apache-2.0
 profiling 1.0.18: MIT OR Apache-2.0
     publishes no license file; by Philip Degarmo <aclysma@gmail.com> https://github.com/aclysma/profiling
-proton-crypto 0.14.1: LICENSE
-proton-rpgp 0.9.0: LICENSE
-proton-srp 0.8.4: LICENSE
+proton-crypto 0.15.2: MIT
+proton-rpgp 0.11.1: MIT
+proton-srp 0.9.0: MIT
 psl-types 2.0.11: MIT/Apache-2.0
 publicsuffix 2.3.0: MIT/Apache-2.0
 pxfm 0.1.30: BSD-3-Clause OR Apache-2.0
@@ -683,7 +623,7 @@ quinn-proto 0.11.18: MIT OR Apache-2.0
 quinn-udp 0.5.15: MIT OR Apache-2.0
 quote 1.0.47: MIT OR Apache-2.0
 radium 0.7.0: MIT
-rand 0.10.2: MIT OR Apache-2.0
+rand 0.10.4: MIT OR Apache-2.0
 rand 0.8.8: MIT OR Apache-2.0
 rand_chacha 0.3.1: MIT OR Apache-2.0
 rand_core 0.10.1: MIT OR Apache-2.0
@@ -696,19 +636,20 @@ ratatui-crossterm 0.1.2: MIT
 ratatui-widgets 0.3.2: MIT
 raw-window-metal 1.1.0: MIT OR Apache-2.0
 read-fonts 0.41.0: MIT OR Apache-2.0
+read-fonts 0.46.0: MIT OR Apache-2.0
 regex 1.13.1: MIT OR Apache-2.0
 regex-automata 0.4.18: MIT OR Apache-2.0
 regex-syntax 0.8.11: MIT OR Apache-2.0
 renderdoc-sys 1.1.0: MIT OR Apache-2.0
 replace_with 0.1.8: MIT OR Apache-2.0
 reqwest 0.13.5: MIT OR Apache-2.0
-resvg 0.45.1: Apache-2.0 OR MIT
+resvg 0.50.0: Apache-2.0 OR MIT
 rfc6979 0.4.0: Apache-2.0 OR MIT
 rfd 0.17.2: MIT
 rgb 0.8.53: MIT
 ring 0.17.14: Apache-2.0 AND ISC
 ripemd 0.1.3: MIT OR Apache-2.0
-roxmltree 0.20.0: MIT OR Apache-2.0
+roxmltree 0.21.2: MIT OR Apache-2.0
 rpassword 7.5.4: Apache-2.0
 rsa 0.9.10: MIT OR Apache-2.0
 rtoolbox 0.0.6: Apache-2.0
@@ -739,7 +680,7 @@ serdect 0.3.0: Apache-2.0 OR MIT
 sha1 0.10.7: MIT OR Apache-2.0
 sha1-checked 0.10.0: MIT OR Apache-2.0
 sha2 0.10.9: MIT OR Apache-2.0
-sha2 0.11.0: MIT OR Apache-2.0
+sha2 0.11.3: MIT OR Apache-2.0
 sha3 0.10.9: MIT OR Apache-2.0
 sharded-slab 0.1.7: MIT
 signal-hook 0.3.18: Apache-2.0/MIT
@@ -750,9 +691,10 @@ simd-adler32 0.3.10: MIT
 simplecss 0.2.2: Apache-2.0 OR MIT
 siphasher 1.0.3: MIT/Apache-2.0
 skrifa 0.44.0: MIT OR Apache-2.0
+skrifa 0.49.0: MIT OR Apache-2.0
 slab 0.4.12: MIT
 slh-dsa 0.0.3: Apache-2.0 OR MIT
-smallvec 1.16.0: MIT OR Apache-2.0
+smallvec 1.16.6: MIT OR Apache-2.0
 smithay-client-toolkit 0.19.2: MIT
 smithay-client-toolkit 0.20.0: MIT
 smithay-clipboard 0.7.3: MIT
@@ -768,9 +710,10 @@ string_cache 0.9.0: MIT OR Apache-2.0
 strsim 0.11.1: MIT
 strum 0.28.0: MIT
 subtle 2.6.1: BSD-3-Clause
-svgtypes 0.15.3: Apache-2.0 OR MIT
+svgtypes 0.16.2: Apache-2.0 OR MIT
 syn 3.0.5: MIT OR Apache-2.0
 sync_wrapper 1.0.2: Apache-2.0
+sys-locale 0.3.2: MIT OR Apache-2.0
 system-configuration 0.7.0: MIT OR Apache-2.0
 system-configuration-sys 0.6.0: MIT OR Apache-2.0
 tap 1.0.1: MIT
@@ -783,7 +726,9 @@ tiff 0.11.3: MIT
 time 0.3.55: MIT OR Apache-2.0
 time-core 0.1.9: MIT OR Apache-2.0
 tiny-skia 0.11.4: BSD-3-Clause
+tiny-skia 0.12.0: BSD-3-Clause
 tiny-skia-path 0.11.4: BSD-3-Clause
+tiny-skia-path 0.12.0: BSD-3-Clause
 tinystr 0.8.4: Unicode-3.0
 tokio 1.54.1: MIT
 tokio-rustls 0.26.5: MIT OR Apache-2.0
@@ -796,6 +741,7 @@ tracing 0.1.44: MIT
 tracing-core 0.1.36: MIT
 tracing-log 0.2.0: MIT
 tracing-subscriber 0.3.23: MIT
+tree_magic_mini 3.2.2: MIT
 try-lock 0.2.5: MIT
 twofish 0.7.1: MIT OR Apache-2.0
 type-map 0.5.1: MIT/Apache-2.0
@@ -803,6 +749,8 @@ typenum 1.20.1: MIT OR Apache-2.0
 uds_windows 1.2.1: MIT
 unicode-general-category 1.1.0: Apache-2.0
 unicode-ident 1.0.24: (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-properties 0.1.5: (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-script 0.5.9: MIT OR Apache-2.0
 unicode-segmentation 1.13.3: MIT OR Apache-2.0
 unicode-truncate 2.0.1: MIT OR Apache-2.0
 unicode-width 0.2.2: MIT OR Apache-2.0
@@ -810,12 +758,12 @@ universal-hash 0.5.1: MIT OR Apache-2.0
 untrusted 0.9.0: ISC
 url 2.5.9: MIT OR Apache-2.0
 urlencoding 2.1.3: MIT
-usvg 0.45.1: Apache-2.0 OR MIT
+usvg 0.50.0: Apache-2.0 OR MIT
 utf8_iter 1.0.4: Apache-2.0 OR MIT
 utf8parse 0.2.2: Apache-2.0 OR MIT
 uuid 1.26.1: Apache-2.0 OR MIT
-vello_common 0.1.0: Apache-2.0 OR MIT
-vello_cpu 0.1.0: Apache-2.0 OR MIT
+vello_common 0.4.0: Apache-2.0 OR MIT
+vello_cpu 0.4.0: Apache-2.0 OR MIT
 want 0.3.1: MIT
 wayland-backend 0.3.17: MIT
 wayland-client 0.31.15: MIT
@@ -849,7 +797,6 @@ windows-registry 0.6.1: MIT OR Apache-2.0
 windows-result 0.4.1: MIT OR Apache-2.0
 windows-strings 0.5.1: MIT OR Apache-2.0
 windows-sys 0.52.0: MIT OR Apache-2.0
-windows-sys 0.59.0: MIT OR Apache-2.0
 windows-sys 0.61.2: MIT OR Apache-2.0
 windows-targets 0.52.6: MIT OR Apache-2.0
 windows-threading 0.2.1: MIT OR Apache-2.0
@@ -857,6 +804,7 @@ windows_aarch64_msvc 0.52.6: MIT OR Apache-2.0
 windows_x86_64_msvc 0.52.6: MIT OR Apache-2.0
 winit 0.30.13: Apache-2.0
 winnow 1.0.4: MIT
+wl-clipboard-rs 0.9.5: MIT OR Apache-2.0
 writeable 0.6.4: Unicode-3.0
 wyz 0.5.1: MIT
 x11-dl 2.21.0: MIT
@@ -865,7 +813,7 @@ x11rb-protocol 0.13.2: MIT OR Apache-2.0
 x25519-dalek 2.0.1: BSD-3-Clause
 xcursor 0.3.11: MIT
 xkbcommon-dl 0.4.2: MIT
-xmlwriter 0.1.0: MIT
+yeslogic-fontconfig-sys 6.0.2: MIT
 yoke 0.8.3: Unicode-3.0
 zbus 5.19.0: MIT
 zbus-lockstep 0.5.2: MIT
@@ -1358,7 +1306,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
---- Published by: arboard 3.6.1 ---
+--- Published by: arboard 3.7.0 ---
 
 MIT License
 
@@ -2243,7 +2191,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: bcrypt 0.17.1 ---
+--- Published by: bcrypt 0.19.3 ---
 
 The MIT License (MIT)
 
@@ -2323,7 +2271,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: bitflags 1.3.2, bitflags 2.13.2, log 0.4.34, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.8.6, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11 ---
+--- Published by: bitflags 1.3.2, bitflags 2.13.2, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.8.6, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11 ---
 
 Copyright (c) 2014 The Rust Project Developers
 
@@ -2435,6 +2383,34 @@ DEALINGS IN THE SOFTWARE.
 --- Published by: block-buffer 0.12.1, block-padding 0.4.2 ---
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: blowfish 0.10.0 ---
+
+Copyright (c) 2016-2024 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3275,6 +3251,34 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+--- Published by: crypto-bigint 0.7.11 ---
+
+Copyright (c) 2021-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
 --- Published by: crypto-common 0.1.7, ripemd 0.1.3 ---
 
 Copyright (c) 2021 RustCrypto Developers
@@ -3330,6 +3334,16 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+--- Published by: crypto-primes 0.7.2 ---
+
+Copyright 2022-* Bogdan Opanchuk
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --- Published by: cssparser 0.37.0, dtoa-short 0.3.5 ---
 
@@ -3707,7 +3721,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
---- Published by: ctutils 0.4.5 ---
+--- Published by: ctutils 0.4.8 ---
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
 
@@ -4453,7 +4467,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- Published by: either 1.18.0, itertools 0.14.0, itertools 0.15.0, maplit 1.0.2 ---
+--- Published by: either 1.18.0, itertools 0.14.0, itertools 0.15.0, maplit 1.0.2, petgraph 0.8.3 ---
 
 Copyright (c) 2015
 
@@ -4675,7 +4689,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: fearless_simd 0.4.1, kurbo 0.11.3, kurbo 0.13.1, peniko 0.6.1, polycool 0.4.0 ---
+--- Published by: fearless_simd 1.3.0, kurbo 0.13.1, peniko 0.6.1, polycool 0.4.0 ---
 
 Copyright (c) 2018 Raph Levien
 
@@ -4726,6 +4740,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+--- Published by: fixedbitset 0.5.9 ---
+
+Copyright (c) 2015-2017
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 --- Published by: flate2 1.1.10 ---
 
@@ -4805,9 +4847,37 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: font-types 0.12.5, read-fonts 0.41.0, skrifa 0.44.0 ---
+--- Published by: font-types 0.12.7, read-fonts 0.41.0, read-fonts 0.46.0, skrifa 0.44.0, skrifa 0.49.0 ---
 
 Copyright (c) 2019 Fontations Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: fontique 0.13.0 ---
+
+Copyright 2024 the Parley Authors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4960,7 +5030,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: gethostname 1.1.0 ---
+--- Published by: gethostname 1.1.0, unicode-properties 0.1.5 ---
 
 Apache License
                         Version 2.0, January 2004
@@ -5303,7 +5373,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: glifo 0.2.0 ---
+--- Published by: glifo 0.5.0 ---
 
 Copyright 2025 the Vello Authors
 
@@ -5618,7 +5688,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: harfrust 0.12.0 ---
+--- Published by: harfrust 0.15.0 ---
 
 The MIT License (MIT)
 
@@ -5643,7 +5713,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: hashbrown 0.16.1, hashbrown 0.17.1 ---
+--- Published by: hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.1 ---
 
 Copyright (c) 2016 Amanieu d'Antras
 
@@ -6131,7 +6201,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: imagesize 0.13.0 ---
+--- Published by: imagesize 0.15.0 ---
 
 MIT License
 
@@ -6811,6 +6881,37 @@ SOFTWARE.
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
 Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: md-5 0.11.0, sha2 0.11.3 ---
+
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -7789,6 +7890,28 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
+--- Published by: os_pipe 1.2.4 ---
+
+The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 --- Published by: p256 0.13.2, password-hash 0.5.0, primeorder 0.13.6 ---
 
 Copyright (c) 2020-2023 RustCrypto Developers
@@ -7869,7 +7992,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: phf 0.13.1, phf_shared 0.13.1 ---
+--- Published by: parlance 0.1.2 ---
+
+Copyright 2020 the Parley Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: phf 0.13.1, phf 0.14.0, phf_shared 0.13.1, phf_shared 0.14.0 ---
 
 The MIT License (MIT)
 
@@ -7942,9 +8093,37 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: png 0.17.16, png 0.18.1 ---
+--- Published by: png 0.18.1 ---
 
 Copyright (c) 2015 nwin
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: poll-promise 0.3.0, presser 0.3.1 ---
+
+Copyright (c) 2019 Embark Studios
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -8100,35 +8279,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: presser 0.3.1 ---
-
-Copyright (c) 2019 Embark Studios
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
---- Published by: proton-crypto 0.14.1, proton-rpgp 0.9.0, proton-srp 0.8.4 ---
+--- Published by: proton-crypto 0.15.2, proton-rpgp 0.11.1, proton-srp 0.9.0 ---
 
 (The MIT License)
 
@@ -8256,7 +8407,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: rand 0.10.2, rand 0.8.8, rand_chacha 0.3.1, rand_core 0.6.4 ---
+--- Published by: rand 0.10.4, rand 0.8.8, rand_chacha 0.3.1, rand_core 0.6.4 ---
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -8461,7 +8612,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- Published by: resvg 0.45.1, usvg 0.45.1 ---
+--- Published by: resvg 0.50.0, usvg 0.50.0 ---
 
 Copyright 2017 the Resvg Authors
 
@@ -8839,7 +8990,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
---- Published by: roxmltree 0.20.0 ---
+--- Published by: roxmltree 0.21.2 ---
 
 The MIT License (MIT)
 
@@ -9641,37 +9792,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: sha2 0.11.0 ---
-
-Copyright (c) 2016-2026 The RustCrypto Project Developers
-Copyright (c) 2016 Artyom Pavlov
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2006-2009 Graydon Hoare
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
 --- Published by: sha3 0.10.9 ---
 
 Copyright (c) 2006-2009 Graydon Hoare
@@ -9867,7 +9987,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: smallvec 1.16.0 ---
+--- Published by: smallvec 1.16.6 ---
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -10125,7 +10245,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- Published by: svgtypes 0.15.3 ---
+--- Published by: svgtypes 0.16.2 ---
 
 Copyright (c) 2018 Yevhenii Reizner
 
@@ -10146,6 +10266,30 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+--- Published by: sys-locale 0.3.2 ---
+
+MIT License
+
+Copyright (c) 2021 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 --- Published by: system-configuration 0.7.0, system-configuration-sys 0.6.0 ---
 
@@ -10301,7 +10445,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: tiny-skia 0.11.4, tiny-skia-path 0.11.4 ---
+--- Published by: tiny-skia 0.11.4, tiny-skia 0.12.0, tiny-skia-path 0.11.4, tiny-skia-path 0.12.0 ---
 
 Copyright (c) 2011 Google Inc. All rights reserved.
 Copyright (c) 2020 Yevhenii Reizner All rights reserved.
@@ -10469,6 +10613,30 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+--- Published by: tree_magic_mini 3.2.2 ---
+
+MIT License
+
+Copyright (c) 2017 Aaron Hancock
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 --- Published by: try-lock 0.2.5 ---
 
@@ -10872,9 +11040,91 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
---- Published by: unicode-segmentation 1.13.3, unicode-width 0.2.2 ---
+--- Published by: unicode-properties 0.1.5 ---
+
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+http://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or http://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
+
+--- Published by: unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.2 ---
 
 Copyright (c) 2015 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--- Published by: unicode-properties 0.1.5 ---
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+--- Published by: unicode-script 0.5.9 ---
+
+MIT License
+
+Copyright (c) 2019 Manish Goregaokar
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -11080,7 +11330,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: vello_common 0.1.0, vello_cpu 0.1.0 ---
+--- Published by: vello_common 0.4.0, vello_cpu 0.4.0 ---
 
 Copyright 2020 the Vello Authors
 
@@ -11244,7 +11494,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.59.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, windows_aarch64_msvc 0.52.6, windows_x86_64_msvc 0.52.6 ---
+--- Published by: windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, windows_aarch64_msvc 0.52.6, windows_x86_64_msvc 0.52.6 ---
 
 MIT License
 
@@ -11288,6 +11538,34 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--- Published by: wl-clipboard-rs 0.9.5 ---
+
+Copyright (c) 2019 Ivan Molodetskikh
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 --- Published by: x11rb 0.13.2, x11rb-protocol 0.13.2 ---
 
@@ -11397,11 +11675,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- Published by: xmlwriter 0.1.0 ---
+--- Published by: yeslogic-fontconfig-sys 6.0.2 ---
 
 The MIT License (MIT)
 
-Copyright (c) 2019 Reizner Evgeniy
+Copyright 2019 YesLogic Pty. Ltd.
+Copyright 2016 Manuel Reinhardt
+Copyright 2014 Austin Bonander
+Copyright 2013 The Servo Project Developers.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

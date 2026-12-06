@@ -407,10 +407,10 @@ fn bundled_login_icons_render_and_can_be_tinted() {
     ] {
         let image = egui_extras::image::load_svg_bytes(svg, &Default::default())
             .expect("bundled SVG must render");
-        assert!(image.pixels.iter().any(|pixel| pixel.a() > 0));
+        assert!(image.pixels().iter().any(|pixel| pixel.a() > 0));
         assert!(
             image
-                .pixels
+                .pixels()
                 .iter()
                 .any(|pixel| { pixel.r() > 0 && pixel.r() == pixel.g() && pixel.g() == pixel.b() })
         );
@@ -424,8 +424,8 @@ fn footer_heart_is_filled() {
         &Default::default(),
     )
     .expect("bundled heart SVG must render");
-    let center = 8 * heart.size[0] + 8;
-    assert!(heart.pixels[center].a() > 200, "heart center is hollow");
+    let center = 8 * heart.resolution()[0] + 8;
+    assert!(heart.pixels()[center].a() > 200, "heart center is hollow");
 }
 
 #[test]

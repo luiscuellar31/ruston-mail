@@ -663,7 +663,8 @@ tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
 sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
 load in the background after the window opens, so text in other scripts can
-show placeholder boxes for a moment at startup.
+show placeholder boxes for a moment at startup. What none of those has, emoji
+included, comes from whichever font the system has for it, emoji in color.
 Coverage depends on local fonts; there are no font downloads. This expands
 glyph coverage but does not provide complete bidirectional/RTL text layout.
 

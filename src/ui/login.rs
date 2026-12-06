@@ -75,7 +75,7 @@ pub(super) fn show(
 }
 
 fn version_overlay(context: &egui::Context) -> egui::Response {
-    egui::Area::new(egui::Id::new("login-version"))
+    egui::Area::new(egui::Id::unique("login-version"))
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -5.0))
         .interactable(false)
         .fade_in(false)
@@ -158,7 +158,7 @@ fn icon_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str)
         .tint(theme::colors(ui).muted);
     let enabled = ui.is_enabled();
     let response = ui.add(egui::Button::image(image).min_size(theme::ICON_BUTTON_MIN_SIZE));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.on_hover_text(label)
 }
 
@@ -395,7 +395,7 @@ fn submit_button(ui: &mut egui::Ui, label: &str, busy: bool) -> bool {
             // screen readers still hear it as unavailable.
             widgets::busy_visuals(ui);
             ui.add(button.sense(egui::Sense::hover()))
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label));
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, label));
             false
         } else {
             ui.add(button).clicked()
@@ -482,7 +482,7 @@ const FOCUSED_STEP: &str = "sign-in-focused-step";
 /// Puts the cursor in the first empty field the first time a step shows, or
 /// in the last field when all are filled, so typing can start at once.
 fn focus_on_arrival(ui: &egui::Ui, step: SignInStep, fields: &[StepField]) {
-    let shown = egui::Id::new(FOCUSED_STEP);
+    let shown = egui::Id::unique(FOCUSED_STEP);
     if ui.is_sizing_pass() || ui.data(|data| data.get_temp::<SignInStep>(shown)) == Some(step) {
         return;
     }
@@ -497,7 +497,7 @@ fn focus_on_arrival(ui: &egui::Ui, step: SignInStep, fields: &[StepField]) {
 /// Lets the next step, or the same one shown again after an attempt or a
 /// visit to the mailbox, put the cursor in its fields.
 pub(super) fn forget_focus(context: &egui::Context) {
-    context.data_mut(|data| data.remove::<SignInStep>(egui::Id::new(FOCUSED_STEP)));
+    context.data_mut(|data| data.remove::<SignInStep>(egui::Id::unique(FOCUSED_STEP)));
 }
 
 /// What a field shows. The invisible measuring pass only needs its size, and
@@ -586,7 +586,7 @@ fn footer(ui: &mut egui::Ui) -> egui::Rect {
                 .color(color),
         );
         ui.add(
-            egui::AtomLayout::new((
+            egui::WidgetAtom::new((
                 egui::RichText::new("Made with")
                     .size(theme::text_size(ui, theme::FOOTNOTE_SIZE))
                     .color(color),

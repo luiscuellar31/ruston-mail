@@ -308,9 +308,7 @@ fn folders_scroll_independently_while_account_actions_remain_accessible() {
             )
             .drop_without_applying_deltas();
     }
-    let mut scroll = egui::scroll_area::State::load(&context, scroll_id).unwrap();
-    scroll.offset.y = 100_000.0;
-    scroll.store(&context, scroll_id);
+    scrolled_to(100_000.0).store(&context, scroll_id);
     let mut button = None;
     let mut exit_button = None;
     for _ in 0..3 {
@@ -566,7 +564,7 @@ fn switching_between_compact_and_columns_keeps_the_list_offset_and_split_ratios(
     let (scroll_id, offset) = (before.scroll_id, before.offset);
     let ratios = app.panels();
     let sidebar_before =
-        egui::containers::panel::PanelState::load(&context, egui::Id::new(SIDEBAR_PANEL_ID))
+        egui::containers::panel::PanelState::load(&context, panel_id(SIDEBAR_PANEL_ID))
             .unwrap()
             .outer_rect
             .width();
@@ -580,7 +578,7 @@ fn switching_between_compact_and_columns_keeps_the_list_offset_and_split_ratios(
         }
     }
     let sidebar_after =
-        egui::containers::panel::PanelState::load(&context, egui::Id::new(SIDEBAR_PANEL_ID))
+        egui::containers::panel::PanelState::load(&context, panel_id(SIDEBAR_PANEL_ID))
             .unwrap()
             .outer_rect
             .width();
@@ -610,7 +608,7 @@ fn folding_the_sidebar_gives_its_room_to_the_reader_and_unfolding_takes_it_back(
         }
     };
     let width = |id: &str| {
-        egui::containers::panel::PanelState::load(&context, egui::Id::new(id))
+        egui::containers::panel::PanelState::load(&context, panel_id(id))
             .map(|panel| panel.outer_rect.width())
     };
 
@@ -1273,7 +1271,7 @@ fn enter_in_the_search_field_searches_all_mail() {
         "Enter outside the field is not a search"
     );
 
-    context.memory_mut(|memory| memory.request_focus(egui::Id::new("mail-search")));
+    context.memory_mut(|memory| memory.request_focus(egui::Id::unique("mail-search")));
     mailbox_frame(&context, &app, &mut state, size, Default::default());
     let (messages, _) = mailbox_frame(&context, &app, &mut state, size, enter());
     assert!(submitted(&messages), "Enter in the field searches all mail");
@@ -1300,7 +1298,7 @@ fn high_zoom_uses_the_available_width_without_overwriting_panel_preferences() {
             .drop_without_applying_deltas();
     }
     assert!(
-        egui::containers::panel::PanelState::load(&context, egui::Id::new(CONVERSATION_PANEL_ID))
+        egui::containers::panel::PanelState::load(&context, panel_id(CONVERSATION_PANEL_ID))
             .is_none(),
         "three columns must not be forced into a narrow viewport"
     );
@@ -1772,9 +1770,30 @@ fn pagination_view(mailbox: &Mailbox) -> (egui::Context, UiState, ListFrame) {
 
 fn set_list_offset(context: &egui::Context, state: &UiState, offset: f32) {
     let id = state.conversation_scroll.as_ref().unwrap().scroll_id;
-    let mut scroll = egui::scroll_area::State::load(context, id).unwrap();
-    scroll.offset.y = offset;
-    scroll.store(context, id);
+    scrolled_to(offset).store(context, id);
+}
+
+/// The state of a scroll area `offset` down. egui lets only a scroll area
+/// set one, so one is drawn at that offset apart from the test's window.
+fn scrolled_to(offset: f32) -> egui::scroll_area::State {
+    let apart = egui::Context::default();
+    let view = egui::vec2(100.0, 100.0);
+    let mut id = egui::Id::NULL;
+    apart
+        .run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, view)),
+                ..Default::default()
+            },
+            |ui| {
+                id = egui::ScrollArea::vertical()
+                    .vertical_scroll_offset(offset)
+                    .show(ui, |ui| ui.allocate_space(egui::vec2(1.0, offset + view.y)))
+                    .id;
+            },
+        )
+        .drop_without_applying_deltas();
+    egui::scroll_area::State::load(&apart, id).unwrap()
 }
 
 #[test]
@@ -2480,7 +2499,7 @@ fn new_message_text_is_centered_in_its_button() {
             centers = (
                 button.response.rect.center().x,
                 button
-                    .rect(egui::Id::new(NEW_MESSAGE_LABEL_ID))
+                    .rect(egui::IdSalt::new(NEW_MESSAGE_LABEL_ID))
                     .expect("new message label")
                     .center()
                     .x,
@@ -2899,17 +2918,14 @@ fn a_bottom_notice_keeps_within_its_list_or_the_window_however_narrow() {
                 mailbox_frame(&context, &app, &mut state, size, egui::RawInput::default());
         }
         let notice = context
-            .memory(|memory| memory.area_rect(egui::Id::new("bottom-notice")))
+            .memory(|memory| memory.area_rect(egui::Id::unique("bottom-notice")))
             .expect("the notice is drawn");
         let room = if compact_layout(size.x, MIN_PANEL_WIDTH) {
             egui::Rect::from_min_size(egui::Pos2::ZERO, size)
         } else {
-            egui::containers::panel::PanelState::load(
-                &context,
-                egui::Id::new(CONVERSATION_PANEL_ID),
-            )
-            .expect("the list is drawn")
-            .outer_rect
+            egui::containers::panel::PanelState::load(&context, panel_id(CONVERSATION_PANEL_ID))
+                .expect("the list is drawn")
+                .outer_rect
         };
         assert!(
             notice.left() >= room.left() && notice.right() <= room.right(),
@@ -2950,7 +2966,7 @@ fn a_bottom_notice_over_settings_leaves_its_buttons_uncovered() {
                 mailbox_frame(&context, &app, &mut state, size, egui::RawInput::default());
         }
         let notice = context
-            .memory(|memory| memory.area_rect(egui::Id::new("bottom-notice")))
+            .memory(|memory| memory.area_rect(egui::Id::unique("bottom-notice")))
             .expect("the notice is drawn");
         assert!(
             notice.left() >= 0.0 && notice.right() <= size.x,
