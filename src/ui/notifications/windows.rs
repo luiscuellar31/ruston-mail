@@ -114,6 +114,14 @@ pub(super) fn show(
             return Ok(Status::Off);
         }
         notifier.Show(&toast)?;
+        // Turned off as it went out, after `clear` had run: taken away again,
+        // since its account is gone.
+        if !enabled.load(Ordering::Acquire) {
+            notifier.Hide(&toast)?;
+            ToastNotificationManager::History()?
+                .ClearWithId(&HSTRING::from(crate::ui::identity::APP_ID))?;
+            return Ok(Status::Off);
+        }
         *SHOWN
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(toast);

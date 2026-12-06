@@ -17,7 +17,7 @@ pub async fn run(ctx: &Ctx, cmd: AttachmentsCmd) -> Result<()> {
     match cmd {
         AttachmentsCmd::List { include_inline, .. } => {
             let listed = client.list_attachments(&message_id, include_inline).await?;
-            render::attachments_list(ctx.json, &listed);
+            render::attachments_list(ctx.output, &listed);
         }
         AttachmentsCmd::Download {
             attachment,
@@ -37,7 +37,7 @@ pub async fn run(ctx: &Ctx, cmd: AttachmentsCmd) -> Result<()> {
                 &folder,
             )
             .await?;
-            render::downloaded(ctx.json, &saved);
+            render::downloaded(ctx.output, &saved);
         }
     }
     Ok(())

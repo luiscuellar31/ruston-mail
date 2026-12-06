@@ -31,6 +31,12 @@ pub use sign_in::{ResumeOutcome, SignInEvent, SignInOutcome, SignInPrompt};
 
 /// Conversations requested per page from Proton.
 pub const PAGE_SIZE: u32 = 50;
+/// Messages listed per page when a check for mail to delete on its own reads
+/// Trash and Spam whole.
+const CHECK_PAGE_SIZE: u32 = 100;
+/// The most pages such a check reads of each folder. What is past them is
+/// found by a later check, once what comes before it has gone.
+const CHECK_PAGES: u32 = 100;
 
 /// Longest wait for any Proton request a view is waiting on. Without it a
 /// stuck call leaves the view loading forever, with no way back.
@@ -59,6 +65,8 @@ pub struct ProtonMailService {
     email: Option<String>,
     /// The addresses mail can go out from, in Proton's order.
     addresses: Vec<AddressInfo>,
+    /// The signature each of those has in Proton, as plain text, by email.
+    signatures: HashMap<String, String>,
     own_addresses: OwnAddresses,
     inspection_limiter: Arc<Semaphore>,
     listed: ListedAttachments,
@@ -106,6 +114,26 @@ impl ListedAttachments {
 impl ProtonMailService {
     pub fn email(&self) -> Option<&str> {
         self.email.as_deref()
+    }
+
+    /// The signature Proton keeps for the address mail goes out `from`, as
+    /// plain text: the primary address's when none is chosen; empty when it
+    /// has none.
+    pub fn signature(&self, from: Option<&str>) -> &str {
+        from.or(self.email())
+            .and_then(|email| self.signatures.get(email))
+            .map_or("", String::as_str)
+    }
+
+    /// The senders Proton was found to have no keys for, not asked about
+    /// again for a while.
+    pub async fn senders_without_keys(&self) -> Vec<String> {
+        self.client.senders_without_keys().await
+    }
+
+    /// Forgets them, so the next message from one asks Proton again.
+    pub async fn forget_senders_without_keys(&self) {
+        self.client.forget_senders_without_keys().await;
     }
 
     /// The addresses mail can go out from, in Proton's order: new mail goes
@@ -408,7 +436,8 @@ impl ProtonMailService {
 
     /// Applies a user action to rows of one kind, in one request: whole
     /// conversations, or single messages the list shows on their own. Moves
-    /// relabel; nothing is deleted.
+    /// relabel; only `DeleteForever` deletes, and only rows read in Trash or
+    /// Spam.
     pub async fn apply_action(
         &self,
         kind: SummaryKind,
@@ -416,6 +445,11 @@ impl ProtonMailService {
         context: Option<&Folder>,
         action: MailAction,
     ) -> Result<(), MailboxError> {
+        // A row only a search found is read in All mail, where deleting its
+        // conversation would take every copy of it away.
+        if action == MailAction::DeleteForever && !context.is_some_and(Folder::deletes_for_good) {
+            return Err(MailboxError::Unavailable);
+        }
         let client = &self.client;
         let call = async {
             match (kind, action_call(&action)) {
@@ -452,10 +486,57 @@ impl ProtonMailService {
                 (SummaryKind::Message, ActionCall::RemoveLabel(label)) => {
                     client.unlabel_messages(ids, label).await
                 }
+                // What the conversation holds in the folder it is read in.
+                (SummaryKind::Conversation, ActionCall::Delete) => {
+                    client
+                        .delete_conversations(ids, context_label(context))
+                        .await
+                }
+                (SummaryKind::Message, ActionCall::Delete) => client.delete_messages(ids).await,
             }
         };
 
         timed(call).await
+    }
+
+    /// Deletes everything in `folder` for good: Trash or Spam, nothing else.
+    pub async fn empty_folder(&self, folder: &Folder) -> Result<(), MailboxError> {
+        if !folder.deletes_for_good() {
+            return Err(MailboxError::Unavailable);
+        }
+        timed(self.client.empty_folder(label_id(folder))).await
+    }
+
+    /// The IDs of every message in Trash and in Spam, newest first, a page at
+    /// a time up to [`CHECK_PAGES`] of each.
+    pub async fn trash_and_spam(&self) -> Result<HashSet<String>, MailboxError> {
+        let mut found = HashSet::new();
+        for folder in [MailFolder::Trash, MailFolder::Spam] {
+            for page in 0..CHECK_PAGES {
+                let (total, messages) = timed(self.client.list_messages(
+                    system_label_id(folder),
+                    page,
+                    CHECK_PAGE_SIZE,
+                    false,
+                ))
+                .await?;
+                let listed = messages.len();
+                found.extend(messages.into_iter().map(|message| message.id));
+                if listed < CHECK_PAGE_SIZE as usize || (page + 1) * CHECK_PAGE_SIZE >= total {
+                    break;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Deletes messages for good, each request naming as many as Proton
+    /// takes at once and given its own time.
+    pub async fn delete_messages(&self, ids: &[String]) -> Result<(), MailboxError> {
+        for part in ids.chunks(ruston_core::api::MAX_IDS_PER_REQUEST) {
+            timed(self.client.delete_messages(part)).await?;
+        }
+        Ok(())
     }
 
     pub(super) fn from_client(client: Client) -> Self {
@@ -467,15 +548,20 @@ impl ProtonMailService {
             .iter()
             .map(|address| threading::normalize_address(&address.email))
             .collect();
-        let addresses = addresses
+        let addresses: Vec<AddressInfo> = addresses
             .into_iter()
             .filter(|address| address.can_send)
+            .collect();
+        let signatures = addresses
+            .iter()
+            .map(|address| (address.email.clone(), client.signature(&address.id)))
             .collect();
 
         Self {
             client,
             email,
             addresses,
+            signatures,
             own_addresses,
             inspection_limiter: Arc::new(Semaphore::new(INSPECTION_CONCURRENCY)),
             listed: ListedAttachments::default(),
@@ -600,6 +686,8 @@ enum ActionCall<'a> {
     AddLabel(&'a str),
     /// Take a label the account made off, likewise.
     RemoveLabel(&'a str),
+    /// Delete for good.
+    Delete,
 }
 
 fn action_call(action: &MailAction) -> ActionCall<'_> {
@@ -609,6 +697,7 @@ fn action_call(action: &MailAction) -> ActionCall<'_> {
         MailAction::SetStarred(starred) => ActionCall::Star(*starred),
         MailAction::SetLabel { label, on: true } => ActionCall::AddLabel(label_id(label)),
         MailAction::SetLabel { label, on: false } => ActionCall::RemoveLabel(label_id(label)),
+        MailAction::DeleteForever => ActionCall::Delete,
     }
 }
 

@@ -158,6 +158,12 @@ unencrypted, so the setting is off until you turn it on; without an index the
 search fails as before and says there was none to look in. Opening a result
 still needs Proton.
 
+When Proton has no keys to check a sender's signatures with, Ruston Mail
+remembers it for ten minutes instead of asking again each time their mail
+opens, so it opens sooner. Settings › Advanced lists those senders; a key one
+of them publishes meanwhile shows after the ten minutes, or at once after
+**Ask again**, which forgets them.
+
 Folder lists and server search load 50 conversations at a time. Use **Load more**
 at the end of the list to request another page when available. Loading another
 page keeps the open message and your position in the list. Refresh keeps verified
@@ -180,6 +186,11 @@ defaults can be changed in Settings. A long conversation opens scrolled to its
 first unread message, or to its newest one. An open message lists the people
 it was sent to under **To**, and those copied under **Cc** and **Bcc** on
 lines of their own; Bcc is known only for mail you sent.
+
+Text in a message can be selected with the mouse and copied. While you select,
+the wheel scrolls the message, and holding the pointer at the reader's top or
+bottom edge scrolls it that way. The selection stays when where it starts
+scrolls out of sight, so Shift and a click can take it further.
 
 Ruston checks some grouped conversations in the background to separate repeated
 incoming messages. These checks are limited and cancelled when you change
@@ -218,7 +229,10 @@ checkout, stay side by side where the reader is wide enough and one under the
 other where it is not; the command line writes them one after the other. Bold,
 italic, struck-through and centered text count whether the sender marked them
 with tags, with `align`, or set them with styles, as newsletters often do; a short centered
-line is centered, a longer one starts at the left. A link the sender drew as a
+line is centered, a longer one starts at the left, and each line a line break
+ends is centered on its own. As in a browser, a `center`
+element or an `align` around a table set across the page centers the table, not
+its text. A link the sender drew as a
 button, alone on a background of its own, is a button, and still asks where it
 goes first. **Use the sender's text styles** in Settings leaves the styles
 out, keeping the tags. A table of data,
@@ -243,6 +257,10 @@ stays hidden, as in a browser: a newsletter's preview line, or a letter slipped
 into a word to get past filters. **Show text the sender hid** in Settings shows
 it, in grey; the command line always leaves it out.
 
+The reader's buttons sit on one row over the conversation: its actions,
+joined in one group of icons, each named when the pointer rests on it, and at
+the end **Reply**, **Reply all** and **Forward** for its newest message.
+
 The reader can:
 
 - Archive a conversation.
@@ -251,7 +269,8 @@ The reader can:
 - Move it to Spam or Trash.
 - Move it back to the Inbox. In Archive and Trash this is the first button; in
   Spam it is **Not spam**.
-- Move it into one of your folders, or back to the Inbox, with **Move to…**.
+- Move it into one of your folders, or back to the Inbox, with **Move to…**, the
+  folder with an arrow.
 - Add or remove a custom label from the tag button, which is filled while the
   conversation carries one. In the list, a conversation shows a dot in the
   color of each of your labels it carries, up to three and a count of the
@@ -270,6 +289,15 @@ trackpad, for the same moves the reader offers it, **Move to…** among them,
 **Labels**, which checks the labels it carries. **Move to…** and **Labels** open
 their lists beside the menu. They act on that conversation without opening it,
 so it is not marked read, and the open one stays open.
+
+You can also drag a conversation from the list onto a folder in the sidebar,
+or onto an icon of the folded sidebar, to move it there; a conversation chosen
+with others takes them all along. A folder outlines itself while the
+conversations can go there: the places their menu's moves offer, so not where
+they already are, Drafts, Sent, Starred or a label. Your own folders take a
+drag only while the sidebar is unfolded. `Esc`, or letting go anywhere else,
+moves nothing. The move can be undone as any other. With a touch screen,
+dragging the list scrolls it instead.
 
 To act on several conversations at once, choose them in the list: click one
 with `Cmd` (`Ctrl` on Linux and Windows) to add it to those chosen or take it
@@ -301,8 +329,28 @@ If an automatic read is still pending, **Mark unread** waits for it to succeed
 before it is sent. If that read fails or times out, the pending action reports
 an error and is taken back.
 
-Ruston Mail does not permanently delete mail. It also cannot create, rename, or
-remove folders and labels yet.
+In Trash and in Spam, **Delete permanently** deletes the conversation for
+good, from the reader's toolbar or a row's menu, and with several chosen it
+deletes all of them; **Empty Trash** or **Empty Spam**, beside **Refresh**,
+deletes everything there. Each asks first, and nothing it deletes can be
+brought back, so no undo is offered. Search results never offer it, since they
+can come from any folder. Ruston Mail cannot create, rename, or remove folders
+and labels yet.
+
+To have Trash and Spam emptied of old mail on their own, choose how long mail
+may stay there in **Delete mail in Trash and Spam**, under Settings ›
+General: **After a day**, **After a week** or **After a month** (30 days).
+**Never**, the default, keeps it there. Ruston Mail asks once before it
+starts, and each account has its own choice. It checks while it is open, at
+most once an hour, and as it starts if a check is due; nothing is checked
+while it is closed. The first check deletes nothing: it notes what is in
+Trash and Spam. A check a whole day, week or month later deletes for good
+what it finds there again, and says at the foot of the window how many
+messages went. Mail no longer there by then stays, and mail put there since
+waits for the check after, so nothing goes sooner than the period after
+Ruston Mail first found it there. The demo never deletes anything this way.
+While it is on, Trash and Spam say so at the top of their list, with how long
+mail stays and **Change**, which opens Settings › General.
 
 Right-click a link in a message for **Open link…**, which asks first like a
 click does, or **Copy link**, which copies its address without opening it.
@@ -336,7 +384,8 @@ replaced, including a blank draft or a message being sent. A notice lets you
 dismiss the waiting link; otherwise, finish or close your draft normally to
 open it. Links also wait while Settings, link confirmation, a file dialog, or
 the main-window closing confirmation is open. Closing the app or ending a
-session clears pending links. At most 16 links can wait, with 16 KiB per URL.
+session clears pending links. At most 16 links can wait, with 16 KiB per URL;
+launching Ruston Mail with more at once stops and says there are too many.
 
 Launching Ruston again activates the existing instance for that user; the demo
 has its own instance. The system can restrict bringing a window to the front,
@@ -348,7 +397,9 @@ Apps > Default apps.
 
 ## Attachments
 
-Choose **Save** to save an attachment in the system Downloads folder. Ruston Mail
+A message's files are listed after its text, under a line that counts them and
+adds up their size, each with an icon for its kind, its name and its size.
+Choose a file to save it in the system Downloads folder. Ruston Mail
 uses a safe file name and never replaces an existing file; it adds a number to
 the new name instead. Saved attachments are marked as downloaded from the
 internet, like a browser's downloads: on macOS, Gatekeeper checks a program
@@ -356,18 +407,18 @@ before it opens, and on Windows, SmartScreen checks it before it runs and
 Office opens documents in Protected View.
 
 The parts of a message's body, such as a picture some mail apps place within
-the text, are listed after its files, as **In the message**. The reader does
-not show them within the text, but they save the same way.
+the text, are listed after its files, under **In the message**, and save the
+same way.
 
-Choose **Save as…** to select another folder or filename in the native save
-dialog. Cancelling does not download or write the attachment. Choose a new
+Choose the folder at the end of a file, **Save as…**, to select another folder
+or filename in the native save dialog. Cancelling does not download or write the attachment. Choose a new
 filename: this action also never replaces an existing file, even if the native
 dialog offers replacement. If the destination exists, Ruston shows an error
 and you can choose another name.
 
 A saved attachment is confirmed at the foot of the list, with a button that
-reveals it in the file manager; a save that fails says why under the
-attachment itself. Use **Attach…**
+reveals it in the file manager; a save that fails marks its file and says why
+under the files. Use **Attach…**
 beside **Send** in the composer to add local files to an outgoing message, or
 drop files on the window that shows the message being written. Dropping files
 is not available on Wayland.
@@ -393,7 +444,8 @@ their own: the body's covers them. Ruston refuses to save one only when the
 body's signature is invalid, and saves it otherwise, as it shows such a body:
 unsigned, or unverified because the sender's keys are not available. A
 forward sends them as attachments of its own, pictures shown in the body
-among them.
+among them. A body of more than a thousand parts shows as plain text, with
+no attachments listed from inside it.
 
 New local attachments are limited to 32 MiB per file and 128 MiB combined in
 both the desktop and CLI. These are Ruston's safety limits; Proton may impose
@@ -414,6 +466,20 @@ digits, and hyphens. Type an international domain, including one with accents,
 in its `xn--` form. Letters from another script that only look Latin, as in a
 fake `paypal.com`, are refused. When a domain's script is the only problem, the
 composer says how to send it anyway.
+
+To end what you write with the same text every time, choose a **Signature**
+under Settings › Writing: **None**, the default, adds nothing; **Ruston Mail's**
+adds the text you type in the box there; **Proton's** adds the signature each
+address has in Proton's settings, the one of the address the message goes out
+from, as text: its formatting and pictures are left out, and links show their
+address after their words. You change Proton's on the web; Settings shows each
+address's as it will be added. Choosing Proton's leaves your own text unused,
+kept for when you choose it again. New messages, replies and forwards then open
+with the signature below a blank line, and what you write goes above it; change
+or delete it in a message before sending, and it stays as it is in Settings.
+Choosing another address in **From** changes Proton's to that address's, while
+the message still ends with the one it had. A message left as it opened,
+signature and all, closes without asking. Each account has its own choice.
 
 To type international domains as they are written, turn on **Accept
 international domain names** under Settings → Advanced. The composer then
@@ -483,7 +549,9 @@ working with `Cmd+Z` and `Shift+Cmd+Z`. **View** has **Hide Sidebar**
 interface scale from Settings, and **Enter Full Screen**. **Window > Minimize**
 (`Cmd+M`), **Zoom** and the list of open windows work as in other Mac apps.
 
-The reader also offers **Reply**, **Reply all**, and **Forward**. A reply opens
+The reader also offers **Reply**, **Reply all**, and **Forward**: at the end of
+the row over the conversation, for its newest message, and in a conversation of
+several messages at the end of each open message too. A reply opens
 addressed to the addresses the original message asks replies to go to (its
 Reply-To), or to its sender; **Reply all** also copies in its other recipients,
 except your own addresses. Replying to a message you sent continues with the
@@ -547,11 +615,17 @@ Settings control:
 - Whether the pictures a message carries within it are shown.
 - Whether links require confirmation.
 - Whether the composer opens in the reading pane or a new window.
+- Which signature ends what you write, none by default: your own text, or
+  each address's signature from Proton, for the account open (Writing).
 - Plain-text or HTML sending.
 - Whether the composer checks recipient encryption while you write (Advanced).
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
+- The senders Proton has no keys for, which Ruston Mail does not ask about
+  again for ten minutes, with **Ask again** (Advanced).
+- Whether mail left in Trash and Spam is deleted for good on its own, after a
+  day, a week or a month, for the account open (General).
 - The folder shown at startup.
 - Dark or light appearance, or the system's, which a new install starts with.
 - Interface scale.
@@ -560,8 +634,8 @@ Settings control:
   panes keep their size.
 - How long notices at the foot of the window, such as **Message sent**, stay:
   from 3 to 10 seconds, 5 by default.
-- The system's interface font, which a new install starts with, or Ruston's
-  own, which stay the fallback either way.
+- Ruston's own typeface, which a new install starts with, or the system's
+  interface font; Ruston's stays the fallback either way.
 - A button to reset the window and pane sizes to their defaults immediately.
 - Whether Ruston Mail asks GitHub for its latest release (About).
 - On macOS, whether the Dock icon shows the unread inbox count; on Windows,
@@ -583,8 +657,8 @@ screen, and a control beside each password field to show or hide what you
 type.
 
 **Use system interface font** under Settings → Appearance changes no text size.
-A new install starts with it, and with the System theme, so the app looks as
-native apps do; settings saved by an earlier version keep what they had. macOS
+A new install starts with Ruston's own typeface, and with the System theme;
+settings saved by an earlier version keep what they had. macOS
 tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
 sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
@@ -822,7 +896,12 @@ action from the list acts on all of them, and Esc takes the marks away. While
 a list loads, the rows shown before it take no marks and no actions. In
 Trash or Spam, Ctrl+Backspace or `:delete` deletes the conversation forever,
 and `:empty` everything in the folder, only once you answer `y` to the
-question that names it; any other key keeps the mail.
+question that names it; any other key keeps the mail. Text you paste goes
+where keys type, on the command line or in a message, and never answers a
+question or acts as a key from the list. A terminal that marks pastes sends
+them whole; one that does not, such as Windows' console, sends a key for each
+character, so three or more keys that come at once, not all the same, count
+as pasted.
 
 `:` or Ctrl+K opens a command line at the foot; Tab completes a command or a
 name, Up and Down bring back the lines run before, Enter runs it and Esc
@@ -1001,9 +1080,10 @@ The CLI's `export --out DIRECTORY` saves reconstructed `.eml` messages with
 their decrypted attachments. These files are plaintext on disk. Existing files
 are never replaced: running the same export again into the same directory
 resumes it, skipping the messages already there, so use an empty directory to
-start over. A message that cannot be decrypted, or whose attachments cannot,
-or for which Proton refuses a request, as it does for a sender's address it no
-longer has, is skipped and listed, the rest are still exported, and the command
+start over. A message that cannot be decrypted, or whose attachments cannot or
+fail their signature check, or for which Proton refuses a request, as it does
+for a sender's address it no longer has, is skipped and listed, the rest are
+still exported, and the command
 then exits with an error. A network or session failure, or Proton being busy,
 stops the export; run it again to continue. Mail that arrives, or is deleted or moved, while it runs does not
 make it count a message twice toward `--max` or pass over one that was in

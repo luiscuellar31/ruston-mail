@@ -37,8 +37,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   waits in `accept` and serves one connection at a time, which has 200 ms to
   present the token, compared in constant time, and a total deadline, so idle
   connections cannot use up a later launch's retries. It wakes egui through a
-  bounded channel; shutdown joins it before releasing the lock, then removes the
-  record and the socket. The private activation directory contains only the
+  bounded channel; shutdown wakes it and joins it before releasing the lock,
+  then removes the record and the socket. A worker nothing can wake, its
+  socket removed while the window was open, is left to end with the process. The private activation directory contains only the
   lock, the socket and a port/token/process-ID record, whose port is 0 for the
   socket, never email contents. Windows keeps it in the
   local application data, which does not roam with the profile. The record lives only as
@@ -339,14 +340,25 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   the offset the last one was left at. Explicit reveal
   requests take precedence, and sign-out clears the anchors. No complete listing snapshot or
   persistent scroll data is added.
-  The reader's buttons act on the rows chosen (`Message::ApplyAction`); a row's
+  The reader's buttons sit on one row over the conversation
+  (`reader::toolbar_row`): its actions joined in one group of icons
+  (`widgets::segmented`), then Reply, Reply all and Forward for its newest
+  message, which a reader too narrow for both moves to a row of their own; in a
+  thread, each open message ends with its own. They act on the rows chosen
+  (`Message::ApplyAction`); a row's
   context menu names its row (`Message::ApplyRowAction`) and offers the same
   moves and flags, built by `reader::moves` and `reader::flags`, with the
   toolbar's Move to… list and, for one row, its label list
   (`reader::destination_list`, `reader::label_list`) in menus beside it. Both reach
   `App::apply_to_rows`, which acts through the demo service or
   `Mailbox::start_actions_on`, so a row acted on from its menu is never opened
-  or read automatically. The mailbox also keeps the rows chosen together with
+  or read automatically. A row dragged onto a place of the sidebar, or onto an
+  icon of the folded one, moves the same way
+  ([`ui/mailbox/dragging.rs`](../src/ui/mailbox/dragging.rs)): egui's drag
+  payload carries the row, whether the rows chosen with it go too, and
+  `reader::move_targets`, the places its menu's moves offer, which alone
+  outline themselves and take the drop as that menu's message. With a touch
+  screen, rows sense no drag, so a drag still scrolls the list. The mailbox also keeps the rows chosen together with
   Command or Shift (`ToggleSelected`, `SelectThrough`, and Shift with an arrow
   through `Mailbox::extend_selection`), with the row a Shift range starts from
   and its far end. Two or more close the reader, which shows how many and
@@ -363,6 +375,36 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   undo for all of them, from which a refused row drops. A message header's
   context menu copies its sender's or its recipients' addresses through
   `Message::CopyAddresses`, which `App` joins with commas for the clipboard.
+  In Trash or Spam, and never in search results (`Mailbox::deletes_for_good`),
+  the reader's toolbar, a row's menu and the menu of rows chosen together
+  offer `MailAction::DeleteForever`, and the list's header empties the folder
+  (`Message::EmptyFolder`). Neither starts before the person confirms it:
+  [`app/deletion.rs`](../src/app/deletion.rs) keeps the question
+  (`Deletion`), which the window shows as a dialog, `Esc` and a change of
+  folder drop, and only `Message::ConfirmDeletion` acts on. The rows then go
+  through the same queue as a move out of the view, with no undo; Proton's
+  service deletes a conversation only from the folder it is read in, refusing
+  a row with none, which All mail would stand for, and empties only Trash or
+  Spam (`Emptying` says it is on its way, or why Proton refused it).
+  Mail can also go on its own: an account that chose so in Settings › General
+  (`Accounts::delete_after`, a `DeleteAfter` of a day, a week or 30 days) has
+  [`app/auto_delete.rs`](../src/app/auto_delete.rs) check its Trash and Spam
+  as the mailbox refreshes itself, at most once an hour. A check reads the
+  last one, which [`auto_delete.rs`](../src/auto_delete.rs) keeps in a file
+  beside the settings, and acts only once a whole period has passed since: it
+  lists every message in Trash and Spam (`MailBackend::trash_and_spam`),
+  deletes for good those the last check found too (`auto_delete::found_again`,
+  then `MailBackend::delete_messages`), and keeps what it found, less what
+  went, for the next. So the first check after turning it on only notes what
+  is there, and nothing goes sooner than a whole period after a check first
+  found it. Turning it on asks first, as `Deletion::Automatic`; turning it off,
+  or the session ending, clears the flag `Checks` holds for the check under
+  way, which then neither deletes nor keeps anything. A check that deleted
+  something, or failed to, says so in a `Notice`, and Trash and Spam are
+  listed again. The demo process and settings held in memory keep no account
+  files (`Settings::account_files_folder`), so they are never checked. While
+  it is on, the list of Trash or Spam, never search results, says how long
+  mail stays there, with a link to Settings › General.
   An action shows as soon as it is asked for. A move out of the view takes the
   row away, offers its undo and names the row to open in its place. Starred and
   labels list mail wherever it sits, so a move to another folder keeps the row
@@ -469,21 +511,27 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
 - [`src/settings.rs`](../src/settings.rs) stores desktop preferences, a demo
   process in a file of its own, and moves a file it cannot read aside before
   saving defaults in its place. A first run, with no file yet, starts from
-  `Settings::first_run`: it follows the system's light or dark mode and takes
-  the system's font; `Settings::default()`, which the rest of the code and the
-  tests build on, keeps Dark and the bundled fonts, and a field a saved file
-  lacks reads as off. `App` writes settled settings off the
+  `Settings::first_run`: it follows the system's light or dark mode, and text
+  keeps the bundled fonts until Settings chooses the system's;
+  `Settings::default()`, which the rest of the code and the tests build on,
+  keeps Dark and the bundled fonts, and a field a saved file lacks reads as
+  off. `App` writes settled settings off the
   interface's thread, one write at a time, and counts a write only once it
   succeeds: one that fails is tried again with the next change and on
   quitting, not on every frame. The write on quitting waits for one still
   running, and the file keeps the newest revision written, so a write that
-  finishes late never undoes a newer one;
+  finishes late never undoes a newer one. `Settings::account_files_folder`
+  names the folder beside them for each account's own files, such as its
+  last automatic-deletion check, only for the settings a real account uses;
   [`src/downloads.rs`](../src/downloads.rs) writes downloaded attachments.
   Incoming attachment saves have a session and unique request ID. **Save as**
   chooses a destination before downloading; cancellation starts no download,
   and stale or duplicate choices/completions cannot change a later save. A
   save that lands becomes `App`'s `Notice::Saved`, and a failed one is kept
-  with its attachment's ID for that attachment's row to report. Both
+  with its attachment's ID, so the files listed after a message's body
+  ([`ui/reader/attachments.rs`](../src/ui/reader/attachments.rs), a chip each,
+  with an icon for the kind its name's extension says) mark its chip and say
+  why under them. Both
   save actions use the backend's signature checks before starting filesystem
   work on a blocking worker. Downloads use sanitized sender names with numeric
   collision suffixes; explicit destinations use the user's exact absolute path.
@@ -496,7 +544,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   bounds connection and reply to three seconds and falls back to opening the
   containing folder with `xdg-open`. Finder's `open -R` and that `xdg-open`
   are waited for like the browser opener below.
-  The widgets the views share, icon buttons and their menus, the check box,
+  The widgets the views share, icon buttons, groups of joined icon buttons
+  and the menus a button opens, the check box,
   text fields, buttons with their emphasis and confirmations, are in
   [`ui/widgets.rs`](../src/ui/widgets.rs), which takes its colours, sizes and
   icons from the theme.
@@ -540,9 +589,12 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   corner radii keep their size, which only the zoom changes. The reader stamps
   remembered block heights with the body text's height, so a new size lays
   the blocks out again.
-  Bundled typography stays primary by default. The optional system UI face is
-  San Francisco/Helvetica Neue on macOS, Segoe UI/Arial on Windows, or
-  Fontconfig's sans-serif family on Linux (with known local alternatives).
+  Bundled typography stays primary by default. It has one weight, so the
+  sidebar's chosen place is drawn twice, a physical pixel apart, to read as
+  bold (`fonts::single_weight`); the system's face is drawn once. The optional
+  system UI face is San Francisco/Helvetica Neue on macOS, Segoe UI/Arial on
+  Windows, or Fontconfig's sans-serif family on Linux (with known local
+  alternatives).
   Installed language fonts are appended to both families; the monospace
   primary and all existing sizes remain unchanged. Missing/invalid fonts are
   skipped. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;
@@ -562,7 +614,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   password step.
 - [`app/layout.rs`](../src/app/layout.rs) owns the minimum widths for usable
   columns, 200 points for the sidebar and the list and 410 for the reader,
-  room for its toolbar on one line with the label menu at the usual text size,
+  room for its toolbar on one line, the label menu and the replies included,
+  at the usual text size,
   and chooses compact presentation when they cannot fit beside the sidebar as
   it is: below 812 available egui points, or, folded, the strip's width and
   612. Dragging a divider stops at the same minimums.
@@ -701,9 +754,15 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag, and how many
-elements and attributes the tree would hold, running html5ever's tree builder
-over a tree that keeps nothing, and keeps a body over either limit
+tree would cost, a step for each element open around each tag, for each
+element above the last `<b>` or `<font>` left open at each run of text (the
+parser walks down to it to check it is still open, and a line break ends a
+run), and for each node before the one another is put in front of (markup in a table outside its
+cells goes before the table, and the sanitizer's tree looks for the table among
+what holds it, from the first), and how many
+nodes the tree would hold (elements with their attributes, and comments, which
+keep the text on either side apart), running html5ever's tree builder
+over a tree that keeps only where each node sits, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a
 copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
@@ -714,7 +773,11 @@ element of the same name within the hidden one does not end it. It also keeps
 `font-weight`, `font-style`, `text-decoration` and `text-align`: the parser
 follows them, `center` elements and the `align` of a paragraph, a heading, a
 cell or a row, through a bounded stack of styled elements, as a browser lets them apply within, and records them on each run's
-`SenderStyle` and each block's `centered`, apart from what tags did.
+`SenderStyle` and each block's `centered`, apart from what tags did. As
+WebKit and Blink do, a table set across the page (`width="100%"`; the
+sanitizer keeps a table's `width` for this) drops the centering a
+`center` element, an `align` or `-webkit-center` gives what holds it, while a
+style's `text-align: center` still reaches its cells.
 Margins, padding and borders it rewrites first, in
 [`html/spacing.rs`](../crates/ruston-core/src/html/spacing.rs), through
 ammonia's `attribute_filter`, which runs before its property filter. Read
@@ -748,7 +811,8 @@ follow one another. The reader sets them side by side with egui's `columns`
 where each gets 150 points, else one under the other; plain text and the CLI
 write them one after the other. The
 reader counts them unless **Use the sender's text styles** is off
-(`Reading::sender_text_styles`), centering a line that fits on one; the CLI
+(`Reading::sender_text_styles`), centering a line that fits on one, and each
+line a line break ends on its own; the CLI
 always writes them as Markdown markers. The same stack notes an element with a
 background of its own, `background-color` or a cell's `bgcolor`, white aside:
 when it ends having held nothing but one link of at most 60 characters, the
@@ -782,7 +846,10 @@ message asks for all its pictures as it opens, so they take
 turns, two fetched and decoded at once, and none starts after the first that
 does not fit. The pictures of the open conversation live in `App`, at most
 96 MiB decoded, and go with it; the reader keeps one texture for each and lets
-go of those `App` no longer has. The terminal shows none. The reader
+go of those `App` no longer has. Both keep them by message and then by
+attachment, as a saving file's row names its message too: a PGP/MIME body
+names its parts by their place in it, so two messages may each have a
+`mime-1`. The terminal shows none. The reader
 leaves it out, or draws it in grey with **Show text the sender hid**
 (`Reading::show_hidden_text`); the CLI, plain text and the search index always
 leave it out. A preformatted block has no runs to set text apart, so what the
@@ -801,8 +868,17 @@ table of data is one block, so `TableLayouts` keeps the same for its rows:
 laid out whole once, it remembers each row's height and each column's width,
 and after that only the rows near the screen are, with the columns as wide
 as the whole table made them, the first and last rows always. A screen
-reader, which reads what is out of sight too, and keyboard focus outside a
-text field, which moves among links, have everything laid out as before.
+reader, which reads what is out of sight too, keyboard focus outside a
+text field, which moves among links, and a text selection, which egui keeps
+only while it sees both its ends, have everything laid out as before. The
+reader's selectable text goes through `selectable_label`, which draws it as
+egui's `Label` does but, out of sight while text is selected, still hands it
+to egui's `LabelSelectionState` clipped to nothing: it keeps the end of the
+selection it holds and its part of a copy, paints nothing, and never takes
+the dragged end. While that text is dragged, `text_selection_scroll` scrolls
+the reader by the wheel, which egui's scroll areas refuse during any drag,
+and toward a pointer held at or past its top or bottom edge, moving the
+offset as egui's own wheel does, so the next frame shows it.
 
 The adapter maps the entire core `FullMessage` into `MailMessage`, preserving
 the body's `Verdict` through both conversation and individual message reads.
@@ -876,13 +952,15 @@ apartment stays up from the first toast on, so a click still reaches the
 callback after the worker that showed the toast has returned. Every toast
 carries one tag, so a new one replaces the last, and when notifications stop
 for an account the history Windows keeps for the app ID is cleared on a thread
-of its own. Windows reports no notification setting for the app until its
+of its own; a toast that went out as they stopped is hidden and the history
+cleared again. Windows reports no notification setting for the app until its
 first toast shows, so only a reported setting denies one. COM and file
 operations stay on a blocking worker. macOS uses UserNotifications authorization
 only with the matching `.app` bundle; it rereads authorization for each arrival
 and submits local notifications through completion blocks, under one
 identifier, so a new one replaces the last, and when notifications stop for an
-account it removes what it delivered from Notification Center. With the first
+account it removes what it delivered from Notification Center; one whose
+delivery completes after they stopped is removed again. With the first
 authorization request it sets the notification center's delegate, which
 answers a click by restoring and focusing the mailbox window, as on Windows;
 the center holds it weakly, so it stays for the life of the process. Native errors
@@ -907,11 +985,22 @@ or an answer to an address that can no longer send, leaves the choice to core,
 which sends from the first. Core writes the draft under the display name the
 address's settings give it, as Proton's own apps do, read with the account's
 addresses when the session opens and kept in the client; without one, the
-draft names none. One draft is open at a time: asking
+draft names none. Each address's signature comes the same way (core's
+`AddressSettings`), and `Client::signature` gives it as plain text through
+`html::to_text`, a line under the last, without the blank line that would
+part the blocks Proton's editor writes for its lines. One draft is open at a time: asking
 for a new message, a reply or a forward while one is open leaves it as it is,
 marks it so the composer says why, and, in its own window, returns
 `UiEffect::RaiseComposer`, which the shell turns into un-minimizing and
-focusing that window.
+focusing that window. A draft opens with the signature the open account
+chose (`Accounts::sign_with`, Settings › Writing, none by default): its own
+text (`Accounts::signature`), or Proton's for the address it goes out from,
+which `ProtonMailService` reads once a session and `MailBackend::signature`
+gives. It goes below an empty line, after an email link's text when one opened
+it, and the draft keeps what it opened with as `Compose::opened_body`: a body
+left that way, or emptied, is not writing, so closing it asks nothing, and its
+editor starts above the signature. Choosing another sender swaps the
+signature while the body still ends with the old one.
 
 A draft never crosses into another account's session. When Proton ends the
 session (`AuthError::SessionExpired`, a refused send included),
@@ -1028,7 +1117,8 @@ instead of an unknown outcome.
   without asking.
 - [`interrupt.rs`](../crates/ruston-cli/src/interrupt.rs) handles Ctrl+C in
   every command, and in the terminal interface until it opens, while it signs
-  in or resumes the session; once open, the interface reads it as a key. The
+  in or resumes the session; once open, the interface reads it as a key, and
+  an interrupt sent from outside is the interface's to end on. The
   demo, which has no session, leaves it at its default. Ctrl+C waits through core's
   `Client::settle_session` for any token refresh of the profile to be saved,
   saying so after a quarter of a second, and then ends the program as its
@@ -1047,8 +1137,9 @@ instead of an unknown outcome.
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, or
   while Ctrl+Z suspends it where the shell has job control; on Unix,
-  SIGTERM and SIGHUP end it as quitting does, rather than as their default,
-  which would leave all of that on, and an async
+  SIGTERM, SIGHUP and a SIGINT sent from outside, as `kill -INT` or
+  `timeout -s INT` send it, end it as quitting does, rather than as their
+  default, which would leave all of that on, and an async
   loop over crossterm's event stream, less the mouse moving, which asks for
   nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
@@ -1172,7 +1263,12 @@ instead of an unknown outcome.
   crossterm's reader there stops after the first kilobyte of keys that come
   at once, until another key comes, while it reads a marked paste to its
   end, which arrives as one event. Windows reads keys from the console,
-  which marks no pastes.
+  which marks no pastes, and a terminal may not mark them either:
+  [`tui/paste.rs`](../crates/ruston-cli/src/tui/paste.rs) takes the events
+  that came with each one read, and three or more keys that type, not all
+  the same, read together become one paste, since keys typed come one at a
+  time and a held key repeats one. The loop then handles them one at a time,
+  each after the last one's change.
   [`tui/command.rs`](../crates/ruston-cli/src/tui/command.rs) is the command
   line `:` opens: its text, the lines run before, Tab's completion and what a
   line asks for; while it is open the state gets each key as typed, and runs
@@ -1236,7 +1332,9 @@ instead of an unknown outcome.
   default read format and for every message `conversations read` shows: each
   word within its style's markers, struck text included, and each line of a
   link within its brackets. It represents at most eight levels of quotes and
-  lists and caps converted output at 1 MiB, including a truncation notice.
+  lists and caps converted output at 1 MiB, including a truncation notice, and
+  a thread cuts a plain body at the same size, which the terminal interface
+  would otherwise lay out whole at every key.
   Output is accumulated directly in a bounded buffer, and core's
   `rich::parse_within` keeps the body's text, span storage, link targets and
   blocks within the same budget, so conversion stops earlier when that is full.
@@ -1344,8 +1442,9 @@ instead of an unknown outcome.
   Conversation reads fetch missing bodies with at most three requests in flight,
   then decrypt them in oldest-first order before returning the complete thread
   to either frontend. The keys of every distinct sender are asked for together
-  first, so each sender is looked up once and no body waits for another's
-  lookup. Decrypting, MIME parsing and sanitizing run on the blocking pool, up
+  while the bodies download, so each sender is looked up once, no body waits
+  for another's lookup, and a body waits for its sender's only to be opened.
+  Decrypting, MIME parsing and sanitizing run on the blocking pool, up
   to three bodies at a time while the next ones download. A decrypted MIME body
   reads as every part of its HTML version, in order, or of its text version
   when it has none, so text around an image is not cut after the first part.
@@ -1375,8 +1474,12 @@ instead of an unknown outcome.
   Before downloading a signed attachment, core resolves the sender's public
   keys through its bounded key cache, whose entries expire after ten minutes.
   Keys Proton marks as compromised are left out, for attachments and message
-  bodies alike. A failed lookup returns its own error, and a body read during
-  one is shown unverified. After decryption it verifies the nonempty
+  bodies alike. A sender Proton has no keys for is kept too, as an empty
+  entry, so their mail opens without asking again; `Client` lists those
+  senders (`senders_without_keys`) and forgets them, which the desktop's
+  Settings › Advanced shows and its **Ask again** does. A failed lookup
+  returns its own error, is never kept, and a body read during one is shown
+  unverified. After decryption it verifies the nonempty
   armored detached `Signature` against the plaintext. Missing usable keys,
   malformed signatures, and mismatches return `AttachmentVerificationFailed`
   before any bytes reach a caller or saving callback; discarded plaintext is
@@ -1397,16 +1500,24 @@ instead of an unknown outcome.
   one fetches and decrypts the message again with the sender's keys and
   returns that part, while `for_each_attachment` opens the body once with
   them for all its parts, and export takes them from the body it opens for
-  the file, without keys; only an `Invalid` body verdict
+  the file, the only body it asks the sender's keys for; only an `Invalid` body verdict
   refuses it with `AttachmentVerificationFailed`, while an unsigned body, or
   one left unverified because no sender keys were found, lets it through, as
-  reading shows such a body.
+  reading shows such a body. Core reads such a body with mail-parser and lets
+  go of the messages nested in it one after the other, so a body of tens of
+  thousands of `message/rfc822` parts, each inside the last, does not run a
+  worker thread out of stack. A body of more than a thousand parts is read
+  as text with none of them, as an HTML body too costly to build is read as
+  its text.
 - [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs) owns live CLI EML
-  reconstruction. It decrypts one message and then downloads each attachment
+  reconstruction. It decrypts a message and then downloads each attachment
   using the same metadata, those inside a PGP/MIME body taken from the body
   it decrypted, writing MIME parts sequentially to a hidden
-  temporary file. Message-ID comes from Proton's `ExternalID`, and
-  In-Reply-To and References from the message's raw `Header`; an ID that is
+  temporary file. Up to three messages of a page are under way at once and
+  are reported in listing order; when one stops the export, the others are
+  let go of and their hidden files removed. Message-ID comes from Proton's
+  `ExternalID`, and In-Reply-To and References from the message's raw
+  `Header`; an ID that is
   not printable ASCII, or that holds a bracket, is left out rather than
   written. A complete file is hard-linked to its final name, which
   fails rather than replace an existing export; file systems without hard
@@ -1419,7 +1530,9 @@ instead of an unknown outcome.
   message once while the folder changes: one that mail arriving meanwhile
   pushes onto the next page is passed over there, and a total that shrinks
   lists the pages already gone through again, where deleted or moved mail
-  moved later messages. The CLI
+  moved later messages. It lists no further than one page past the folder's
+  total, as far as arriving mail pushes a message, so a full page answered
+  whatever page was asked does not keep it listing. The CLI
   [export handler](../crates/ruston-cli/src/commands/export.rs) chooses the
   destination and reports the result, exiting with an error when a message was
   skipped; demo mode writes fictional sample mail.
@@ -1427,8 +1540,9 @@ instead of an unknown outcome.
   files that hold decrypted mail so only their owner can open them: mode `0600`
   on Unix, and on Windows an access list for the owner, the system and
   administrators, in place as the file is created, that inherits nothing from
-  its folder. The EML export writes with it, and `mail::export` re-exports it
-  for the CLI, which saves decrypted bodies with it.
+  its folder. The EML export and saved attachments write with it, and
+  `mail::export` re-exports it for the CLI, which saves decrypted bodies with
+  it.
 - [`text.rs`](../crates/ruston-core/src/text.rs) names the characters that
   draw as nothing, `is_invisible_mark`: attachment file names, the CLI's
   output and desktop notifications drop them.
@@ -1549,7 +1663,7 @@ instead of an unknown outcome.
 | Desktop email links and instance activation | [`src/mailto.rs`](../src/mailto.rs), [`src/launch.rs`](../src/launch.rs), [`src/app/mailto.rs`](../src/app/mailto.rs) | [`src/launch/macos.rs`](../src/launch/macos.rs), [`src/ui/mod.rs`](../src/ui/mod.rs), platform packaging |
 | CLI message reading | [`commands/messages.rs`](../crates/ruston-cli/src/commands/messages.rs) | [`render.rs`](../crates/ruston-cli/src/render.rs), [`render/html.rs`](../crates/ruston-cli/src/render/html.rs), core [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) and [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs) |
 | Compose, send, and outgoing attachments | [`src/app/compose.rs`](../src/app/compose.rs), [`src/mail/outgoing.rs`](../src/mail/outgoing.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/send.rs`](../crates/ruston-core/src/mail/send.rs), [`mail/recipients.rs`](../crates/ruston-core/src/mail/recipients.rs), [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
-| Downloading received attachments | Desktop [`src/app/attachments.rs`](../src/app/attachments.rs), [`src/downloads.rs`](../src/downloads.rs); CLI [`commands/attachments.rs`](../crates/ruston-cli/src/commands/attachments.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
+| Downloading received attachments | Desktop [`src/app/attachments.rs`](../src/app/attachments.rs), [`src/ui/reader/attachments.rs`](../src/ui/reader/attachments.rs), [`src/downloads.rs`](../src/downloads.rs); CLI [`commands/attachments.rs`](../crates/ruston-cli/src/commands/attachments.rs) | [`src/mail/proton.rs`](../src/mail/proton.rs), core [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
 | Desktop update notice | [`src/releases.rs`](../src/releases.rs), [`src/app/updates.rs`](../src/app/updates.rs) | [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/ui/mailbox.rs`](../src/ui/mailbox.rs), [`src/ui/mod.rs`](../src/ui/mod.rs) |
 | Native file dialogs and revealing saved files | [`src/ui/dialogs.rs`](../src/ui/dialogs.rs), [`src/file_manager.rs`](../src/file_manager.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/app/effect.rs`](../src/app/effect.rs) |
 | CLI EML export | [`commands/export.rs`](../crates/ruston-cli/src/commands/export.rs) | Core [`mail/export.rs`](../crates/ruston-core/src/mail/export.rs), [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs), [`mail/attachments.rs`](../crates/ruston-core/src/mail/attachments.rs) |
@@ -1561,6 +1675,7 @@ instead of an unknown outcome.
 | Offline demo data | [`src/mail/demo.rs`](../src/mail/demo.rs), [`crates/ruston-cli/src/demo.rs`](../crates/ruston-cli/src/demo.rs) | Each frontend's entry point |
 | Desktop identity and icons | [`src/ui/identity.rs`](../src/ui/identity.rs), [`build.rs`](../build.rs) | [`packaging/linux/`](../packaging/linux/), [`assets/icons/hicolor/`](../assets/icons/hicolor/), [`assets/windows/`](../assets/windows/), [`packaging/macos/`](../packaging/macos/) |
 | macOS menus, window chrome, and safe root closing | [`src/ui/macos.rs`](../src/ui/macos.rs), [`src/ui/close.rs`](../src/ui/close.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/ui/theme.rs`](../src/ui/theme.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/app/compose.rs`](../src/app/compose.rs) |
+| Deleting Trash and Spam on its own | [`src/auto_delete.rs`](../src/auto_delete.rs), [`src/app/auto_delete.rs`](../src/app/auto_delete.rs) | [`src/accounts.rs`](../src/accounts.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), [privacy guide](PRIVACY.md) |
 | Desktop new-mail detection and notifications | [`src/app/notifications.rs`](../src/app/notifications.rs), [`src/ui/notifications.rs`](../src/ui/notifications.rs) | [`src/ui/auto_refresh.rs`](../src/ui/auto_refresh.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), native [`src/ui/notifications/`](../src/ui/notifications/) |
 | Build, packaging, and CI | [Workspace manifest](../Cargo.toml), [`packaging/`](../packaging/) | [CI workflows](../.github/workflows/), [development guide](DEVELOPMENT.md) |
 
@@ -1572,10 +1687,15 @@ its former `default` session remains available with `--profile default`.
 The desktop's settings record its accounts, at most five
 ([`src/accounts.rs`](../src/accounts.rs)): each one's profile, `ruston` for the
 first and the first free of `ruston-2` to `ruston-5` for the others, the
-address it last signed in as, the folder it last read, and which one is open; a
+address it last signed in as, the folder it last read, how long its Trash and
+Spam keep mail before deleting it on their own, which signature it writes with
+and its own text for one, and which one is open; a
 damaged or hand-edited list keeps only those profiles, each once. Another
 address signing in under a profile is another account, which starts in its own
-Inbox. One account is open at a time
+Inbox, deleting nothing on its own and with no signature. An account that deletes on its own keeps
+its last check in `auto-delete-<profile>.json` beside the settings, which
+turning that off, signing out, or another account opening under the profile
+forgets. One account is open at a time
 ([`src/app/accounts.rs`](../src/app/accounts.rs)). Switching closes the open
 mailbox as signing out does, dropping every piece of that session's state,
 but revokes nothing: the session stays saved, and the other account's opens
@@ -1752,7 +1872,9 @@ completed pages or messages remain cached if a later result is rejected.
 `Cache`'s public methods only open and read; every write goes through one of
 these checks, and the unchecked writes tests set up data with exist only in
 test builds.
-Initial cursor creation is also conditional. When Proton
+Initial cursor creation is also conditional. A batch that says more events
+follow but leaves the cursor where it was ends the sync with
+`Error::CacheChanged` rather than ask for the same batch again. When Proton
 requests a full refresh, sync pages through all message metadata into temporary
 SQLite tables, then replaces the cache and event cursor in one transaction. A
 failed rebuild leaves the cached offline data and cursor intact. Sync catches up
@@ -1805,13 +1927,16 @@ Linux validates the desktop entry and the AppStream metadata in
 software centers and AppImage catalogs. Windows additionally builds both
 executables and checks them with
 [`verify-windows.ps1`](../packaging/windows/verify-windows.ps1): architecture,
-window or console subsystem, DLLs Windows includes, manifest, and version
+window or console subsystem, the exploit mitigations (high-entropy ASLR, DEP
+and Control Flow Guard), DLLs Windows includes, manifest, and version
 information. Root [`build.rs`](../build.rs) uses `winresource` only for Windows
 targets to embed the ICO, Cargo version and an application manifest in
 `ruston.exe`; the CLI's [`build.rs`](../crates/ruston-cli/build.rs) embeds its
 version and manifest, inline so the published crate needs no files outside it.
 [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically
-for MSVC targets, so neither executable needs the Visual C++ redistributable.
+for MSVC targets, so neither executable needs the Visual C++ redistributable,
+and builds them, the C that build scripts compile included, with Control Flow
+Guard.
 Committed Linux PNGs
 and the Windows ICO are derived from the existing logo by
 [`packaging/generate-desktop-icons.py`](../packaging/generate-desktop-icons.py).

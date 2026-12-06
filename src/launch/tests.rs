@@ -271,6 +271,27 @@ fn queue_overflow_is_reported_and_does_not_replace_accepted_requests() {
 }
 
 #[test]
+fn too_many_email_links_at_once_are_said_to_be_too_many() {
+    let links = || (0..=MAX_PENDING).map(|n| format!("mailto:person{n}@example.org"));
+    let Err(error) = arguments(links().map(Into::into)) else {
+        panic!("too many links were taken");
+    };
+    assert_eq!(error.to_string(), "more than 16 email links at once");
+
+    let directory = Directory::new();
+    let urls = links()
+        .map(|url| Argument {
+            request: Request::parse(&url),
+            url,
+        })
+        .collect();
+    let Err(error) = Instance::start_at(&directory.0, urls) else {
+        panic!("a start with too many links went ahead");
+    };
+    assert_eq!(error.to_string(), "more than 16 email links at once");
+}
+
+#[test]
 fn arguments_cannot_be_used_as_command_options_or_arbitrary_urls() {
     assert!(arguments(["--", "mailto:a@example.org"].map(Into::into)).is_ok());
     for arg in [
@@ -387,6 +408,27 @@ fn on_unix_launches_meet_on_a_socket_only_this_user_can_reach() {
     );
     drop(instance);
     assert!(!socket.exists(), "the socket outlived its instance");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_ends_even_once_its_socket_was_removed() {
+    let directory = Directory::new();
+    let folder = directory.0.clone();
+    let (closed, done) = mpsc::channel();
+    // On a thread of its own, which a close that never ends keeps.
+    thread::spawn(move || {
+        let instance = primary(&folder, Vec::new());
+        // A cleaner, or someone tidying the configuration folder, took it
+        // away while the window was open: nothing can reach the listener.
+        fs::remove_file(folder.join(SOCKET)).unwrap();
+        drop(instance);
+        let _ = closed.send(());
+    });
+    assert!(
+        done.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "closing waited for a worker nothing could wake"
+    );
 }
 
 #[cfg(unix)]

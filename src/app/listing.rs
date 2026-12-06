@@ -2,7 +2,8 @@
 //! pages, refreshing them, a search, the account's folders and the counts.
 
 use super::{
-    App, Effects, ListStatus, Mailbox, Message, PageRequest, RequestId, SearchRequest, SessionEpoch,
+    App, Effects, Emptying, ListStatus, Mailbox, Message, PageRequest, RequestId, SearchRequest,
+    SessionEpoch,
 };
 use crate::mail::{ConversationPage, Folder, ListFilter, ListOrder, MailboxError, OwnPlaces};
 
@@ -75,6 +76,11 @@ impl App {
         }
         self.showing_settings = false;
         self.session.pending_link = None;
+        self.session.pending_deletion = None;
+        // A refusal belongs to the folder it was asked in.
+        if matches!(self.session.emptying, Some(Emptying::Failed(..))) {
+            self.session.emptying = None;
+        }
         self.session.failed_save = None;
         self.remember_folder(&folder);
         let request = self.next_request();
@@ -233,7 +239,7 @@ impl App {
         } else {
             self.fetch_new_mail_notification()
         };
-        Effects::batch([refresh, notifications])
+        Effects::batch([refresh, notifications, self.start_auto_delete()])
     }
 
     pub(super) fn load_more_conversations(&mut self) -> Effects {

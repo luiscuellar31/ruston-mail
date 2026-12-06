@@ -26,7 +26,7 @@ pub async fn run(
         Some(folder) => client.cache_folder(&folder, max_pages, page_size).await?,
         None => 0,
     };
-    if ctx.json {
+    if ctx.output.is_json() {
         let mut reported = render::sync_report_json(&report);
         reported["backfilled"] = backfilled.into();
         render::json_out(&reported);

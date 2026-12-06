@@ -6,6 +6,7 @@ mod proton;
 mod threading;
 
 pub use ruston_core::{AddressInfo, Verdict};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Shared bound for scheduled inspections and their backend requests.
@@ -44,6 +45,29 @@ impl MailBackend {
         }
     }
 
+    /// The IDs of every message in Trash and in Spam, as a check for mail to
+    /// delete on its own reads them.
+    pub async fn trash_and_spam(&self) -> Result<HashSet<String>, MailboxError> {
+        match self {
+            Self::Proton(service) => service.trash_and_spam().await,
+            Self::Demo(service) => Ok(service.trash_and_spam()),
+        }
+    }
+
+    /// Deletes for good these messages, which such a check found in Trash
+    /// or Spam.
+    pub async fn delete_messages(&self, ids: &[String]) -> Result<(), MailboxError> {
+        match self {
+            Self::Proton(service) => service.delete_messages(ids).await,
+            Self::Demo(service) => {
+                for id in ids {
+                    service.delete_forever(id);
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub fn demo() -> Self {
         Self::Demo(demo::DemoMailbox::new())
     }
@@ -54,6 +78,32 @@ impl MailBackend {
         match self {
             Self::Proton(service) => service.addresses().to_vec(),
             Self::Demo(service) => service.addresses(),
+        }
+    }
+
+    /// The senders found to have no keys to check their signatures with,
+    /// which are not asked about again for a while; the demo has none.
+    pub async fn senders_without_keys(&self) -> Vec<String> {
+        match self {
+            Self::Proton(service) => service.senders_without_keys().await,
+            Self::Demo(_) => Vec::new(),
+        }
+    }
+
+    /// Forgets them, so the next message from one asks Proton again.
+    pub async fn forget_senders_without_keys(&self) {
+        if let Self::Proton(service) = self {
+            service.forget_senders_without_keys().await;
+        }
+    }
+
+    /// The signature Proton keeps for the address mail goes out `from`, as
+    /// plain text: the first address's when none is chosen; empty when it
+    /// has none.
+    pub fn signature(&self, from: Option<&str>) -> String {
+        match self {
+            Self::Proton(service) => service.signature(from).to_owned(),
+            Self::Demo(service) => service.signature(from).to_owned(),
         }
     }
 

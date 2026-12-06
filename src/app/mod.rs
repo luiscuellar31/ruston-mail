@@ -1,7 +1,9 @@
 mod accounts;
 mod attachments;
 mod auth;
+mod auto_delete;
 mod compose;
+mod deletion;
 mod effect;
 mod inspection;
 mod keys;
@@ -23,6 +25,8 @@ use std::sync::{Arc, Mutex};
 use futures::future::{AbortHandle, Abortable};
 use inspection::Inspections;
 
+use crate::accounts::SignWith;
+use crate::auto_delete::DeleteAfter;
 use crate::downloads::SaveError;
 use crate::releases::{self, Version};
 use crate::settings::{Appearance, ComposePlacement, Panels, Settings, StartFolder, Window};
@@ -43,6 +47,7 @@ use auth::LoginForm;
 pub use auth::{AuthState, SignInStep};
 use compose::ParkedDraft;
 pub use compose::{AnswerKind, Answering, Compose, ComposeField, ComposeId, Sending};
+pub use deletion::{Deletion, Emptying};
 pub use effect::{Effect, Effects, UiEffect};
 pub use keys::{Key, KeyPress};
 pub use layout::{
@@ -60,7 +65,7 @@ pub use mailbox::{
     Step, UndoMove,
 };
 pub use mailto::MailtoError;
-pub use pictures::InlineImage;
+pub use pictures::{InlineImage, MessagePictures};
 pub use reader::{ConversationReader, ReaderState};
 pub use updates::UpdateStatus;
 
@@ -158,6 +163,20 @@ pub enum Message {
     /// Applies one action to a listed row without opening it, as the row's
     /// menu does.
     ApplyRowAction(String, MailAction),
+    /// Asks before everything in the Trash or Spam listed goes for good.
+    EmptyFolder,
+    /// Deletes for good what the person was asked about.
+    ConfirmDeletion,
+    /// Keeps what the person was asked about.
+    CancelDeletion,
+    /// What Proton made of emptying a folder.
+    FolderEmptied(SessionEpoch, Folder, Result<(), MailboxError>),
+    /// What a check of Trash and Spam for mail to delete on its own did.
+    AutoDeleteChecked(
+        SessionEpoch,
+        RequestId,
+        Result<auto_delete::Checked, MailboxError>,
+    ),
     /// Puts the last moved conversation back where it came from.
     UndoMove,
     /// Lets this temporary undo offer expire if it is still current.
@@ -223,12 +242,22 @@ pub enum Message {
     /// The reader reached a picture the message carries: its message and
     /// the attachment it is.
     LoadInlineImage(String, String),
-    /// A picture arrived, decoded, or could not be shown.
-    InlineImageLoaded(SessionEpoch, String, Option<Arc<crate::pictures::Picture>>),
+    /// A picture arrived, decoded, or could not be shown: its message, the
+    /// attachment it is, and the picture.
+    InlineImageLoaded(
+        SessionEpoch,
+        String,
+        String,
+        Option<Arc<crate::pictures::Picture>>,
+    ),
     /// Reveals a downloaded file in the system file manager.
     RevealAttachment(PathBuf),
     /// Shows or hides Settings beside the mailbox sidebar.
     ShowSettings(bool),
+    /// The senders found to have no keys, for Settings to list.
+    SendersWithoutKeys(SessionEpoch, Vec<String>),
+    /// Forgets which senders were found to have no keys.
+    ForgetSendersWithoutKeys,
     /// Shows one part of Settings in place of the one shown.
     ShowSettingsSection(SettingsSection),
     /// Opens the project's own repository from the About card.
@@ -277,6 +306,16 @@ pub enum Message {
     SetDesktopNotifications(bool),
     /// Keeps a notice at the foot of the window up for this many seconds.
     SetNoticeSeconds(u64),
+    /// Lets mail stay this long in the open account's Trash and Spam before
+    /// it goes for good on its own, asking first when it never did; none
+    /// keeps it there.
+    SetDeleteAfter(Option<DeleteAfter>),
+    /// Keeps this text as the signature the open account writes with when
+    /// it chooses its own.
+    SetSignature(String),
+    /// Ends what the open account writes with the signature this names;
+    /// none ends it with nothing.
+    SetSignWith(Option<SignWith>),
     /// Picks the folder a run opens in.
     SetStartFolder(StartFolder),
     /// Writes a message out as HTML, or as plain text.
@@ -352,6 +391,10 @@ pub enum Notice {
     Saved(PathBuf),
     /// A newer release is out, with this number.
     UpdateAvailable(Version),
+    /// This many messages went from Trash and Spam on their own.
+    AutoDeleted(usize),
+    /// Deleting what was due in Trash and Spam failed, for some of it or all.
+    AutoDeleteFailed,
 }
 
 /// What a session gathers and no other may see: all of it goes when the
@@ -360,6 +403,10 @@ pub enum Notice {
 struct SessionState {
     /// A link clicked in a message, waiting for the user to confirm it.
     pending_link: Option<PendingLink>,
+    /// Mail waiting for the user to confirm it is deleted for good.
+    pending_deletion: Option<Deletion>,
+    /// Emptying Trash or Spam, on its way or refused.
+    emptying: Option<Emptying>,
     pending_mailto: std::collections::VecDeque<crate::mailto::Request>,
     mailto_error: Option<MailtoError>,
     /// The folders the account made, which the sidebar shows below Proton's
@@ -377,11 +424,17 @@ struct SessionState {
     read_once_shown: Option<String>,
     /// The confirmation shown at the foot of the mailbox.
     notice: Option<Notice>,
-    /// The attachment whose last save failed, by ID, and why; its row says so.
-    failed_save: Option<(String, SaveError)>,
+    /// The attachment whose last save failed, by its message's ID and its
+    /// own, and why; its row says so.
+    failed_save: Option<(String, String, SaveError)>,
     /// The attachment in flight, preventing duplicate downloads.
     saving_attachment: Option<AttachmentSave>,
     new_mail: notifications::NewMail,
+    /// The checks for mail to delete on its own; the one under way stops
+    /// with the session.
+    auto_delete: auto_delete::Checks,
+    /// The senders found to have no keys, as Settings last asked.
+    senders_without_keys: Vec<String>,
 }
 
 pub struct App {
@@ -424,6 +477,9 @@ pub struct App {
     session: SessionState,
     /// What the app remembers between runs.
     settings: Settings,
+    /// The folder that keeps each account's own files, beside the settings
+    /// of a real account; none for the demo's and for settings in memory.
+    account_files: Option<PathBuf>,
     /// Settings changes and the last revision written to disk.
     /// The UI waits for resizing to settle before calling [`Self::save_settings`].
     settings_revision: u64,
@@ -452,8 +508,8 @@ pub struct App {
     /// Changes for each opened draft so asynchronous attachment pickers from a
     /// closed or discarded draft cannot inject files into a subsequent draft.
     last_compose_id: ComposeId,
-    /// The pictures of the open conversation, by attachment.
-    inline_images: HashMap<String, InlineImage>,
+    /// The pictures of the open conversation, by message.
+    inline_images: HashMap<String, pictures::MessagePictures>,
     /// The turns those pictures take to be fetched.
     picture_turns: pictures::Turns,
     /// What checking for updates last found, while it is on.
@@ -481,6 +537,7 @@ impl App {
     }
 
     fn new(settings: Settings) -> Self {
+        let account_files = settings.account_files_folder();
         Self {
             demo_process: false,
             auth_state: AuthState::CheckingSession,
@@ -501,6 +558,7 @@ impl App {
             preload: None,
             session: SessionState::default(),
             settings,
+            account_files,
             settings_revision: 0,
             settings_written: 0,
             settings_failed: None,
@@ -576,6 +634,34 @@ impl App {
             Some(account.to_owned()),
         );
         app
+    }
+
+    /// The senders found to have no keys to check their signatures with,
+    /// as Settings last asked.
+    pub fn senders_without_keys(&self) -> &[String] {
+        &self.session.senders_without_keys
+    }
+
+    /// Asks which senders were found to have no keys, for Settings to list.
+    fn list_senders_without_keys(&self) -> Effects {
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        let epoch = self.session_epoch;
+        Effects::perform(
+            async move { backend.senders_without_keys().await },
+            move |senders| Message::SendersWithoutKeys(epoch, senders),
+        )
+    }
+
+    /// Forgets which senders were found to have no keys, so the next message
+    /// from one asks Proton again; Settings lists none from then on.
+    fn forget_senders_without_keys(&mut self) -> Effects {
+        self.session.senders_without_keys.clear();
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        Effects::background(async move { backend.forget_senders_without_keys().await })
     }
 
     /// The confirmation to show at the foot of the mailbox.
@@ -814,6 +900,15 @@ impl App {
             Message::ApplyRowAction(row_id, action) => {
                 return self.apply_row_action(row_id, action);
             }
+            Message::EmptyFolder => self.ask_to_empty(),
+            Message::ConfirmDeletion => return self.confirm_deletion(),
+            Message::CancelDeletion => self.cancel_deletion(),
+            Message::FolderEmptied(epoch, folder, result) => {
+                return self.finish_emptying(epoch, folder, result);
+            }
+            Message::AutoDeleteChecked(epoch, request, result) => {
+                return self.finish_auto_delete(epoch, request, result);
+            }
             Message::UndoMove => return self.undo_move(),
             // The notice stays on screen while signing out, and its timer must
             // still clear it there.
@@ -955,14 +1050,25 @@ impl App {
             Message::LoadInlineImage(message_id, attachment_id) => {
                 return self.load_inline_image(message_id, attachment_id);
             }
-            Message::InlineImageLoaded(epoch, attachment_id, picture) => {
-                self.finish_inline_image(epoch, &attachment_id, picture);
+            Message::InlineImageLoaded(epoch, message_id, attachment_id, picture) => {
+                self.finish_inline_image(epoch, &message_id, &attachment_id, picture);
             }
             Message::AttachmentSaved(request, outcome) => {
                 self.finish_attachment_save(request, outcome);
             }
             Message::RevealAttachment(path) => return reveal_in_file_manager(path),
-            Message::ShowSettings(showing) => self.showing_settings = showing,
+            Message::ShowSettings(showing) => {
+                self.showing_settings = showing;
+                if showing {
+                    return self.list_senders_without_keys();
+                }
+            }
+            Message::SendersWithoutKeys(epoch, senders) => {
+                if self.is_current_session(epoch) {
+                    self.session.senders_without_keys = senders;
+                }
+            }
+            Message::ForgetSendersWithoutKeys => return self.forget_senders_without_keys(),
             Message::ShowSettingsSection(section) => self.settings_section = section,
             Message::SetMarkReadOnOpen(on) => {
                 self.remember(|settings| settings.mark_read_on_open = on);
@@ -1015,6 +1121,13 @@ impl App {
             }
             Message::SetNoticeSeconds(seconds) => {
                 self.remember(|settings| settings.notice_seconds = seconds);
+            }
+            Message::SetDeleteAfter(after) => return self.set_delete_after(after),
+            Message::SetSignature(signature) => {
+                self.remember(|settings| settings.accounts.set_signature(signature));
+            }
+            Message::SetSignWith(sign_with) => {
+                self.remember(|settings| settings.accounts.set_sign_with(sign_with));
             }
             Message::SetStartFolder(start) => self.remember(|settings| settings.start = start),
             Message::SetComposeFormat(format) => {
@@ -1163,13 +1276,22 @@ impl App {
             .as_ref()
             .map(Mailbox::rows_acted_on)
             .unwrap_or_default();
-        self.apply_to_rows(rows, action)
+        self.act_or_ask(rows, action)
     }
 
     /// Acts on one listed row, open or not. Only the open one, when it leaves
     /// the view, gives its place in the reader to the row after it.
     fn apply_row_action(&mut self, row_id: String, action: MailAction) -> Effects {
-        self.apply_to_rows(vec![row_id], action)
+        self.act_or_ask(vec![row_id], action)
+    }
+
+    /// Acts on `rows`, except that deleting them for good asks first.
+    fn act_or_ask(&mut self, rows: Vec<String>, action: MailAction) -> Effects {
+        if action == MailAction::DeleteForever {
+            self.ask_to_delete(rows);
+            return Effects::none();
+        }
+        self.apply_to_rows(rows, action)
     }
 
     fn apply_to_rows(&mut self, rows: Vec<String>, action: MailAction) -> Effects {
@@ -1216,6 +1338,7 @@ impl App {
                 MailAction::SetUnread(unread) => service.set_unread(id, *unread),
                 MailAction::SetStarred(starred) => service.set_starred(id, *starred),
                 MailAction::SetLabel { label, on } => service.set_label(id, label, *on),
+                MailAction::DeleteForever => service.delete_forever(id),
             })
             .collect();
         if applied.is_empty() {

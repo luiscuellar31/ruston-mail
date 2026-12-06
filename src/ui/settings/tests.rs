@@ -19,9 +19,7 @@ fn every_shortcut_key_stays_inside_its_section() {
                 SettingsSection::Keyboard,
                 &mut Settings::default(),
                 &mut Vec::new(),
-                super::super::notifications::Status::Off,
-                None,
-                None,
+                facts(None, &[]),
             )
         },
     );
@@ -53,7 +51,29 @@ fn every_shortcut_key_stays_inside_its_section() {
 }
 
 /// What the page of `section` draws, 720 points wide.
+/// What a page shows besides its choices: notices at `notices`, and
+/// `proton_signatures`; notifications off, no update found and no sender
+/// without keys.
+fn facts<'a>(notices: Option<&'a Path>, proton_signatures: &'a [(String, String)]) -> Facts<'a> {
+    Facts {
+        notification_status: super::super::notifications::Status::Off,
+        third_party_notices: notices,
+        update_status: None,
+        proton_signatures,
+        senders_without_keys: &[],
+    }
+}
+
 fn drawn(section: SettingsSection) -> Vec<egui::epaint::ClippedShape> {
+    drawn_with(section, Settings::default(), &[])
+}
+
+/// `section` as `settings` and the addresses' `proton_signatures` show it.
+fn drawn_with(
+    section: SettingsSection,
+    mut settings: Settings,
+    proton_signatures: &[(String, String)],
+) -> Vec<egui::epaint::ClippedShape> {
     let context = egui::Context::default();
     theme::install(&context);
     let output = context.run_ui(
@@ -68,11 +88,12 @@ fn drawn(section: SettingsSection) -> Vec<egui::epaint::ClippedShape> {
             page(
                 ui,
                 section,
-                &mut Settings::default(),
+                &mut settings,
                 &mut Vec::new(),
-                super::super::notifications::Status::Off,
-                Some(Path::new("THIRD_PARTY_NOTICES.txt")),
-                None,
+                facts(
+                    Some(Path::new("THIRD_PARTY_NOTICES.txt")),
+                    proton_signatures,
+                ),
             )
         },
     );
@@ -128,6 +149,150 @@ fn advanced_choices_have_a_section_after_the_everyday_ones() {
             );
         }
     }
+}
+
+#[test]
+fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
+    let shapes = drawn(SettingsSection::General);
+    let general = text_rect(&shapes, "General");
+    for label in ["Delete mail in Trash and Spam", "Never"] {
+        assert!(
+            text_rect(&shapes, label).top() > general.bottom(),
+            "{label}"
+        );
+    }
+    assert!(
+        visible_text_rect(
+            &drawn(SettingsSection::Advanced),
+            "Delete mail in Trash and Spam"
+        )
+        .is_none()
+    );
+
+    let current = Settings::default();
+    let mut draft = current.clone();
+    draft.accounts.set_delete_after(Some(DeleteAfter::Week));
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetDeleteAfter(Some(DeleteAfter::Week))]
+    ));
+}
+
+#[test]
+fn the_signature_is_chosen_under_writing_and_none_by_default() {
+    let shapes = drawn(SettingsSection::Writing);
+    let writing = text_rect(&shapes, "Writing");
+    for label in ["Signature", "None", "Ruston Mail's", "Proton's"] {
+        assert!(
+            text_rect(&shapes, label).top() > writing.bottom(),
+            "{label}"
+        );
+    }
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Nothing is added to what you write. Applies to the account open now."
+        )
+        .is_some()
+    );
+    assert!(visible_text_rect(&drawn(SettingsSection::General), "Signature").is_none());
+
+    let current = Settings::default();
+    let mut draft = current.clone();
+    draft.accounts.set_sign_with(Some(SignWith::Proton));
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetSignWith(Some(SignWith::Proton))]
+    ));
+    let mut draft = current.clone();
+    draft.accounts.set_signature("Alex".into());
+    assert!(matches!(
+        preference_changes(&current, &draft).as_slice(),
+        [Message::SetSignature(signature)] if signature == "Alex"
+    ));
+}
+
+#[test]
+fn protons_signature_shows_as_each_address_has_it() {
+    let mut settings = Settings::default();
+    settings.accounts.set_sign_with(Some(SignWith::Proton));
+    let signatures = [
+        ("me@example.com".to_owned(), "Me\nCEO".to_owned()),
+        ("alias@example.com".to_owned(), String::new()),
+    ];
+    let shapes = drawn_with(SettingsSection::Writing, settings, &signatures);
+    for shown in [
+        "me@example.com",
+        "Me\nCEO",
+        "alias@example.com",
+        "No signature in Proton.",
+    ] {
+        assert!(visible_text_rect(&shapes, shown).is_some(), "{shown}");
+    }
+
+    // Ruston Mail's own shows its box instead, and what it is for.
+    let mut settings = Settings::default();
+    settings.accounts.set_sign_with(Some(SignWith::Own));
+    let shapes = drawn_with(SettingsSection::Writing, settings, &signatures);
+    assert!(visible_text_rect(&shapes, "me@example.com").is_none());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now."
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn senders_without_keys_are_listed_under_advanced_with_a_way_to_ask_again() {
+    let none = drawn(SettingsSection::Advanced);
+    assert!(visible_text_rect(&none, "None remembered now.").is_some());
+    assert!(visible_text_rect(&none, "Ask again").is_none());
+
+    let senders = ["ann@example.com".to_owned(), "zed@example.org".to_owned()];
+    let context = egui::Context::default();
+    theme::install(&context);
+    let frame = |events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 4000.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let facts = Facts {
+                    senders_without_keys: &senders,
+                    ..facts(None, &[])
+                };
+                page(
+                    ui,
+                    SettingsSection::Advanced,
+                    &mut Settings::default(),
+                    &mut messages,
+                    facts,
+                );
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+
+    let (shapes, _) = frame(Vec::new());
+    for sender in &senders {
+        assert!(visible_text_rect(&shapes, sender).is_some(), "{sender}");
+    }
+    let ask = visible_text_rect(&shapes, "Ask again").expect("a way to ask again");
+    let (_, asked) = frame(click_events(ask.center(), egui::PointerButton::Primary));
+    assert!(matches!(
+        asked.as_slice(),
+        [Message::ForgetSendersWithoutKeys]
+    ));
 }
 
 #[test]
@@ -594,9 +759,7 @@ fn the_appearance_and_general_choices_show_their_whole_text_at_every_text_size()
                         section,
                         &mut settings,
                         &mut Vec::new(),
-                        super::super::notifications::Status::Off,
-                        None,
-                        None,
+                        facts(None, &[]),
                     );
                 }
             },

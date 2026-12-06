@@ -371,7 +371,8 @@ fn a_new_install_looks_as_the_system_does_where_it_can() {
         target_os = "linux"
     ));
     assert_eq!(settings.follow_system_appearance, follows);
-    assert_eq!(settings.system_font, follows);
+    // Ruston's own typeface, until Settings chooses the system's.
+    assert!(!settings.system_font);
     // The scheme kept for where the system tells none, and the rest, are
     // the defaults.
     assert_eq!(
@@ -571,4 +572,25 @@ fn a_narrow_window_is_kept_down_to_the_composers_minimum() {
     }
     .sanitized();
     assert_eq!((narrow.window.width, narrow.window.height), (520.0, 430.0));
+}
+
+#[test]
+fn only_the_settings_a_real_account_uses_keep_account_files() {
+    // Neither settings in memory nor the demo's may reach a real account's.
+    assert_eq!(Settings::default().account_files_folder(), None);
+    let demo = Settings {
+        file: Some(SettingsFile::Demo),
+        ..Settings::default()
+    };
+    assert_eq!(demo.account_files_folder(), None);
+
+    let real = Settings {
+        file: Some(SettingsFile::Main),
+        ..Settings::default()
+    };
+    let settings_file = path(SettingsFile::Main).expect("a config folder");
+    assert_eq!(
+        real.account_files_folder().as_deref(),
+        settings_file.parent()
+    );
 }

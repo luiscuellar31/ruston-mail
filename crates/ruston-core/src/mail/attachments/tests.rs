@@ -775,6 +775,126 @@ async fn an_export_stops_at_its_maximum_inside_a_page() {
 }
 
 #[tokio::test]
+async fn an_export_ends_when_every_page_proton_gives_is_the_same_full_one() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let message = |id: &str| {
+        let mut message = message_with_attachment(attachment.clone());
+        message.meta.id = id.into();
+        message.attachments.clear();
+        message.body = body.clone();
+        message.mime_type = "text/plain".into();
+        message
+    };
+    // The same full page, whatever page is asked for.
+    serve_folder(&server, &[message("m1"), message("m2")]).await;
+    let folder = export_directory("export-same-page");
+
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.export_folder_pages("inbox", &folder, 10, 2),
+    )
+    .await;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let report = report.expect("the export ended").unwrap();
+    assert_eq!((report.written, report.already_exported), (2, 0));
+}
+
+#[tokio::test]
+async fn an_export_opens_a_few_messages_at_once() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let messages: Vec<_> = ["m1", "m2", "m3"]
+        .into_iter()
+        .map(|id| {
+            let mut message = message_with_attachment(attachment.clone());
+            message.meta.id = id.into();
+            message.attachments.clear();
+            message.body = body.clone();
+            message.mime_type = "text/plain".into();
+            message
+        })
+        .collect();
+    serve_folder(&server, &messages).await;
+    // Each message takes a second to come: one after the other, three.
+    for message in &messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/mail/v4/messages/{}", message.meta.id)))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(1))
+                    .set_body_json(serde_json::json!({"Code": 1000, "Message": message})),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    let folder = export_directory("export-together");
+
+    let started = std::time::Instant::now();
+    let written = client.export_folder("inbox", &folder, 10).await;
+    let took = started.elapsed();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert_eq!(written.unwrap(), 3);
+    assert!(
+        took < std::time::Duration::from_millis(2500),
+        "took {took:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_export_that_stops_leaves_no_hidden_file_of_a_message_under_way() {
+    let server = MockServer::start().await;
+    let (client, attachment) = attachment_client(&server).await;
+    let address = client.keys().primary_address().unwrap();
+    let body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    let message = |id: &str| {
+        let mut message = message_with_attachment(attachment.clone());
+        message.meta.id = id.into();
+        message.body = body.clone();
+        message.mime_type = "text/plain".into();
+        message
+    };
+    serve_folder(&server, &[message("refused"), message("under-way")]).await;
+    // Proton refuses the session for the first message while the second is
+    // being written, its attachment still on the way.
+    Mock::given(method("GET"))
+        .and(path("/mail/v4/messages/refused"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_delay(std::time::Duration::from_millis(300))
+                .set_body_json(serde_json::json!({"Code": 0, "Error": "refused"})),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mail/v4/attachments/attachment"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(2)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let folder = export_directory("export-stopped");
+
+    let stopped = client.export_folder_report("inbox", &folder, 10).await;
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert!(matches!(stopped, Err(Error::Api(refusal)) if refusal.http_status == 403));
+    // The hidden file held the second message's decrypted body.
+    assert!(files.is_empty(), "{files:?}");
+}
+
+#[tokio::test]
 async fn an_export_asks_for_no_keys_to_check_a_body_it_does_not_vouch_for() {
     let server = MockServer::start().await;
     let (client, attachment) = attachment_client(&server).await;
@@ -834,7 +954,8 @@ async fn an_export_carries_the_attachments_inside_a_pgp_mime_body() {
             ("attachment-2".to_owned(), logo)
         ]
     );
-    // Taken from the body opened for the file, with no keys asked for.
+    // Taken from the body opened for the file, checked with the sender's
+    // keys, asked for once.
     let requests = server.received_requests().await.unwrap();
     let asked = |route: &str| {
         requests
@@ -843,7 +964,80 @@ async fn an_export_carries_the_attachments_inside_a_pgp_mime_body() {
             .count()
     };
     assert_eq!(asked("/mail/v4/messages/message"), 1);
-    assert_eq!(asked("/core/v4/keys/all"), 0);
+    assert_eq!(asked("/core/v4/keys/all"), 1);
+}
+
+#[tokio::test]
+async fn an_export_skips_a_pgp_mime_body_only_with_an_invalid_signature() {
+    // Signed with a key that is not the sender's: invalid.
+    let server = MockServer::start().await;
+    let (client, _) = attachment_client(&server).await;
+    let unrelated = crypto::test_support::test_key("other@proton.me", "pass").public;
+    answer_key_lookup(
+        &server,
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Code": 1000,
+            "Address": { "Keys": [{
+                "PublicKey": unrelated,
+                "Flags": key_flag::NOT_COMPROMISED | key_flag::NOT_OBSOLETE
+            }] }
+        })),
+    )
+    .await;
+    let address = client.keys().primary_address().unwrap();
+    let mut plain = message_with_attachment(Attachment::default());
+    plain.attachments.clear();
+    plain.meta.id = "plain".into();
+    plain.body = crypto::encrypt_self_draft(&crypto::provider(), address, "body").unwrap();
+    plain.mime_type = "text/plain".into();
+    serve_folder(&server, &[plain, pgp_mime_message(&client)]).await;
+    let folder = export_directory("export-pgp-mime-invalid");
+
+    let report = client.export_folder_report("inbox", &folder, 10).await;
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let report = report.unwrap();
+    assert_eq!(report.written, 1);
+    assert!(
+        matches!(
+            report.skipped.as_slice(),
+            [skipped] if skipped.meta.id == "message"
+                && matches!(skipped.error, Error::AttachmentVerificationFailed)
+        ),
+        "{:?}",
+        report.skipped
+    );
+    // "plain" in hex: the other message, and nothing of the refused one.
+    assert_eq!(files, ["message-706c61696e.eml"]);
+    // Only the PGP/MIME body asked for its sender's keys.
+    let keys_asked = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/core/v4/keys/all")
+        .count();
+    assert_eq!(keys_asked, 1);
+
+    // No keys to check it with: written, as reading shows such a body.
+    let server = MockServer::start().await;
+    let (client, _) = attachment_client(&server).await;
+    answer_key_lookup(
+        &server,
+        ResponseTemplate::new(503).insert_header("Retry-After", "0"),
+    )
+    .await;
+    serve_folder(&server, &[pgp_mime_message(&client)]).await;
+    let folder = export_directory("export-pgp-mime-unverified");
+
+    let written = client.export_folder("inbox", &folder, 10).await;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    assert_eq!(written.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -1070,6 +1264,20 @@ fn a_saved_attachment_takes_the_first_free_name() {
         assert_eq!(file_name(&saved_copy), copy);
     }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_attachment_is_its_owners_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = save_folder("owner-only");
+    let path = folder.join("report.pdf");
+
+    write_new_file_with(&path, |file| file.write_all(b"decrypted")).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    std::fs::remove_dir_all(folder).unwrap();
+
+    assert_eq!(mode, 0o600);
 }
 
 #[test]

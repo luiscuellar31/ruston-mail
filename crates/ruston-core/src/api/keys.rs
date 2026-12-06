@@ -27,13 +27,24 @@ struct AddressesResp {
 }
 
 /// An address as Proton lists it, with the name mail from it goes out
-/// under, which [`Address`] leaves out.
+/// under and its signature, which [`Address`] leaves out.
 #[derive(Deserialize)]
 struct ListedAddress {
     #[serde(flatten)]
     address: Address,
     #[serde(rename = "DisplayName", default)]
     display_name: String,
+    #[serde(rename = "Signature", default)]
+    signature: String,
+}
+
+/// What an address's settings say about mail from it: the name it goes out
+/// under, and the signature Proton's own apps add to it, in HTML. Empty
+/// where none is set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AddressSettings {
+    pub(crate) display_name: String,
+    pub(crate) signature: String,
 }
 
 /// One of a recipient's public keys, as `/core/v4/keys/all` lists them.
@@ -104,21 +115,27 @@ pub async fn get_user<D: Doer>(d: &D) -> Result<User> {
 
 /// The account's addresses, with their address keys still locked.
 pub async fn get_addresses<D: Doer>(d: &D) -> Result<Vec<Address>> {
-    Ok(get_addresses_and_names(d).await?.0)
+    Ok(get_addresses_and_settings(d).await?.0)
 }
 
-/// [`get_addresses`], with the display name each address sends under, by
-/// address ID: empty where none is set.
-pub(crate) async fn get_addresses_and_names<D: Doer>(
+/// [`get_addresses`], with what each address's settings say about mail
+/// from it, by address ID.
+pub(crate) async fn get_addresses_and_settings<D: Doer>(
     d: &D,
-) -> Result<(Vec<Address>, HashMap<String, String>)> {
+) -> Result<(Vec<Address>, HashMap<String, AddressSettings>)> {
     let AddressesResp { addresses } = d.decode(Request::get("/core/v4/addresses")).await?;
-    let names = addresses
+    let settings = addresses
         .iter()
-        .map(|listed| (listed.address.id.clone(), listed.display_name.clone()))
+        .map(|listed| {
+            let settings = AddressSettings {
+                display_name: listed.display_name.clone(),
+                signature: listed.signature.clone(),
+            };
+            (listed.address.id.clone(), settings)
+        })
         .collect();
     let addresses = addresses.into_iter().map(|listed| listed.address).collect();
-    Ok((addresses, names))
+    Ok((addresses, settings))
 }
 
 /// An SRP modulus Proton hands out, from which a verifier is made.
@@ -215,15 +232,21 @@ mod tests {
     }
 
     #[test]
-    fn an_address_comes_with_the_name_it_sends_under() {
+    fn an_address_comes_with_the_name_it_sends_under_and_its_signature() {
         let response: AddressesResp = serde_json::from_value(serde_json::json!({
             "Addresses": [
-                {"ID": "a1", "Email": "me@proton.me", "DisplayName": "Me Myself", "Order": 1},
+                {
+                    "ID": "a1",
+                    "Email": "me@proton.me",
+                    "DisplayName": "Me Myself",
+                    "Signature": "<div>Me</div>",
+                    "Order": 1
+                },
                 {"ID": "a2", "Email": "alias@proton.me", "Send": 0}
             ]
         }))
         .unwrap();
-        let listed: Vec<(&str, &str, u8, &str)> = response
+        let listed: Vec<(&str, &str, u8, &str, &str)> = response
             .addresses
             .iter()
             .map(|listed| {
@@ -233,14 +256,15 @@ mod tests {
                     address.email.as_str(),
                     address.send,
                     listed.display_name.as_str(),
+                    listed.signature.as_str(),
                 )
             })
             .collect();
         assert_eq!(
             listed,
             [
-                ("a1", "me@proton.me", 1, "Me Myself"),
-                ("a2", "alias@proton.me", 0, "")
+                ("a1", "me@proton.me", 1, "Me Myself", "<div>Me</div>"),
+                ("a2", "alias@proton.me", 0, "", "")
             ]
         );
     }

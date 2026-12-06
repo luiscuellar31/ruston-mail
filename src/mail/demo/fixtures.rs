@@ -168,6 +168,7 @@ fn mail(
         to: Vec::new(),
         composed: false,
         address: 0,
+        deleted: false,
     }
 }
 

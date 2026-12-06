@@ -1,6 +1,7 @@
 //! Fictional in-memory mailbox with reserved `example.*` addresses.
 //! It never touches Proton, the network, the keychain or disk.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ruston_core::model::enums::message_flag;
@@ -31,6 +32,9 @@ const THREAD_GAP: i64 = 3 * HOUR + 17 * MINUTE;
 
 const DEMO_USER_NAME: &str = "Demo User";
 const DEMO_USER_ADDRESS: &str = "demo@example.com";
+/// What the fictional account's Proton settings sign mail from its first
+/// address with; the other has none.
+const DEMO_SIGNATURE: &str = "Demo User\nSent from the Ruston Mail demo";
 
 /// The fictional account's addresses, each with the ID Proton would give
 /// it, in the order Proton lists them: new mail goes from the first unless
@@ -83,6 +87,9 @@ struct Fixture {
     /// Which of [`DEMO_ADDRESSES`] the demo user writes from and is
     /// written to at.
     address: usize,
+    /// Deleted for good: listed, found, counted and opened nowhere. It keeps
+    /// its place, which the IDs of the others are made of.
+    deleted: bool,
 }
 
 /// Process-local mutable state for the offline mailbox.
@@ -162,6 +169,16 @@ impl DemoMailbox {
         Ok(list_from(
             &fixtures, folder, shows, order, page, page_size, now,
         ))
+    }
+
+    /// The signature the fictional account's Proton settings give the
+    /// address mail goes out `from`, the first one's when none is chosen.
+    pub fn signature(&self, from: Option<&str>) -> &'static str {
+        if from.is_none_or(|email| email == DEMO_USER_ADDRESS) {
+            DEMO_SIGNATURE
+        } else {
+            ""
+        }
     }
 
     /// The fictional account's addresses, in the order Proton lists them.
@@ -297,6 +314,7 @@ impl DemoMailbox {
                 .iter()
                 .position(|(_, email)| outgoing.from.as_deref() == Some(*email))
                 .unwrap_or_default(),
+            deleted: false,
         });
 
         Ok(())
@@ -326,6 +344,33 @@ impl DemoMailbox {
         self.update(id, |fixture| fixture.folder = folder.clone())
     }
 
+    /// Deletes a row for good.
+    pub fn delete_forever(&self, id: &str) -> bool {
+        self.update(id, |fixture| fixture.deleted = true)
+    }
+
+    /// The rows in Trash and in Spam, each standing for one message, as a
+    /// check for mail to delete on its own reads them.
+    pub fn trash_and_spam(&self) -> HashSet<String> {
+        self.lock()
+            .iter()
+            .enumerate()
+            .filter(|(_, fixture)| !fixture.deleted && fixture.folder.deletes_for_good())
+            .map(|(index, _)| conversation_id(index))
+            .collect()
+    }
+
+    /// Deletes everything in `folder` for good.
+    pub fn empty(&self, folder: &Folder) {
+        for fixture in self
+            .lock()
+            .iter_mut()
+            .filter(|fixture| fixture.folder == *folder)
+        {
+            fixture.deleted = true;
+        }
+    }
+
     /// Gives a row one of the demo account's labels, or takes it away.
     pub fn set_label(&self, id: &str, label: &Folder, on: bool) -> bool {
         let Some(label) = label.custom_id().filter(|_| owns(label, CustomKind::Label)) else {
@@ -345,7 +390,7 @@ impl DemoMailbox {
             return false;
         };
         let mut fixtures = self.lock();
-        let Some(fixture) = fixtures.get_mut(index) else {
+        let Some(fixture) = fixtures.get_mut(index).filter(|fixture| !fixture.deleted) else {
             return false;
         };
 
@@ -388,7 +433,7 @@ fn search_from(
 /// The same places the mailbox search looks: who wrote it, what it is about,
 /// and what it says.
 fn matches_query(fixture: &Fixture, query: &str) -> bool {
-    if query.is_empty() {
+    if query.is_empty() || fixture.deleted {
         return false;
     }
 
@@ -431,6 +476,9 @@ fn owns(place: &Folder, kind: CustomKind) -> bool {
 /// Whether `folder` lists the row: the folder it is in, Starred for a starred
 /// one, or a label it carries.
 fn in_folder(fixture: &Fixture, folder: &Folder) -> bool {
+    if fixture.deleted {
+        return false;
+    }
     if folder.kind() == Some(CustomKind::Label) {
         return folder
             .custom_id()
@@ -523,7 +571,7 @@ fn detail_from(fixtures: &[Fixture], id: &str, now: i64) -> Option<ConversationD
 
 /// The conversation at `index` in the mailbox, with its messages.
 fn detail_at(fixtures: &[Fixture], index: usize, now: i64) -> Option<ConversationDetail> {
-    let fixture = fixtures.get(index)?;
+    let fixture = fixtures.get(index).filter(|fixture| !fixture.deleted)?;
     let participants: Vec<MailAddress> = correspondent_addresses(fixture).collect();
     let count = fixture.message_count();
     let messages = (0..count)

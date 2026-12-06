@@ -2,7 +2,6 @@
 //! folder, writing that never replaces a file, and the mark of a download.
 
 use crate::text::is_invisible_mark;
-use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -133,9 +132,10 @@ pub(super) fn free_names(name: &str) -> impl Iterator<Item = String> + '_ {
         .chain((1..).map(move |number| format!("{stem} ({number}){extension}")))
 }
 
-/// Writes `contents` to a new file at `path` and marks it as downloaded.
-/// Creating it exclusively fails on anything already there, a dangling
-/// symlink included; a file that could not be written in full is removed.
+/// Writes `contents` to a new file at `path` that only its owner can open,
+/// as decrypted mail, and marks it as downloaded. Creating it exclusively
+/// fails on anything already there, a dangling symlink included; a file
+/// that could not be written in full is removed.
 pub fn write_new_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_new_file_with(path, |file| file.write_all(contents))
 }
@@ -145,7 +145,7 @@ pub(super) fn write_new_file_with(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let mut file = crate::private_file::create_private(path)?;
     if let Err(error) = write(&mut file) {
         drop(file);
         let _ = std::fs::remove_file(path);

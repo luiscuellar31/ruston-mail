@@ -4,10 +4,21 @@
 use ruston_core::DEFAULT_SESSION_PROFILE;
 use serde::{Deserialize, Serialize};
 
+use crate::auto_delete::DeleteAfter;
 use crate::mail::Folder;
 
 /// The most accounts there can be.
 pub const MAX_ACCOUNTS: usize = 5;
+
+/// Which signature ends what an account writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignWith {
+    /// The text written for it in Settings.
+    Own,
+    /// The one Proton keeps for the address it goes out from.
+    Proton,
+}
 
 /// One account: the session profile it signs in under and, once it has
 /// signed in, its address.
@@ -19,6 +30,18 @@ pub struct Account {
     /// The last folder read in this account; none for its Inbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder: Option<Folder>,
+    /// How long mail stays in this account's Trash and Spam before Ruston
+    /// Mail deletes it for good; none when it never does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delete_after: Option<DeleteAfter>,
+    /// Which signature ends what this account writes; none when nothing
+    /// does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sign_with: Option<SignWith>,
+    /// The text written for it in Settings, as it was typed, kept whichever
+    /// signature is chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    signature: String,
 }
 
 /// The accounts, in the order they were added, and the profile of the one
@@ -38,6 +61,9 @@ impl Default for Accounts {
                 profile: DEFAULT_SESSION_PROFILE.to_owned(),
                 address: None,
                 folder: None,
+                delete_after: None,
+                sign_with: None,
+                signature: String::new(),
             }],
             active: DEFAULT_SESSION_PROFILE.to_owned(),
         }
@@ -91,6 +117,51 @@ impl Accounts {
         }
     }
 
+    /// How long mail stays in the open account's Trash and Spam before it is
+    /// deleted for good; none when it never is.
+    pub fn delete_after(&self) -> Option<DeleteAfter> {
+        self.get(&self.active)
+            .and_then(|account| account.delete_after)
+    }
+
+    /// Lets mail stay `after` in the open account's Trash and Spam; none
+    /// keeps it there.
+    pub fn set_delete_after(&mut self, after: Option<DeleteAfter>) {
+        let active = self.active.clone();
+        if let Some(account) = self.get_mut(&active) {
+            account.delete_after = after;
+        }
+    }
+
+    /// Which signature ends what the open account writes; none when
+    /// nothing does.
+    pub fn sign_with(&self) -> Option<SignWith> {
+        self.get(&self.active).and_then(|account| account.sign_with)
+    }
+
+    /// Ends what the open account writes with the signature `sign_with`
+    /// names; none ends it with nothing.
+    pub fn set_sign_with(&mut self, sign_with: Option<SignWith>) {
+        let active = self.active.clone();
+        if let Some(account) = self.get_mut(&active) {
+            account.sign_with = sign_with;
+        }
+    }
+
+    /// The text written in Settings for the open account to sign with.
+    pub fn signature(&self) -> &str {
+        self.get(&self.active)
+            .map_or("", |account| account.signature.as_str())
+    }
+
+    /// Keeps `signature` as the text the open account signs with.
+    pub fn set_signature(&mut self, signature: String) {
+        let active = self.active.clone();
+        if let Some(account) = self.get_mut(&active) {
+            account.signature = signature;
+        }
+    }
+
     /// The profile a new account signs in under: the first slot no account
     /// takes, none once there are [`MAX_ACCOUNTS`].
     pub fn free_profile(&self) -> Option<String> {
@@ -111,7 +182,8 @@ impl Accounts {
     /// Notes that `profile` signed in, as `address` when one is given, and
     /// opens it, adding it when it is a free slot's; with no address, the
     /// one it had stays. Another address there is another account, which
-    /// starts in its own Inbox.
+    /// starts in its own Inbox, deleting nothing on its own and with no
+    /// signature.
     pub fn signed_in(&mut self, profile: &str, address: Option<&str>) {
         if self.get(profile).is_none() {
             if self.free_profile().as_deref() != Some(profile) {
@@ -121,6 +193,9 @@ impl Accounts {
                 profile: profile.to_owned(),
                 address: None,
                 folder: None,
+                delete_after: None,
+                sign_with: None,
+                signature: String::new(),
             });
         }
         if let Some(account) = self.get_mut(profile)
@@ -132,6 +207,9 @@ impl Accounts {
                 .is_some_and(|known| !known.eq_ignore_ascii_case(address))
             {
                 account.folder = None;
+                account.delete_after = None;
+                account.sign_with = None;
+                account.signature.clear();
             }
             account.address = Some(address.to_owned());
         }
@@ -183,6 +261,9 @@ mod tests {
             profile: profile.to_owned(),
             address: address.map(str::to_owned),
             folder: None,
+            delete_after: None,
+            sign_with: None,
+            signature: String::new(),
         }
     }
 
@@ -264,6 +345,74 @@ mod tests {
         // The Inbox is no folder of its own.
         accounts.set_folder(Folder::INBOX);
         assert_eq!(accounts.get("ruston-2").unwrap().folder, None);
+    }
+
+    #[test]
+    fn each_account_deletes_on_its_own_only_once_it_chose_to() {
+        let mut accounts = Accounts::default();
+        accounts.signed_in("ruston", Some("alex@proton.me"));
+        assert_eq!(accounts.delete_after(), None);
+        accounts.set_delete_after(Some(DeleteAfter::Week));
+        accounts.signed_in("ruston-2", Some("sam@proton.me"));
+        assert_eq!(accounts.delete_after(), None);
+
+        assert!(accounts.open("ruston"));
+        assert_eq!(accounts.delete_after(), Some(DeleteAfter::Week));
+        // The same address keeps the choice; another one there is another
+        // account, which never chose it.
+        accounts.signed_in("ruston", Some("ALEX@proton.me"));
+        assert_eq!(accounts.delete_after(), Some(DeleteAfter::Week));
+        accounts.signed_in("ruston", Some("kim@proton.me"));
+        assert_eq!(accounts.delete_after(), None);
+
+        // Kept by name, and left out when there is none, as before it existed.
+        accounts.set_delete_after(Some(DeleteAfter::Month));
+        let written = serde_json::to_value(&accounts).unwrap();
+        assert_eq!(written["list"][0]["delete_after"], "month");
+        assert!(written["list"][1].get("delete_after").is_none());
+        let older: Accounts = serde_json::from_value(serde_json::json!({
+            "list": [{ "profile": "ruston", "address": "alex@proton.me" }],
+            "active": "ruston",
+        }))
+        .unwrap();
+        assert_eq!(older.delete_after(), None);
+    }
+
+    #[test]
+    fn each_account_chooses_its_own_signature() {
+        let mut accounts = Accounts::default();
+        accounts.signed_in("ruston", Some("alex@proton.me"));
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
+        accounts.set_signature("Alex\nSent from my desk".into());
+        assert_eq!(accounts.sign_with(), None, "typing chooses nothing");
+        accounts.set_sign_with(Some(SignWith::Own));
+        accounts.signed_in("ruston-2", Some("sam@proton.me"));
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
+
+        assert!(accounts.open("ruston"));
+        assert_eq!(accounts.sign_with(), Some(SignWith::Own));
+        // Proton's keeps the text for later.
+        accounts.set_sign_with(Some(SignWith::Proton));
+        assert_eq!(accounts.signature(), "Alex\nSent from my desk");
+        // Another address under the profile is another account.
+        accounts.signed_in("ruston", Some("kim@proton.me"));
+        assert_eq!((accounts.sign_with(), accounts.signature()), (None, ""));
+
+        // Kept by name and as typed, and left out when there is none, as
+        // before they existed.
+        accounts.set_sign_with(Some(SignWith::Own));
+        accounts.set_signature("Kim".into());
+        let written = serde_json::to_value(&accounts).unwrap();
+        assert_eq!(written["list"][0]["sign_with"], "own");
+        assert_eq!(written["list"][0]["signature"], "Kim");
+        assert!(written["list"][1].get("sign_with").is_none());
+        assert!(written["list"][1].get("signature").is_none());
+        let older: Accounts = serde_json::from_value(serde_json::json!({
+            "list": [{ "profile": "ruston", "address": "alex@proton.me" }],
+            "active": "ruston",
+        }))
+        .unwrap();
+        assert_eq!((older.sign_with(), older.signature()), (None, ""));
     }
 
     #[test]

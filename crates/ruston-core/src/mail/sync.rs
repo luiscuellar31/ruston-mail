@@ -189,6 +189,11 @@ async fn sync_cache<D: Doer, C: Borrow<Cache>>(http: &D, mut cache: C) -> Result
             continue;
         }
         counts += cache.borrow().apply_event_batch(&cursor, &batch)?;
+        // More to come after a batch that left the cursor where it was would
+        // ask for the same events again, with no pause, until Proton refused.
+        if batch.more && batch.event_id == cursor {
+            return Err(Error::cache_changed("the event cursor did not move"));
+        }
         cursor = batch.event_id;
         if !batch.more {
             break;

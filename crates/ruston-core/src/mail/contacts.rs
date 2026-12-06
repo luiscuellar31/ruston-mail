@@ -89,6 +89,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_addresss_signature_reads_as_its_lines_of_text() {
+        let server = MockServer::start().await;
+        let mut client = test_support::client(&server, Vec::new());
+        // As Proton's editor writes it: a block for each line, styled.
+        client.address_settings.insert(
+            "address-1".into(),
+            crate::api::keys::AddressSettings {
+                signature: concat!(
+                    r#"<div style="font-family: Arial">Alex Doe</div>"#,
+                    r#"<div><b>CEO</b>, <a href="https://example.com">Example</a></div>"#,
+                    r#"<div><br></div><div><img src="https://example.com/logo.png"></div>"#,
+                )
+                .into(),
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(
+            client.signature("address-1"),
+            "Alex Doe\nCEO, Example <https://example.com/>"
+        );
+        assert_eq!(client.signature("address-2"), "", "none is set");
+    }
+
+    #[tokio::test]
     async fn every_contact_email_is_listed_past_the_first_page() {
         let server = MockServer::start().await;
         for (number, body) in [("0", page(0, 100)), ("1", page(100, 30))] {

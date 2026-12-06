@@ -437,7 +437,9 @@ fn body_editor(ui: &mut egui::Ui, compose: &Compose, leaving: bool, messages: &m
             )))
             .frame(widgets::field_frame(ui))
             .desired_width(f32::INFINITY)
-            .desired_rows(16),
+            .desired_rows(16)
+            // A body that opened with the signature is written above it.
+            .cursor_at_end(!compose.opened_signed()),
     );
     // No label is drawn above the body, and its hint is only a placeholder.
     ui.ctx()

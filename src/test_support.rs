@@ -1,5 +1,7 @@
 //! Helpers the desktop's tests share.
 
+use std::path::PathBuf;
+
 use crate::app::RequestId;
 use crate::mail::{
     ConversationSummary, Folder, MailAddress, MailFolder, MailMessage, MessageBody, SummaryKind,
@@ -9,6 +11,14 @@ use crate::mail::{
 /// One of Proton's own folders, as a place to list from.
 pub(crate) fn sys(folder: MailFolder) -> Folder {
     Folder::System(folder)
+}
+
+/// An empty folder of its own for one test, named after `label`.
+pub(crate) fn scratch_folder(label: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("ruston-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a scratch folder");
+    folder
 }
 
 /// A row of a list, `id`, with nothing said of it: one message, read, with

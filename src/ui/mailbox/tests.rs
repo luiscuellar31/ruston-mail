@@ -7,7 +7,7 @@ use super::*;
 use crate::mail::{ConversationDetail, ConversationPage, MailboxError, SummaryKind};
 use crate::settings::Settings;
 use crate::test_support::summary;
-use crate::ui::test_support::{click_events, text_rect, visible_text_rect};
+use crate::ui::test_support::{click_events, shape_text_rect, text_rect, visible_text_rect};
 
 fn mailbox_frame(
     context: &egui::Context,
@@ -2731,6 +2731,35 @@ fn a_bottom_notice_expires_and_a_new_one_gets_its_own_time() {
 }
 
 #[test]
+fn mail_deleted_on_its_own_is_told_with_how_much_went() {
+    let (mailbox, _) = Mailbox::open(Folder::INBOX, 50, 1, 2);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let shown = |notice: Notice| {
+        let notice = BottomNotice::Confirmation(notice);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            notice_content(ui, &notice, &mailbox, &mut Vec::new());
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    };
+
+    text_rect(
+        &shown(Notice::AutoDeleted(1)),
+        "Automatically deleted 1 message from Trash and Spam.",
+    );
+    text_rect(
+        &shown(Notice::AutoDeleted(12)),
+        "Automatically deleted 12 messages from Trash and Spam.",
+    );
+    text_rect(
+        &shown(Notice::AutoDeleteFailed),
+        "Not all the mail due to go from Trash and Spam could be deleted. The next check tries again.",
+    );
+}
+
+#[test]
 fn a_saved_file_is_confirmed_with_a_way_to_show_it() {
     let path = std::path::PathBuf::from("/tmp/report.pdf");
     let notice = BottomNotice::Confirmation(Notice::Saved(path.clone()));
@@ -3802,6 +3831,325 @@ fn the_menu_of_rows_chosen_together_moves_all_into_a_folder_and_labels_none() {
     );
 }
 
+/// A drag of the main button from `from` to `to`: pressed at `from`, moved
+/// there in steps, held over `to` for a frame and let go there. What the last
+/// frame asked for, and what was drawn while the drag was held over `to`.
+fn drag(
+    frame: &mut impl FnMut(egui::RawInput) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>),
+    from: egui::Pos2,
+    to: egui::Pos2,
+) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let input = |events| egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    frame(input(vec![
+        egui::Event::PointerMoved(from),
+        button(from, true),
+    ]));
+    for step in 1..=8 {
+        let pos = from.lerp(to, step as f32 / 8.0);
+        frame(input(vec![egui::Event::PointerMoved(pos)]));
+    }
+    let (_, held) = frame(input(Vec::new()));
+    let (asked, _) = frame(input(vec![button(to, false)]));
+    (asked, held)
+}
+
+#[test]
+fn a_row_dragged_onto_a_folder_moves_there_as_its_menu_would() {
+    let app = rows_beside_the_accounts_places();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-4").expect("the second row");
+    let receipts = visible_text_rect(&shapes, "Receipts").expect("the account's folder");
+
+    let (asked, held) = drag(&mut frame, row.center(), receipts.center());
+
+    // The row goes on its own, without being opened, by the menu's way.
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::MoveTo(to))]
+                if id == "demo-4" && *to == Folder::custom("receipts", "Receipts")
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+    assert!(visible_text_rect(&held, "Move 1 conversation").is_some());
+    // Once let go, nothing is carried any more.
+    let (_, after) = frame(Default::default());
+    assert!(visible_text_rect(&after, "Move 1 conversation").is_none());
+}
+
+#[test]
+fn rows_chosen_together_go_together_and_only_where_their_menu_offers() {
+    let mut app = rows_beside_the_accounts_places();
+    let _ = app.update(Message::SelectThrough("demo-3".into()));
+    let _ = app.update(Message::SelectThrough("demo-4".into()));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row chosen");
+    let place = |name| visible_text_rect(&shapes, name).expect("a place of the sidebar");
+
+    let (asked, held) = drag(&mut frame, row.center(), place("Archive").center());
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyAction(crate::mail::MailAction::MoveTo(to))]
+                if *to == Folder::System(MailFolder::Archive)
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+    assert!(visible_text_rect(&held, "Move 2 conversations").is_some());
+
+    // Where they already are, a label, and Drafts take nothing.
+    for name in ["Inbox", "Work", "Drafts"] {
+        let (asked, _) = drag(&mut frame, row.center(), place(name).center());
+        assert!(asked.is_empty(), "{name} took {} messages", asked.len());
+    }
+}
+
+#[test]
+fn a_row_dragged_onto_the_folded_sidebar_moves_to_the_place_of_that_icon() {
+    let mut app = rows_beside_the_accounts_places();
+    let _ = app.update(Message::FoldSidebar(true));
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let (_, buttons) = accessible_frame(&context, &app, &mut state, size, None);
+    let archive = buttons
+        .iter()
+        .find(|(name, _, _)| name == "Archive")
+        .map(|(_, rect, _)| *rect)
+        .expect("the folded sidebar's Archive");
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    let row = visible_text_rect(&shapes, "demo-3").expect("the first row");
+
+    let (asked, _) = drag(&mut frame, row.center(), archive.center());
+
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::MoveTo(to))]
+                if id == "demo-3" && *to == Folder::System(MailFolder::Archive)
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+}
+
+/// The demo with two rows of its own listed in Trash.
+fn rows_in_trash() -> App {
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Trash)));
+    let request = app
+        .mailbox()
+        .and_then(|mailbox| mailbox.status().request_in_flight())
+        .expect("Trash is asked for");
+    let _ = app.update(Message::ConversationsLoaded(
+        request,
+        Ok(ConversationPage {
+            conversations: vec![
+                pagination_row("demo-3", 1000),
+                pagination_row("demo-4", 900),
+            ],
+            total: 2,
+            inspect_candidates: Vec::new(),
+        }),
+    ));
+    app
+}
+
+#[test]
+fn trash_offers_to_delete_a_row_for_good_and_to_empty_it() {
+    let app = rows_in_trash();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let primary = egui::PointerButton::Primary;
+    let (_, shapes) = frame(Default::default());
+
+    let empty = visible_text_rect(&shapes, "Empty Trash").expect("Trash can be emptied");
+    let (asked, _) = frame(click_with(empty.center(), primary, egui::Modifiers::NONE));
+    assert!(matches!(asked.as_slice(), [Message::EmptyFolder]));
+
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row in Trash");
+    let shapes = click_and_settle(&mut frame, row.center(), egui::PointerButton::Secondary);
+    let delete = last_text_rect(&shapes, "Delete permanently").expect("its menu offers it");
+    let (asked, _) = frame(click_with(delete.center(), primary, egui::Modifiers::NONE));
+    assert!(
+        matches!(
+            asked.as_slice(),
+            [Message::ApplyRowAction(id, crate::mail::MailAction::DeleteForever)] if id == "demo-4"
+        ),
+        "asked for {} messages",
+        asked.len()
+    );
+}
+
+#[test]
+fn an_empty_trash_has_nothing_to_empty() {
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Trash)));
+    let request = app
+        .mailbox()
+        .and_then(|mailbox| mailbox.status().request_in_flight())
+        .expect("Trash is asked for");
+    let _ = app.update(Message::ConversationsLoaded(
+        request,
+        Ok(ConversationPage {
+            conversations: Vec::new(),
+            total: 0,
+            inspect_candidates: Vec::new(),
+        }),
+    ));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+
+    let empty = visible_text_rect(&shapes, "Empty Trash").expect("where it always is");
+    let (asked, _) = frame(click_with(
+        empty.center(),
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    ));
+    assert!(asked.is_empty(), "nothing to empty, nothing asked");
+}
+
+#[test]
+fn the_inbox_offers_no_way_to_delete_for_good() {
+    let app = rows_beside_the_accounts_places();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut frame = |input| mailbox_frame(&context, &app, &mut state, size, input);
+    let (_, shapes) = frame(Default::default());
+    assert!(visible_text_rect(&shapes, "Empty Inbox").is_none());
+
+    let row = visible_text_rect(&shapes, "demo-4").expect("a row");
+    let shapes = click_and_settle(&mut frame, row.center(), egui::PointerButton::Secondary);
+    assert!(
+        last_text_rect(&shapes, "Move to…").is_some(),
+        "the menu is open"
+    );
+    assert!(last_text_rect(&shapes, "Delete permanently").is_none());
+}
+
+#[test]
+fn trash_and_spam_say_when_mail_there_goes_on_its_own() {
+    use crate::auto_delete::DeleteAfter;
+
+    let mut app = rows_in_trash();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 700.0);
+    let mut shown = |app: &App, input| mailbox_frame(&context, app, &mut state, size, input);
+    let a_week = "Mail that stays here for a week is deleted automatically.";
+
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(
+        visible_text_rect(&shapes, a_week).is_none(),
+        "off, it says nothing"
+    );
+
+    let _ = app.update(Message::SetDeleteAfter(Some(DeleteAfter::Week)));
+    let _ = app.update(Message::ConfirmDeletion);
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_week).is_some());
+    let change = visible_text_rect(&shapes, "Change").expect("the way to the choice");
+    // The link carries on the line of the words before it, so its text ends
+    // the space it is laid out in, which starts where that line does.
+    let (asked, _) = shown(
+        &app,
+        click_with(
+            egui::pos2(change.right() - 4.0, change.center().y),
+            egui::PointerButton::Primary,
+            egui::Modifiers::NONE,
+        ),
+    );
+    assert!(matches!(
+        asked.as_slice(),
+        [
+            Message::ShowSettingsSection(SettingsSection::General),
+            Message::ShowSettings(true)
+        ]
+    ));
+
+    let _ = app.update(Message::SetDeleteAfter(Some(DeleteAfter::Month)));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Mail that stays here for a month is deleted automatically."
+        )
+        .is_some()
+    );
+
+    let a_month = "Mail that stays here for a month is deleted automatically.";
+    let asked = |app: &App| {
+        app.mailbox()
+            .and_then(|mailbox| mailbox.status().request_in_flight())
+            .expect("a list asked for")
+    };
+    let one_row = |id: &str| {
+        Ok(ConversationPage {
+            conversations: vec![pagination_row(id, 1000)],
+            total: 1,
+            inspect_candidates: Vec::new(),
+        })
+    };
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Spam)));
+    let _ = app.update(Message::ConversationsLoaded(asked(&app), one_row("demo-5")));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_month).is_some(), "Spam too");
+
+    let _ = app.update(Message::SearchChanged("invoice".into()));
+    let _ = app.update(Message::SearchSubmitted);
+    let search = crate::app::SearchRequest {
+        id: asked(&app),
+        query: "invoice".into(),
+        page: 0,
+        page_size: crate::mail::demo::PAGE_SIZE,
+    };
+    let _ = app.update(Message::SearchLoaded(search, one_row("demo-6")));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, "Search results").is_some());
+    assert!(
+        visible_text_rect(&shapes, a_month).is_none(),
+        "search results come from any folder"
+    );
+
+    let _ = app.update(Message::SelectFolder(Folder::INBOX));
+    let (_, shapes) = shown(&app, Default::default());
+    assert!(visible_text_rect(&shapes, a_month).is_none());
+}
+
 #[test]
 fn an_offer_to_undo_a_move_of_several_rows_says_how_many() {
     let mut app = two_demo_rows();
@@ -3874,4 +4222,28 @@ fn a_key_let_go_with_the_button_still_counts_for_the_click() {
     let (asked, _) = frame(input);
 
     assert!(matches!(asked.as_slice(), [Message::ToggleSelected(id)] if id == "demo-4"));
+}
+
+#[test]
+fn the_chosen_place_is_bold_only_in_the_typeface_with_one_weight() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let drawn = |context: &egui::Context| {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            place_button(ui, theme::Icon::Inbox, None, "Inbox", Some(5), true);
+        });
+        let names = output
+            .shapes
+            .iter()
+            .filter(|shape| shape_text_rect(&shape.shape, "Inbox").is_some())
+            .count();
+        output.drop_without_applying_deltas();
+        names
+    };
+
+    // The bundled face has one weight: a second pass reads as bold.
+    assert_eq!(drawn(&context), 2);
+    // The system's, already heavier, would only smear: one pass.
+    crate::ui::fonts::mark_applied(&context, crate::ui::fonts::Typeface::System);
+    assert_eq!(drawn(&context), 1);
 }

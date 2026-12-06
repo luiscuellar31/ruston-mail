@@ -5,7 +5,7 @@ use jiff::civil::date;
 use super::*;
 use crate::mail::ConversationDetail;
 use crate::test_support::{message, summary};
-use crate::ui::test_support::{click_events, text_rect, visible_text_rect};
+use crate::ui::test_support::{click_events, contrast, text_rect, visible_text_rect};
 use ruston_core::html::rich::ListMarker;
 
 /// A message with no pictures fetched, nor parts to fetch them from.
@@ -48,7 +48,7 @@ fn reader_scrollbar_overlays_without_resizing_content() {
 #[test]
 fn conversation_actions_share_one_compact_toolbar() {
     // Archived mail gets every control at once: the way back to the
-    // Inbox, both menus and a label count.
+    // Inbox, both menus, a label count, and the replies at the end.
     let (mailbox, _, _) = loading_reader("Message", Folder::System(MailFolder::Archive), 1);
     let summary = mailbox.selected_summary().unwrap();
     let places = [
@@ -61,13 +61,19 @@ fn conversation_actions_share_one_compact_toolbar() {
     context
         .run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
+            let buttons = action_buttons(
+                mailbox.selected_location(),
+                mailbox.folder(),
+                &places,
+                labels_carried(&places, &["work".to_owned()]),
+                flags(summary.unread, summary.starred),
+            );
             action_toolbar(
                 ui,
-                summary,
                 &mailbox,
-                &["work".to_owned()],
-                &places,
+                buttons,
                 true,
+                Some("message"),
                 &mut Vec::new(),
             );
             height = ui.min_rect().height();
@@ -143,15 +149,20 @@ fn the_first_action_outside_the_inbox_puts_the_conversation_back() {
             )),
             ..Default::default()
         };
-        let (shapes, _) = reader_frame(
-            &context,
-            &mailbox,
-            &[],
-            Reading::default(),
-            &mut state,
-            input.clone(),
+        let (_, _, buttons) =
+            named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+        let back = named(
+            &buttons,
+            back_to_inbox(Some(&Folder::System(folder))).unwrap(),
         );
-        let first = buttons(&shapes)[0].center();
+        assert!(
+            buttons
+                .iter()
+                .filter(|(_, rect)| (rect.top() - back.top()).abs() < 0.5)
+                .all(|(_, rect)| rect.left() >= back.left() - 0.5),
+            "the way back comes first in {folder:?}: {buttons:?}"
+        );
+        let first = back.center();
 
         let (_, messages) = reader_frame(
             &context,
@@ -187,15 +198,8 @@ fn the_conversation_takes_actions_while_the_list_refreshes() {
         )),
         ..Default::default()
     };
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
-    let archive = buttons(&shapes)[0].center();
+    let (_, _, buttons) = named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+    let archive = named(&buttons, "Archive").center();
 
     let (_, messages) = reader_frame(
         &context,
@@ -269,6 +273,9 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
         )),
         ..Default::default()
     };
+    let (_, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+
     let mut frame = |input: egui::RawInput| {
         reader_frame(
             &context,
@@ -280,8 +287,7 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
         )
     };
 
-    let (shapes, _) = frame(input.clone());
-    frame(click_at(&input, text_rect(&shapes, "Move to…").center()));
+    frame(click_at(&input, named(&buttons, "Move to…").center()));
     // A new popup is measured on its first frame and shown on the next.
     frame(input.clone());
     let (shapes, _) = frame(input.clone());
@@ -332,6 +338,72 @@ fn a_long_link_scrolls_inside_its_prompt_and_leaves_the_buttons_in_view() {
 
     let (_, answer) = frame(click_events(open.center(), egui::PointerButton::Primary));
     assert!(matches!(answer, Some(Message::OpenLink)));
+}
+
+#[test]
+fn deleting_for_good_says_how_much_goes_and_takes_an_answer() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+    let frame = |deletion: &Deletion, events: Vec<egui::Event>| {
+        let mut answer = None;
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| answer = deletion_dialog(ui.ctx(), deletion),
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, answer)
+    };
+    let settled = |deletion: &Deletion| {
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            shapes = frame(deletion, Vec::new()).0;
+        }
+        shapes
+    };
+
+    let two = Deletion::Rows(vec!["a".into(), "b".into()]);
+    let shapes = settled(&two);
+    assert!(visible_text_rect(&shapes, "Delete 2 conversations permanently?").is_some());
+    let confirm =
+        visible_text_rect(&shapes, "Delete permanently").expect("the answer that deletes");
+    let (_, answer) = frame(
+        &two,
+        click_events(confirm.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::ConfirmDeletion)));
+
+    let trash = Deletion::Folder(crate::mail::Folder::System(MailFolder::Trash));
+    let shapes = settled(&trash);
+    assert!(visible_text_rect(&shapes, "Empty Trash?").is_some());
+    let cancel = visible_text_rect(&shapes, "Cancel").expect("the answer that keeps it");
+    let (_, answer) = frame(
+        &trash,
+        click_events(cancel.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::CancelDeletion)));
+
+    let automatic = Deletion::Automatic(crate::auto_delete::DeleteAfter::Week);
+    let shapes = settled(&automatic);
+    assert!(visible_text_rect(&shapes, "Delete mail in Trash and Spam automatically?").is_some());
+    assert!(
+        visible_text_rect(
+            &shapes,
+            "Mail that Ruston Mail finds in Trash or Spam, and that is still there a week later, is deleted for good. It cannot be brought back."
+        )
+        .is_some()
+    );
+    let turn_on = visible_text_rect(&shapes, "Turn on").expect("the answer that turns it on");
+    let (_, answer) = frame(
+        &automatic,
+        click_events(turn_on.center(), egui::PointerButton::Primary),
+    );
+    assert!(matches!(answer, Some(Message::ConfirmDeletion)));
 }
 
 #[test]
@@ -433,6 +505,64 @@ fn the_senders_style_counts_unless_settings_leave_it_out() {
 }
 
 #[test]
+fn each_line_of_a_centered_block_is_centered_on_its_own() {
+    // A footer's lines, a link after a line break, as `<br>` sets them.
+    let centered = RichBlock {
+        kind: BlockKind::Paragraph(vec![
+            RichSpan {
+                text: "Care plan for two years\n".into(),
+                ..RichSpan::default()
+            },
+            RichSpan {
+                text: "Learn more".into(),
+                link: Some("https://example.com/".into()),
+                ..RichSpan::default()
+            },
+        ]),
+        quote_depth: 0,
+        hidden: false,
+        centered: true,
+        joined: false,
+    };
+    let context = egui::Context::default();
+    theme::install(&context);
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(600.0);
+        block(
+            ui,
+            &centered,
+            no_pictures(),
+            Reading::default(),
+            &mut Vec::new(),
+        );
+    });
+    // Where the first line of the text that starts with `word` is drawn.
+    let line = |word: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with(word) => {
+                    Some(text.galley.rows[0].rect().translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("the line is drawn")
+    };
+    let (first, link) = (line("Care plan"), line("Learn more"));
+    output.drop_without_applying_deltas();
+    assert!(
+        link.top() >= first.bottom() - 1.0,
+        "the link starts the next line: {first:?} {link:?}"
+    );
+    assert!(
+        (first.center().x - link.center().x).abs() < 1.0,
+        "both lines are centered: {first:?} {link:?}"
+    );
+    assert!(first.left() > 100.0, "a short line is centered: {first:?}");
+}
+
+#[test]
 fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
     let body = ruston_core::html::rich::parse(
         "<table><tr><th>Item</th><th>Price</th></tr>\
@@ -479,6 +609,47 @@ fn a_table_of_data_lines_its_columns_up_unless_settings_read_it_as_lines() {
         data_tables: false,
         ..Reading::default()
     }));
+}
+
+#[test]
+fn a_table_of_data_keeps_each_cells_text_on_one_line() {
+    // Cells wider than the least a grid gives a column, as an order's are.
+    let body = ruston_core::html::rich::parse(
+        "<table><tr><td>Model&nbsp;#:</td><td>ZX-4471-B</td></tr>\
+         <tr><td>Qty:</td><td>1</td></tr></table>",
+    );
+    let table = body.blocks[0].clone();
+    assert!(matches!(table.kind, BlockKind::Table(_)));
+    let context = egui::Context::default();
+    theme::install(&context);
+    // A grid settles its columns over a frame or two.
+    for frame in 0..3 {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(600.0);
+            block(
+                ui,
+                &table,
+                no_pictures(),
+                Reading::default(),
+                &mut Vec::new(),
+            );
+        });
+        let lines: Vec<(String, usize)> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.galley.rows.len()))
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(lines.len(), 4, "frame {frame}: every cell is drawn");
+        for (text, rows) in lines {
+            assert_eq!(rows, 1, "frame {frame}: {text:?} keeps to one line");
+        }
+    }
 }
 
 #[test]
@@ -880,20 +1051,6 @@ fn icons(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
         .collect()
 }
 
-/// The Labels button's tag: the last icon of the toolbar's first row.
-fn labels_button(shapes: &[egui::epaint::ClippedShape]) -> egui::Rect {
-    let icons = icons(shapes);
-    let row = icons
-        .iter()
-        .map(|icon| icon.top())
-        .fold(f32::INFINITY, f32::min);
-    icons
-        .into_iter()
-        .filter(|icon| (icon.top() - row).abs() <= 0.5)
-        .max_by(|a, b| a.left().total_cmp(&b.left()))
-        .expect("the toolbar shows its icons")
-}
-
 #[test]
 fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
     let places = [Folder::label("lW", "Work"), Folder::label("lF", "Family")];
@@ -911,6 +1068,9 @@ fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
         )),
         ..Default::default()
     };
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+
     let mut frame = |input: egui::RawInput| {
         reader_frame(
             &context,
@@ -922,8 +1082,7 @@ fn the_labels_menu_opens_from_its_tag_and_lists_a_box_and_a_name() {
         )
     };
 
-    let (shapes, _) = frame(input.clone());
-    let tag = labels_button(&shapes);
+    let tag = named(&buttons, "Labels (1)");
     let closed = icons(&shapes).len();
     // The conversation carries a label, so the tag is filled, like the star.
     assert!(
@@ -973,16 +1132,10 @@ fn a_narrow_reader_keeps_its_buttons_and_body_inside_the_pane() {
         ..Default::default()
     };
     let mut shapes = Vec::new();
+    let mut buttons = Vec::new();
     for _ in 0..3 {
-        shapes = reader_frame(
-            &context,
-            &mailbox,
-            &places,
-            Reading::default(),
-            &mut state,
-            input.clone(),
-        )
-        .0;
+        (shapes, _, buttons) =
+            named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
     }
 
     for shape in &shapes {
@@ -995,25 +1148,34 @@ fn a_narrow_reader_keeps_its_buttons_and_body_inside_the_pane() {
                 rect.right(),
                 pane.width()
             );
-            if text.galley.text() == "Move to…" {
-                assert_eq!(text.galley.rows.len(), 1, "Move to… wrapped");
-            }
         }
     }
-    text_rect(&shapes, "Forward");
-    // Every action, the folder and label menus too, on the toolbar's one line.
-    let card = cards(&shapes)[0];
-    let toolbar: Vec<_> = buttons(&shapes)
-        .into_iter()
-        .filter(|button| button.bottom() < card.top())
-        .collect();
-    assert!(toolbar.len() >= 7, "{toolbar:?}");
-    assert!(
-        toolbar
-            .iter()
-            .all(|button| (button.center().y - toolbar[0].center().y).abs() < 1.0),
-        "the toolbar wrapped: {toolbar:?}"
-    );
+    for (name, rect) in &buttons {
+        assert!(
+            rect.right() <= pane.right() + 0.5,
+            "{name} reaches {} in a {} pt pane",
+            rect.right(),
+            pane.width()
+        );
+    }
+    // Every action, the folder and label menus too, in one group on one line,
+    // and the replies after it.
+    let archive = named(&buttons, "Archive");
+    for name in [
+        "Move to Spam",
+        "Delete (move to Trash)",
+        "Move to…",
+        "Labels",
+    ] {
+        let rect = named(&buttons, name);
+        assert!(
+            (rect.center().y - archive.center().y).abs() < 1.0,
+            "{name} wrapped"
+        );
+    }
+    for name in ["Reply", "Reply all", "Forward"] {
+        assert!(named(&buttons, name).top() >= archive.top() - 0.5, "{name}");
+    }
 }
 
 #[test]
@@ -1154,7 +1316,7 @@ fn loading_message_card_fills_the_reading_column_and_shows_body_lines() {
             },
             |ui| {
                 ui.set_width(READING_WIDTH);
-                rect = skeleton_message_card(ui, Color32::GRAY, true).rect;
+                rect = skeleton_message_card(ui, Color32::GRAY, true, false).rect;
             },
         )
         .drop_without_applying_deltas();
@@ -1220,6 +1382,83 @@ fn loading_reader(
     (mailbox, request, detail)
 }
 
+/// A frame of the reader that also says where each button is, by the name
+/// a screen reader hears.
+fn named_reader_frame(
+    context: &egui::Context,
+    mailbox: &Mailbox,
+    places: &[Folder],
+    state: &mut UiState,
+    input: egui::RawInput,
+) -> (
+    Vec<egui::epaint::ClippedShape>,
+    Vec<Message>,
+    Vec<(String, egui::Rect)>,
+) {
+    context.enable_accesskit();
+    let mut messages = Vec::new();
+    let output = context.run_ui(input, |ui| {
+        let view = ReaderView {
+            mailbox,
+            places,
+            actions_available: true,
+            saves: AttachmentSaves::default(),
+            reading: Reading::default(),
+        };
+        show(ui, &view, state, &mut messages);
+    });
+    let named = named_buttons(&output);
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, messages, named)
+}
+
+/// Every button a frame announces, by its name, and where it is.
+fn named_buttons(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| update.nodes.iter())
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .filter_map(|(_, node)| {
+            let bounds = node.bounds()?;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            );
+            Some((node.label()?.to_owned(), rect))
+        })
+        .collect()
+}
+
+/// Where the button `name` is; the test fails if there is none.
+fn named(buttons: &[(String, egui::Rect)], name: &str) -> egui::Rect {
+    buttons
+        .iter()
+        .find(|(label, _)| label == name)
+        .map(|&(_, rect)| rect)
+        .unwrap_or_else(|| panic!("no button named {name}: {buttons:?}"))
+}
+
+/// The outlines of the groups of joined buttons drawn.
+fn outlines(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
+    shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Rect(rect)
+                if rect.fill == Color32::TRANSPARENT
+                    && rect.stroke.width > 0.0
+                    && rect.corner_radius
+                        == egui::CornerRadius::same(theme::WIDGET_CORNER_RADIUS) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn reader_frame(
     context: &egui::Context,
     mailbox: &Mailbox,
@@ -1242,11 +1481,6 @@ fn reader_frame(
     let shapes = output.shapes.clone();
     output.drop_without_applying_deltas();
     (shapes, messages)
-}
-
-/// The buttons drawn: rectangles with a widget's corners.
-fn buttons(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
-    rounded_rects(shapes, theme::WIDGET_CORNER_RADIUS)
 }
 
 /// The cards drawn, such as a message's.
@@ -1301,7 +1535,7 @@ fn assert_reader_geometry(
         assert_same_pixel_position(label, before.right_bottom(), after.right_bottom(), scale);
     }
     let controls = |shapes: &[egui::epaint::ClippedShape], top: f32| {
-        buttons(shapes)
+        outlines(shapes)
             .into_iter()
             .filter(|rect| rect.bottom() < top)
             .collect::<Vec<_>>()
@@ -1309,7 +1543,9 @@ fn assert_reader_geometry(
     let before_controls = controls(loading, before.top());
     let after_controls = controls(loaded, after.top());
     assert_eq!(before_controls.len(), after_controls.len());
-    assert!(before_controls.len() >= 5);
+    // The actions and the replies to the newest message, and in Trash or
+    // Spam the way to delete for good.
+    assert!(before_controls.len() >= 2, "{before_controls:?}");
     for (before, after) in before_controls.iter().zip(after_controls) {
         assert_same_pixel_position("toolbar", before.left_top(), after.left_top(), scale);
         assert_same_pixel_position(
@@ -1345,14 +1581,6 @@ fn assert_reader_geometry(
                 label,
                 egui::Rect::left_top,
                 text_rect(loaded, label).left_top(),
-            );
-        }
-        for label in ["Reply", "Reply all", "Forward"] {
-            assert_same_pixel_position(
-                label,
-                text_rect(loading, label).left_top(),
-                text_rect(loaded, label).left_top(),
-                scale,
             );
         }
         let body = loaded
@@ -1528,17 +1756,14 @@ fn loading_controls_do_not_dispatch_actions_and_loaded_reply_still_works() {
         ..Default::default()
     };
     let places = [Folder::label("work", "Work")];
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &places,
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
-    let reply = text_rect(&shapes, "Reply").center();
-    let controls = buttons(&shapes);
-    for position in [controls[0].center(), labels_button(&shapes).center(), reply] {
+    let (_, _, buttons) =
+        named_reader_frame(&context, &mailbox, &places, &mut state, input.clone());
+    let reply = named(&buttons, "Reply").center();
+    for position in [
+        named(&buttons, "Archive").center(),
+        named(&buttons, "Labels").center(),
+        reply,
+    ] {
         let click = click_at(&input, position);
         let (_, messages) = reader_frame(
             &context,
@@ -1589,16 +1814,10 @@ fn an_unreadable_message_shows_a_notice_and_can_still_be_answered() {
         ..Default::default()
     };
 
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
     text_rect(&shapes, UNREADABLE_NOTICE);
-    let reply = text_rect(&shapes, "Reply").center();
+    let reply = named(&buttons, "Reply").center();
     let click = click_at(&input, reply);
     let (_, messages) = reader_frame(
         &context,
@@ -2469,62 +2688,14 @@ fn a_message_of_images_says_how_many_are_not_shown_rather_than_that_it_has_no_te
     assert_eq!(drawn(0, ""), (true, false));
 }
 
-#[test]
-fn a_failed_save_is_told_beside_its_own_file() {
+/// A message saying "See the report." with `files`, by name and whether each
+/// is a part of the body, in a reader.
+fn reader_with_files(files: &[(&str, bool)]) -> ConversationReader {
     let mut message = header_message(Some("Alex Rivera"));
-    message.attachments = ["report.pdf", "photo.jpg"]
-        .into_iter()
-        .map(|name| MailAttachment {
-            id: name.into(),
-            name: name.into(),
-            size: 1_024,
-            inline: false,
-            content_id: None,
-        })
-        .collect();
-    let reader = ConversationReader::new(ConversationDetail {
-        id: "conversation".into(),
-        subject: None,
-        labels: Vec::new(),
-        messages: vec![message],
-    });
-    let context = egui::Context::default();
-    theme::install(&context);
-    let saves = AttachmentSaves {
-        saving: None,
-        failed: Some(("photo.jpg", crate::downloads::SaveError::Failed)),
-        images: None,
-    };
-    let output = context.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(680.0);
-        message_card(
-            ui,
-            &reader.detail().messages[0],
-            reader.preview_at(0),
-            &reader,
-            saves,
-            Reading::default(),
-            &mut Vec::new(),
-        );
-    });
-
-    let error = text_rect(&output.shapes, "Ruston Mail could not save the file.");
-    let report = text_rect(&output.shapes, "Attachment: report.pdf");
-    let photo = text_rect(&output.shapes, "Attachment: photo.jpg");
-    assert!(
-        photo.bottom() <= error.top() && error.top() - photo.bottom() < 20.0,
-        "the error belongs under its file: {photo:?} then {error:?}"
-    );
-    assert!(report.bottom() <= photo.top(), "not under the other file");
-    output.drop_without_applying_deltas();
-}
-
-#[test]
-fn the_parts_of_the_body_are_offered_after_the_files_attached() {
-    let mut message = header_message(Some("Alex Rivera"));
-    message.attachments = [("logo.png", true), ("report.pdf", false)]
-        .into_iter()
-        .map(|(name, inline)| MailAttachment {
+    message.body = MessageBody::PlainText("See the report.".into());
+    message.attachments = files
+        .iter()
+        .map(|&(name, inline)| MailAttachment {
             id: name.into(),
             name: name.into(),
             size: 1_024,
@@ -2532,38 +2703,197 @@ fn the_parts_of_the_body_are_offered_after_the_files_attached() {
             content_id: None,
         })
         .collect();
-    let reader = ConversationReader::new(ConversationDetail {
+    ConversationReader::new(ConversationDetail {
         id: "conversation".into(),
         subject: None,
         labels: Vec::new(),
         messages: vec![message],
-    });
+    })
+}
+
+fn no_saves() -> AttachmentSaves<'static> {
+    AttachmentSaves {
+        saving: None,
+        failed: None,
+        images: None,
+    }
+}
+
+/// A frame of the first message's card, 680 points wide, after `events`:
+/// what it drew and what it asked for.
+fn card_frame(
+    context: &egui::Context,
+    reader: &ConversationReader,
+    saves: AttachmentSaves<'_>,
+    events: Vec<egui::Event>,
+) -> (Vec<egui::epaint::ClippedShape>, Vec<Message>) {
+    let mut messages = Vec::new();
+    let output = context.run_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            ui.set_width(680.0);
+            message_card(
+                ui,
+                &reader.detail().messages[0],
+                reader.preview_at(0),
+                reader,
+                saves,
+                Reading::default(),
+                &mut messages,
+            );
+        },
+    );
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, messages)
+}
+
+/// The outline of the chip of the file `name`, and its color.
+fn chip_outline(shapes: &[egui::epaint::ClippedShape], name: &str) -> (egui::Rect, Color32) {
+    let name = text_rect(shapes, name);
+    shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Rect(outline)
+                if outline.stroke.width > 0.0
+                    && outline.corner_radius
+                        == egui::CornerRadius::same(theme::WIDGET_CORNER_RADIUS)
+                    && outline.rect.contains_rect(name) =>
+            {
+                Some((outline.rect, outline.stroke.color))
+            }
+            _ => None,
+        })
+        .expect("a chip around the name")
+}
+
+#[test]
+fn files_come_after_the_body_as_chips_that_save_them() {
+    let reader = reader_with_files(&[("report.pdf", false)]);
     let context = egui::Context::default();
     theme::install(&context);
-    let output = context.run_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(680.0);
-        message_card(
-            ui,
-            &reader.detail().messages[0],
-            reader.preview_at(0),
-            &reader,
-            AttachmentSaves {
-                saving: None,
-                failed: None,
-                images: None,
-            },
-            Reading::default(),
-            &mut Vec::new(),
-        );
-    });
-
-    let report = text_rect(&output.shapes, "Attachment: report.pdf");
-    let logo = text_rect(&output.shapes, "In the message: logo.png");
+    let (shapes, _) = card_frame(&context, &reader, no_saves(), Vec::new());
+    let body = text_rect(&shapes, "See the report.");
+    let summary = text_rect(&shapes, "1 attachment · 1.0 KB");
+    let name = text_rect(&shapes, "report.pdf");
+    let (chip, _) = chip_outline(&shapes, "report.pdf");
     assert!(
-        report.bottom() <= logo.top(),
-        "the files attached come first"
+        body.bottom() <= summary.top() && summary.bottom() <= chip.top(),
+        "the body, the count, then the file: {body:?}, {summary:?}, {chip:?}"
     );
-    output.drop_without_applying_deltas();
+    assert!(chip.contains_rect(text_rect(&shapes, "1.0 KB")));
+
+    // The chip saves its file in Downloads; the folder at its end asks where.
+    let (_, saved) = card_frame(
+        &context,
+        &reader,
+        no_saves(),
+        click_events(name.center(), egui::PointerButton::Primary),
+    );
+    assert!(
+        matches!(saved.as_slice(), [Message::SaveAttachment { message_id, attachment_id }]
+            if message_id == "message" && attachment_id == "report.pdf"),
+        "{} messages",
+        saved.len()
+    );
+    let folder = egui::pos2(chip.right() - 8.0, chip.center().y);
+    let (_, asked) = card_frame(
+        &context,
+        &reader,
+        no_saves(),
+        click_events(folder, egui::PointerButton::Primary),
+    );
+    assert!(
+        matches!(asked.as_slice(), [Message::SaveAttachmentAs { attachment_id, name, .. }]
+            if attachment_id == "report.pdf" && name == "report.pdf"),
+        "{} messages",
+        asked.len()
+    );
+
+    // While it is saved, its chip says so and no chip takes a click.
+    let saving = AttachmentSaves {
+        saving: Some(("message", "report.pdf")),
+        ..no_saves()
+    };
+    let (shapes, _) = card_frame(&context, &reader, saving, Vec::new());
+    assert!(visible_text_rect(&shapes, "Saving…").is_some());
+    let (_, sent) = card_frame(
+        &context,
+        &reader,
+        saving,
+        click_events(name.center(), egui::PointerButton::Primary),
+    );
+    assert!(sent.is_empty(), "{} messages", sent.len());
+}
+
+#[test]
+fn a_failed_save_is_told_under_the_files_naming_its_own() {
+    let reader = reader_with_files(&[("report.pdf", false), ("photo.jpg", false)]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let saves = AttachmentSaves {
+        failed: Some(("message", "photo.jpg", crate::downloads::SaveError::Failed)),
+        ..no_saves()
+    };
+    let (shapes, _) = card_frame(&context, &reader, saves, Vec::new());
+
+    let error = text_rect(&shapes, "photo.jpg: Ruston Mail could not save the file.");
+    let (photo, marked) = chip_outline(&shapes, "photo.jpg");
+    let (report, unmarked) = chip_outline(&shapes, "report.pdf");
+    assert!(
+        photo.bottom() <= error.top() && report.bottom() <= error.top(),
+        "the error comes under the files: {photo:?}, {report:?}, {error:?}"
+    );
+    assert_eq!(marked, theme::DARK.danger, "its chip is marked");
+    assert_ne!(unmarked, theme::DARK.danger, "the other is not");
+}
+
+#[test]
+fn the_parts_of_the_body_are_offered_after_the_files_attached() {
+    let reader = reader_with_files(&[("logo.png", true), ("report.pdf", false)]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (shapes, _) = card_frame(&context, &reader, no_saves(), Vec::new());
+
+    text_rect(&shapes, "2 attachments · 2.0 KB");
+    let report = text_rect(&shapes, "report.pdf");
+    let caption = text_rect(&shapes, "In the message");
+    let logo = text_rect(&shapes, "logo.png");
+    assert!(
+        report.bottom() <= caption.top() && caption.bottom() <= logo.top(),
+        "the files attached come first: {report:?}, {caption:?}, {logo:?}"
+    );
+}
+
+#[test]
+fn a_files_kind_comes_from_its_name() {
+    use attachments::FileKind;
+    for (name, kind) in [
+        ("report.PDF", FileKind::Pdf),
+        ("photo.jpeg", FileKind::Image),
+        ("backup.tar.gz", FileKind::Archive),
+        ("notes.txt", FileKind::Text),
+        ("budget.xlsx", FileKind::Spreadsheet),
+        ("deck.pptx", FileKind::Slides),
+        ("song.mp3", FileKind::Audio),
+        ("clip.mov", FileKind::Video),
+        ("setup.exe", FileKind::Other),
+        ("README", FileKind::Other),
+        ("trailing.", FileKind::Other),
+    ] {
+        assert_eq!(FileKind::of(name), kind, "{name}");
+    }
+}
+
+#[test]
+fn every_kind_of_file_has_a_mark_that_stands_out_on_its_tile() {
+    for kind in attachments::FileKind::ALL {
+        let ratio = contrast(kind.mark(), kind.tile());
+        assert!(ratio >= 3.0, "{kind:?}: {ratio:.2}");
+    }
 }
 
 #[test]
@@ -2795,7 +3125,8 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     });
     let context = egui::Context::default();
     theme::install(&context);
-    let frame = |images: &HashMap<String, InlineImage>, reading: Reading| {
+    let frame = |images: &MessagePictures, reading: Reading| {
+        let images = HashMap::from([(message_id.clone(), images.clone())]);
         let mut messages = Vec::new();
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(680.0);
@@ -2805,7 +3136,7 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
                 reader.preview_at(0),
                 &reader,
                 AttachmentSaves {
-                    images: Some(images),
+                    images: Some(&images),
                     ..AttachmentSaves::default()
                 },
                 reading,
@@ -2865,8 +3196,78 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
     assert!(says(&shapes, "Image not loaded: Logo"));
     // The picture left with its conversation, and so does its texture, at
     // the window's next frame.
-    forget_textures(&context, &none);
+    forget_textures(&context, &HashMap::new());
     assert!(!has_texture());
+}
+
+#[test]
+fn a_part_of_the_same_id_in_another_message_is_that_message_s_own() {
+    // A PGP/MIME body names its parts by their place in it, so two such
+    // messages each have a `mime-1`.
+    let message = |id: &str| {
+        let mut message = header_message(Some("Alex Rivera"));
+        message.id = id.into();
+        message.body = MessageBody::Rich(ruston_core::html::rich::parse(
+            "<img src='cid:photo@example.com' alt='Photo'>",
+        ));
+        message.attachments = vec![MailAttachment {
+            id: "mime-1".into(),
+            name: "photo.png".into(),
+            size: 2_048,
+            inline: true,
+            content_id: Some("photo@example.com".into()),
+        }];
+        message
+    };
+    let reader = ConversationReader::new(ConversationDetail {
+        id: "conversation".into(),
+        subject: None,
+        labels: Vec::new(),
+        messages: vec![message("first"), message("second")],
+    });
+    // The first message's picture is here, and its part is being saved.
+    let images = HashMap::from([(
+        "first".to_owned(),
+        HashMap::from([(
+            "mime-1".to_owned(),
+            InlineImage::Shown(std::sync::Arc::new(crate::pictures::Picture {
+                size: [2, 2],
+                rgba: vec![255; 16],
+            })),
+        )]),
+    )]);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut messages = Vec::new();
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(680.0);
+        message_card(
+            ui,
+            &reader.detail().messages[1],
+            reader.preview_at(1),
+            &reader,
+            AttachmentSaves {
+                saving: Some(("first", "mime-1")),
+                failed: None,
+                images: Some(&images),
+            },
+            Reading::default(),
+            &mut messages,
+        );
+    });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+
+    // The second message asks for its own picture rather than draw the
+    // first one's, and its file is not the one being saved.
+    assert!(
+        matches!(&messages[..], [Message::LoadInlineImage(message, attachment)]
+            if message == "second" && attachment == "mime-1"),
+        "{}",
+        messages.len()
+    );
+    assert!(visible_text_rect(&shapes, "Loading picture: Photo").is_some());
+    assert!(visible_text_rect(&shapes, "Saving…").is_none());
 }
 
 #[test]
@@ -2880,6 +3281,8 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
     context.data_mut(|data| {
         data.get_temp_mut_or_default::<Textures>(egui::Id::NULL)
             .0
+            .entry("message".into())
+            .or_default()
             .insert("logo".into(), (0, texture));
     });
     let kept = |context: &egui::Context| {
@@ -2889,7 +3292,10 @@ fn textures_go_with_the_pictures_the_app_no_longer_keeps() {
         })
     };
 
-    let images = HashMap::from([("logo".to_owned(), InlineImage::Loading)]);
+    let images = HashMap::from([(
+        "message".to_owned(),
+        HashMap::from([("logo".to_owned(), InlineImage::Loading)]),
+    )]);
     forget_textures(&context, &images);
     assert_eq!(kept(&context), 1);
     // Nothing open, as after closing the reader or signing out.
@@ -3101,20 +3507,14 @@ fn rows_chosen_together_show_how_many_and_what_can_be_done_to_all() {
         )),
         ..Default::default()
     };
-    let (shapes, _) = reader_frame(
-        &context,
-        &mailbox,
-        &[],
-        Reading::default(),
-        &mut state,
-        input.clone(),
-    );
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
 
     assert!(visible_text_rect(&shapes, "2 conversations selected").is_some());
     // Archive, Spam and Trash, then read and star, as for one conversation;
-    // the labels menu shows only for one.
-    let toolbar = buttons(&shapes);
-    assert_eq!(toolbar.len(), 5, "{toolbar:?}");
+    // the labels menu shows only for one, and nothing answers several.
+    assert_eq!(buttons.len(), 5, "{buttons:?}");
+    let toolbar = [named(&buttons, "Archive")];
     let (_, messages) = reader_frame(
         &context,
         &mailbox,
@@ -3273,4 +3673,270 @@ fn quoted_text_waits_behind_its_button_unless_the_message_is_all_quote() {
         drawn(vec![paragraph("Shall we meet?", 1)], false),
         ["Shall we meet?"]
     );
+}
+
+fn paragraph(n: usize) -> String {
+    format!("Paragraph {n} of the long letter.")
+}
+
+/// A letter of `paragraphs` paragraphs, open in the reader.
+fn long_letter(paragraphs: usize) -> Mailbox {
+    let html: String = (1..=paragraphs)
+        .map(|n| format!("<p>{}</p>", paragraph(n)))
+        .collect();
+    let (mut mailbox, request, mut detail) = loading_reader("Long letter", Folder::INBOX, 1);
+    detail.messages[0].body = MessageBody::Rich(ruston_core::html::rich::parse(&html));
+    mailbox.finish_conversation(&request, Ok(detail));
+    mailbox
+}
+
+/// A frame of the reader, 700 by 500, after `events`: what it drew and
+/// what it copied.
+fn selecting_frame(
+    context: &egui::Context,
+    mailbox: &Mailbox,
+    state: &mut UiState,
+    events: Vec<egui::Event>,
+) -> (Vec<egui::epaint::ClippedShape>, Option<String>) {
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            let view = ReaderView {
+                mailbox,
+                places: &[],
+                actions_available: true,
+                saves: AttachmentSaves::default(),
+                reading: Reading::default(),
+            };
+            show(ui, &view, state, &mut Vec::new());
+        },
+    );
+    let copied = output
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (shapes, copied)
+}
+
+fn press(pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    }
+}
+
+/// The wheel turned to bring `down` points more into view, up when it is
+/// negative, in steps small enough to go through at once.
+fn wheel(down: f32) -> Vec<egui::Event> {
+    (0..(down.abs() / 5.0) as usize)
+        .map(|_| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -5.0 * down.signum()),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        })
+        .collect()
+}
+
+/// The last paragraph whole in sight.
+fn last_in_sight(shapes: &[egui::epaint::ClippedShape]) -> usize {
+    (1..=60)
+        .rev()
+        .find(|&n| visible_text_rect(shapes, &paragraph(n)).is_some())
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_selection_lasts_while_the_reader_scrolls_away_from_it() {
+    let mailbox = long_letter(60);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events| selecting_frame(&context, &mailbox, &mut state, events);
+    let none = egui::Modifiers::NONE;
+    let _ = frame(Vec::new());
+    let (shapes, _) = frame(Vec::new());
+    let from = text_rect(&shapes, &paragraph(2)).left_center() + egui::vec2(1.0, 0.0);
+    let to = text_rect(&shapes, &paragraph(3)).right_center() - egui::vec2(1.0, 0.0);
+    let _ = frame(vec![
+        egui::Event::PointerMoved(from),
+        press(from, true, none),
+    ]);
+    let _ = frame(vec![egui::Event::PointerMoved(to)]);
+    let _ = frame(vec![press(to, false, none)]);
+
+    // Where it starts goes out of sight, three screens away, where the
+    // reader leaves only room; a copy still takes all of it.
+    let mut events = vec![egui::Event::PointerMoved(to)];
+    events.extend(wheel(1500.0));
+    let _ = frame(events);
+    let (shapes, _) = frame(Vec::new());
+    assert!(visible_text_rect(&shapes, &paragraph(2)).is_none());
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    assert_eq!(
+        copied,
+        Some(format!("{}\n\n{}", paragraph(2), paragraph(3))),
+        "the selection was dropped"
+    );
+
+    // Nearer, still out of sight, Shift and a click take it further down.
+    let mut events = vec![egui::Event::PointerMoved(to)];
+    events.extend(wheel(-1100.0));
+    let _ = frame(events);
+    let (shapes, _) = frame(Vec::new());
+    assert!(visible_text_rect(&shapes, &paragraph(2)).is_none());
+    let shift = egui::Modifiers::SHIFT;
+    let further = text_rect(&shapes, &paragraph(15)).center();
+    let _ = frame(vec![
+        egui::Event::ModifiersChanged(shift),
+        egui::Event::PointerMoved(further),
+        press(further, true, shift),
+    ]);
+    let _ = frame(vec![
+        press(further, false, shift),
+        egui::Event::ModifiersChanged(none),
+    ]);
+    let _ = frame(Vec::new());
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    let copied = copied.expect("still selected");
+    assert!(
+        copied.starts_with(&paragraph(2))
+            && copied.contains(&paragraph(14))
+            && !copied.contains(&paragraph(15)),
+        "{copied}"
+    );
+}
+
+#[test]
+fn text_being_selected_scrolls_with_the_wheel_and_toward_the_edge_it_is_held_at() {
+    let mailbox = long_letter(60);
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events| selecting_frame(&context, &mailbox, &mut state, events);
+    let none = egui::Modifiers::NONE;
+    let _ = frame(Vec::new());
+    let (shapes, _) = frame(Vec::new());
+    let second = text_rect(&shapes, &paragraph(2));
+    let edge = egui::pos2(second.center().x, 499.0);
+
+    // Near the edge with nothing being selected, it stays put.
+    let _ = frame(vec![egui::Event::PointerMoved(edge)]);
+    let (shapes, _) = frame(Vec::new());
+    assert_eq!(text_rect(&shapes, &paragraph(2)), second);
+
+    let from = second.left_center() + egui::vec2(1.0, 0.0);
+    let to = text_rect(&shapes, &paragraph(3)).right_center() - egui::vec2(1.0, 0.0);
+    let _ = frame(vec![
+        egui::Event::PointerMoved(from),
+        press(from, true, none),
+    ]);
+    let _ = frame(vec![egui::Event::PointerMoved(to)]);
+    let _ = frame(wheel(200.0));
+    let (shapes, _) = frame(Vec::new());
+    let moved = second.top() - text_rect(&shapes, &paragraph(2)).top();
+    assert!((moved - 200.0).abs() < 1.0, "the wheel moved it {moved}");
+
+    // Held at the bottom edge, it goes on scrolling with no more events,
+    // asking for each frame that does.
+    let _ = frame(vec![egui::Event::PointerMoved(edge)]);
+    let (shapes, _) = frame(Vec::new());
+    let seen = last_in_sight(&shapes);
+    for _ in 0..30 {
+        let _ = frame(Vec::new());
+        assert!(context.requested_repaint_last_pass());
+    }
+    let (shapes, _) = frame(Vec::new());
+    let later = last_in_sight(&shapes);
+    assert!(later > seen + 1, "from paragraph {seen} to {later}");
+
+    let _ = frame(vec![press(edge, false, none)]);
+    let (_, copied) = frame(vec![egui::Event::Copy]);
+    let copied = copied.expect("selected");
+    assert!(
+        copied.starts_with(&paragraph(2)) && copied.contains(&paragraph(later - 1)),
+        "{copied}"
+    );
+}
+
+#[test]
+fn the_row_over_a_thread_answers_its_newest_message_and_each_open_one_answers_itself() {
+    let (mut mailbox, request, mut detail) = loading_reader("Thread", Folder::INBOX, 2);
+    // Unread, the older message starts open too.
+    detail.messages[0].unread = true;
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(540.0, 1400.0),
+        )),
+        ..Default::default()
+    };
+    let (shapes, _, buttons) =
+        named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+
+    let mut replies: Vec<_> = buttons
+        .iter()
+        .filter(|(name, _)| name == "Reply")
+        .map(|&(_, rect)| rect)
+        .collect();
+    replies.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let cards = cards(&shapes);
+    assert_eq!(
+        replies.len(),
+        3,
+        "the row's and each open message's: {buttons:?}"
+    );
+    assert!(
+        replies[0].bottom() <= cards[0].top(),
+        "the row over the thread"
+    );
+    assert!(
+        cards[0].contains_rect(replies[1]),
+        "the older message's own"
+    );
+    assert!(
+        cards[1].contains_rect(replies[2]),
+        "the newest message's own"
+    );
+
+    for (reply, answered) in [
+        (replies[0], "message-1"),
+        (replies[1], "message-0"),
+        (replies[2], "message-1"),
+    ] {
+        let (_, messages, _) = named_reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            &mut state,
+            click_at(&input, reply.center()),
+        );
+        let answers: Vec<_> = messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Answer { message_id, kind } => Some((message_id.as_str(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, [(answered, AnswerKind::Reply)]);
+    }
 }

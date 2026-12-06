@@ -27,6 +27,19 @@ fn bundled_ui_icons_render_and_can_be_tinted() {
         Icon::Sliders,
         Icon::Keyboard,
         Icon::About,
+        Icon::MoveTo,
+        Icon::Reply,
+        Icon::ReplyAll,
+        Icon::Forward,
+        Icon::FilePdf,
+        Icon::FileImage,
+        Icon::FileArchive,
+        Icon::FileText,
+        Icon::FileSpreadsheet,
+        Icon::FileSlides,
+        Icon::FileAudio,
+        Icon::FileVideo,
+        Icon::File,
     ] {
         let egui::ImageSource::Bytes { bytes, .. } = icon.source() else {
             panic!("{icon:?} must be bundled");

@@ -8,8 +8,8 @@ use eframe::egui::{
 
 use super::theme::{
     ACCENT, ACCENT_HOVER, ACCENT_PRESSED, CHECK_MARK_WIDTH, CHECKBOX_RADIUS, COMPACT_BUTTON_HEIGHT,
-    DIALOG_BUTTON_HEIGHT, FIELD_MARGIN, ICON_BUTTON_MIN_SIZE, Icon, ON_ACCENT, colors, icon_atom,
-    paint_atom_icon, text_size,
+    DIALOG_BUTTON_HEIGHT, FIELD_MARGIN, ICON_BUTTON_MIN_SIZE, ICON_SIZE, Icon, ON_ACCENT,
+    WIDGET_CORNER_RADIUS, colors, icon_atom, paint_atom_icon, text_size,
 };
 
 const CHECKBOX_ATOM_ID: &str = "ruston-check-box";
@@ -18,7 +18,6 @@ pub struct IconButton<'a> {
     icon: Icon,
     label: &'a str,
     selected: Option<bool>,
-    danger: bool,
 }
 
 impl<'a> IconButton<'a> {
@@ -27,17 +26,11 @@ impl<'a> IconButton<'a> {
             icon,
             label,
             selected: None,
-            danger: false,
         }
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = Some(selected);
-        self
-    }
-
-    pub fn danger(mut self) -> Self {
-        self.danger = true;
         self
     }
 }
@@ -53,8 +46,6 @@ impl Widget for IconButton<'_> {
         let layout = button.atom_ui(ui);
         let color = if !ui.is_enabled() {
             ui.visuals().widgets.noninteractive.fg_stroke.color
-        } else if self.danger {
-            colors(ui).danger
         } else if self.selected == Some(true) {
             ON_ACCENT
         } else {
@@ -86,16 +77,112 @@ pub fn icon_button_size(ui: &egui::Ui) -> egui::Vec2 {
     egui::vec2(ICON_BUTTON_MIN_SIZE.x, ICON_BUTTON_MIN_SIZE.y.max(words))
 }
 
-/// An icon button that opens a menu: drawn, sized and announced like the
-/// other icon buttons, with the menu egui's `MenuButton` would open.
-pub fn icon_menu<R>(
-    ui: &mut egui::Ui,
-    enabled: bool,
-    button: IconButton<'_>,
-    content: impl FnOnce(&mut egui::Ui) -> R,
-) -> Option<egui::InnerResponse<R>> {
-    let response = ui.add_enabled(enabled, button);
-    menu_below(ui, &response, content)
+/// One button of a group [`segmented`] joins: an icon, named on hover and
+/// to screen readers as an [`IconButton`] is.
+pub struct Segment<'a> {
+    icon: Icon,
+    label: &'a str,
+    selected: Option<bool>,
+    danger: bool,
+}
+
+impl<'a> Segment<'a> {
+    pub fn new(icon: Icon, label: &'a str) -> Self {
+        Self {
+            icon,
+            label,
+            selected: None,
+            danger: false,
+        }
+    }
+
+    /// A button that switches something, on or off now.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    /// A button that deletes, drawn as a warning.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+/// How wide a group of `count` joined buttons is.
+pub fn segmented_width(ui: &egui::Ui, count: usize) -> f32 {
+    icon_button_size(ui).x * count as f32
+}
+
+/// Buttons joined in one outlined group, as a toolbar joins related actions:
+/// each answers on its own, and their responses come back in order.
+pub fn segmented(ui: &mut egui::Ui, segments: &[Segment<'_>]) -> Vec<Response> {
+    let size = icon_button_size(ui);
+    let (rect, group) = ui.allocate_exact_size(
+        egui::vec2(size.x * segments.len() as f32, size.y),
+        egui::Sense::hover(),
+    );
+    let colors = colors(ui);
+    let enabled = ui.is_enabled();
+    let last = segments.len().saturating_sub(1);
+    let mut responses = Vec::with_capacity(segments.len());
+    for (index, segment) in segments.iter().enumerate() {
+        let part =
+            egui::Rect::from_min_size(rect.min + egui::vec2(size.x * index as f32, 0.0), size);
+        let response = ui.interact(part, group.id.with(index), egui::Sense::click());
+        // Only the group's ends are rounded.
+        let end = |at: usize| if at == index { WIDGET_CORNER_RADIUS } else { 0 };
+        let corners = CornerRadius {
+            nw: end(0),
+            sw: end(0),
+            ne: end(last),
+            se: end(last),
+        };
+        let on = segment.selected == Some(true);
+        let lit = enabled && response.hovered();
+        let fill = match (on, lit) {
+            (true, true) => Some(ACCENT_HOVER),
+            (true, false) => Some(ACCENT),
+            (false, true) => Some(ui.style().interact(&response).weak_bg_fill),
+            (false, false) => None,
+        };
+        if let Some(fill) = fill {
+            ui.painter().rect_filled(part, corners, fill);
+        }
+        let tint = if on {
+            ON_ACCENT
+        } else if segment.danger {
+            colors.danger
+        } else {
+            colors.text
+        };
+        egui::Image::new(segment.icon.source()).tint(tint).paint_at(
+            ui,
+            egui::Rect::from_center_size(part.center(), egui::Vec2::splat(ICON_SIZE)),
+        );
+        response.widget_info(|| match segment.selected {
+            Some(selected) => {
+                WidgetInfo::selected(WidgetType::Button, enabled, selected, segment.label)
+            }
+            None => WidgetInfo::labeled(WidgetType::Button, enabled, segment.label),
+        });
+        responses.push(response.on_hover_text(segment.label));
+    }
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(WIDGET_CORNER_RADIUS),
+        Stroke::new(1.0, colors.border),
+        egui::StrokeKind::Inside,
+    );
+    for index in 1..segments.len() {
+        painter.vline(
+            rect.left() + size.x * index as f32,
+            rect.y_range().shrink(5.0),
+            Stroke::new(1.0, colors.border),
+        );
+    }
+    responses
 }
 
 /// The menu a click on `button` opens, as egui's `MenuButton` opens one.

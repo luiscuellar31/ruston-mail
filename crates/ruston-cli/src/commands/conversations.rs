@@ -25,18 +25,18 @@ pub async fn run(ctx: &Ctx, cmd: ConversationsCmd) -> Result<()> {
             let (total, convs) = client
                 .list_conversations(&folder, page, page_size, options)
                 .await?;
-            render::conversations_list(ctx.json, total, &convs);
+            render::conversations_list(ctx.output, total, &convs);
             return Ok(());
         }
         ConversationsCmd::Search(args) => {
             let opts = crate::commands::search_options(&client, args.into()).await?;
             let convs = client.search_conversations(&opts).await?;
-            render::conversations_list(ctx.json, convs.len() as u32, &convs);
+            render::conversations_list(ctx.output, convs.len() as u32, &convs);
             return Ok(());
         }
         ConversationsCmd::Read { id } => {
             let (conv, msgs) = client.read_conversation_each(&id).await?;
-            render::conversation_read(ctx.json, &conv, &msgs);
+            render::conversation_read(ctx.output, &conv, &msgs);
             return Ok(());
         }
         ConversationsCmd::Move { ids, dest } => (ids, Change::Move { dest }),
@@ -55,7 +55,7 @@ pub async fn run(ctx: &Ctx, cmd: ConversationsCmd) -> Result<()> {
         ConversationsCmd::Unsnooze { ids } => (ids, Change::Unsnooze),
     };
     change.apply(&client, &ids).await?;
-    render::action_result(ctx.json, change.action(), &ids);
+    render::action_result(ctx.output, change.action(), &ids);
     Ok(())
 }
 

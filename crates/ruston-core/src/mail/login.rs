@@ -90,11 +90,14 @@ pub(super) async fn account<D: Doer>(
     http: &D,
 ) -> Result<(
     crypto::keys::User,
-    (Vec<crypto::keys::Address>, HashMap<String, String>),
+    (
+        Vec<crypto::keys::Address>,
+        HashMap<String, api::keys::AddressSettings>,
+    ),
 )> {
     tokio::try_join!(
         api::keys::get_user(http),
-        api::keys::get_addresses_and_names(http)
+        api::keys::get_addresses_and_settings(http)
     )
 }
 
@@ -172,13 +175,13 @@ impl Client {
             app_version,
             storage.clone(),
         );
-        let (keys, cache_identity, sender_names) = auth::or_end_session(&http, opened).await?;
+        let (keys, cache_identity, address_settings) = auth::or_end_session(&http, opened).await?;
 
         Self::wire_refresh(&mut http, &storage);
         Ok(Client {
             http,
             keys,
-            sender_names,
+            address_settings,
             storage,
             session_uid: login.tokens.uid,
             cache_identity,
@@ -196,8 +199,12 @@ impl Client {
         base_url: &str,
         app_version: String,
         storage: ProfileStorage,
-    ) -> Result<(KeyStore, CacheIdentity, HashMap<String, String>)> {
-        let (salts, (user, (addresses, sender_names))) =
+    ) -> Result<(
+        KeyStore,
+        CacheIdentity,
+        HashMap<String, api::keys::AddressSettings>,
+    )> {
+        let (salts, (user, (addresses, address_settings))) =
             tokio::try_join!(api::keys::get_key_salts(http), account(http))?;
         let cache_identity = CacheIdentity::new(base_url, &user.id)?;
         let user_id = user.id.clone();
@@ -233,7 +240,7 @@ impl Client {
         };
         let tokens = login.tokens.clone();
         off_thread(move || storage.save(&session, &tokens, &skp)).await?;
-        Ok((keys, cache_identity, sender_names))
+        Ok((keys, cache_identity, address_settings))
     }
 
     /// Opens the session saved under `profile`, unlocking the account's keys
@@ -267,7 +274,7 @@ impl Client {
         http.set_tokens(uid, access, refresh).await;
         Self::wire_refresh(&mut http, &storage);
 
-        let (user, (addresses, sender_names)) = account(&http).await?;
+        let (user, (addresses, address_settings)) = account(&http).await?;
         let cache_identity = CacheIdentity::new(&loaded.session.base_url, &user.id)?;
         let skp = loaded.skp;
         let keys = off_thread(move || {
@@ -278,7 +285,7 @@ impl Client {
         Ok(Client {
             http,
             keys,
-            sender_names,
+            address_settings,
             storage,
             session_uid: loaded.session.uid,
             cache_identity,

@@ -1,8 +1,8 @@
 # ==============================================================================
 # Ruston Mail - Windows executable verification
 # Checks ruston.exe and ruston-cli.exe before they ship: what they are built
-# for, the kind of program each is, the DLLs they load, the manifest Windows
-# reads, and the version they report.
+# for, the kind of program each is, the exploit mitigations they ask for, the
+# DLLs they load, the manifest Windows reads, and the version they report.
 # ==============================================================================
 [CmdletBinding()]
 param(
@@ -42,6 +42,7 @@ public static class RustonPortableExecutable
     // The optional header of a 64-bit image, the only kind built.
     const ushort Pe32PlusMagic = 0x20B;
     const int SubsystemOffset = 68;
+    const int DllCharacteristicsOffset = 70;
     // Its data directories, eight bytes each; the second lists the imports.
     const int DataDirectoriesOffset = 112;
     const int DataDirectorySize = 8;
@@ -66,6 +67,7 @@ public static class RustonPortableExecutable
     {
         public ushort Machine;
         public ushort Subsystem;
+        public ushort DllCharacteristics;
         public List<string> Imports = new List<string>();
     }
 
@@ -83,6 +85,7 @@ public static class RustonPortableExecutable
         if (BitConverter.ToUInt16(bytes, optional) != Pe32PlusMagic)
             throw new InvalidDataException(path + " is not a 64-bit image");
         image.Subsystem = BitConverter.ToUInt16(bytes, optional + SubsystemOffset);
+        image.DllCharacteristics = BitConverter.ToUInt16(bytes, optional + DllCharacteristicsOffset);
         int sections = optional + optionalSize;
 
         int imports = optional + DataDirectoriesOffset + ImportDirectoryIndex * DataDirectorySize;
@@ -181,6 +184,20 @@ function Assert-Subsystem($Executable, $Image) {
     }
 }
 
+# The exploit mitigations Windows applies only to an image that asks for them:
+# address randomization, with all of 64-bit's room, no code run from data, and
+# Control Flow Guard. The flags are IMAGE_DLLCHARACTERISTICS_*.
+$mitigations = [ordered]@{
+    HIGH_ENTROPY_VA = 0x0020; DYNAMIC_BASE = 0x0040; NX_COMPAT = 0x0100; GUARD_CF = 0x4000
+}
+function Assert-Mitigations($Executable, $Image) {
+    foreach ($mitigation in $mitigations.GetEnumerator()) {
+        if (($Image.DllCharacteristics -band $mitigation.Value) -eq 0) {
+            Stop-Verification "$($Executable.Name) is built without $($mitigation.Key)"
+        }
+    }
+}
+
 # The DLLs it loads: Windows' own, never the C runtime's.
 function Assert-Imports($Executable, $Image) {
     foreach ($library in $Image.Imports) {
@@ -235,6 +252,7 @@ foreach ($executable in $executables) {
     $image = [RustonPortableExecutable]::Read($fullPath)
     Assert-Machine $executable $image
     Assert-Subsystem $executable $image
+    Assert-Mitigations $executable $image
     Assert-Imports $executable $image
     Assert-Manifest $executable $fullPath
     Assert-VersionInfo $executable $path

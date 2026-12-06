@@ -3,7 +3,9 @@ use std::path::Path;
 use eframe::egui::{self, Align, Layout};
 
 use super::{theme, widgets};
+use crate::accounts::SignWith;
 use crate::app::{App, Message, SettingsSection, UpdateStatus};
+use crate::auto_delete::DeleteAfter;
 use crate::mail::{BodyFormat, MailFolder};
 use crate::settings::{
     Appearance, ComposePlacement, MAX_NOTICE_SECONDS, MIN_NOTICE_SECONDS, Settings, StartFolder,
@@ -57,15 +59,15 @@ pub(super) fn show(
                 // The controls edit a copy, and what they change in it is
                 // asked for at once.
                 let mut edited = app.settings().clone();
-                page(
-                    ui,
-                    section,
-                    &mut edited,
-                    messages,
+                let proton_signatures = app.proton_signatures();
+                let facts = Facts {
                     notification_status,
-                    app.third_party_notices(),
-                    app.update_status(),
-                );
+                    third_party_notices: app.third_party_notices(),
+                    update_status: app.update_status(),
+                    proton_signatures: &proton_signatures,
+                    senders_without_keys: app.senders_without_keys(),
+                };
+                page(ui, section, &mut edited, messages, facts);
                 messages.extend(preference_changes(app.settings(), &edited));
             });
     })
@@ -114,25 +116,44 @@ fn sections(ui: &mut egui::Ui, open: SettingsSection, messages: &mut Vec<Message
     });
 }
 
+/// What a page shows besides the choices it edits: whether notifications
+/// can show, the notices of the software that came with the app, what
+/// checking for updates found, the signature each address has in Proton, and
+/// the senders found to have no keys.
+#[derive(Clone, Copy)]
+struct Facts<'a> {
+    notification_status: super::notifications::Status,
+    third_party_notices: Option<&'a Path>,
+    update_status: Option<UpdateStatus>,
+    proton_signatures: &'a [(String, String)],
+    senders_without_keys: &'a [String],
+}
+
 /// The card of one section.
 fn page(
     ui: &mut egui::Ui,
     section: SettingsSection,
     settings: &mut Settings,
     messages: &mut Vec<Message>,
-    notification_status: super::notifications::Status,
-    third_party_notices: Option<&Path>,
-    update_status: Option<UpdateStatus>,
+    facts: Facts<'_>,
 ) {
     match section {
         SettingsSection::Reading => reading(ui, settings),
-        SettingsSection::Writing => writing(ui, settings),
+        SettingsSection::Writing => writing(ui, settings, facts.proton_signatures),
         SettingsSection::Appearance => appearance(ui, settings, messages),
-        SettingsSection::General => general(ui, settings, notification_status),
-        SettingsSection::Advanced => advanced(ui, settings),
+        SettingsSection::General => general(ui, settings, facts.notification_status),
+        SettingsSection::Advanced => {
+            advanced(ui, settings, messages, facts.senders_without_keys);
+        }
         SettingsSection::Keyboard => keyboard(ui, settings),
         SettingsSection::About => {
-            about(ui, settings, messages, third_party_notices, update_status);
+            about(
+                ui,
+                settings,
+                messages,
+                facts.third_party_notices,
+                facts.update_status,
+            );
         }
     }
 }
@@ -222,8 +243,8 @@ fn reading(ui: &mut egui::Ui, settings: &mut Settings) {
     });
 }
 
-/// Where a message is written and how it is sent.
-fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
+/// Where a message is written, how it is sent, and what ends it.
+fn writing(ui: &mut egui::Ui, settings: &mut Settings, proton_signatures: &[(String, String)]) {
     section(ui, title(SettingsSection::Writing), |ui| {
         ui.horizontal_wrapped(|ui| {
             for (placement, label) in [
@@ -253,6 +274,60 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings) {
             ui,
             "How a message you write is sent. Either way you write text: a tag you type is shown as you typed it, never obeyed.",
         );
+        ui.add_space(10.0);
+
+        let label = ui.label("Signature");
+        let mut sign_with = settings.accounts.sign_with();
+        ui.horizontal_wrapped(|ui| {
+            for (choice, name) in [
+                (None, "None"),
+                (Some(SignWith::Own), "Ruston Mail's"),
+                (Some(SignWith::Proton), "Proton's"),
+            ] {
+                ui.selectable_value(&mut sign_with, choice, name);
+            }
+        });
+        settings.accounts.set_sign_with(sign_with);
+        match sign_with {
+            None => description(
+                ui,
+                "Nothing is added to what you write. Applies to the account open now.",
+            ),
+            Some(SignWith::Own) => {
+                let mut signature = settings.accounts.signature().to_owned();
+                let edited = ui
+                    .add(
+                        egui::TextEdit::multiline(&mut signature)
+                            .id_salt("signature")
+                            .frame(widgets::field_frame(ui))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(4),
+                    )
+                    .labelled_by(label.id)
+                    .changed();
+                if edited {
+                    settings.accounts.set_signature(signature);
+                }
+                description(
+                    ui,
+                    "Added below a blank line in new messages, replies and forwards, where you can change or remove it before sending. Applies to the account open now.",
+                );
+            }
+            Some(SignWith::Proton) => {
+                for (address, signature) in proton_signatures {
+                    ui.label(egui::RichText::new(address).strong());
+                    if signature.is_empty() {
+                        description(ui, "No signature in Proton.");
+                    } else {
+                        ui.label(signature.as_str());
+                    }
+                }
+                description(
+                    ui,
+                    "The signature each address has in Proton, added as text: formatting and pictures are left out. Change it in Proton's settings on the web. Applies to the account open now.",
+                );
+            }
+        }
     });
 }
 
@@ -306,8 +381,8 @@ fn appearance(ui: &mut egui::Ui, settings: &mut Settings, messages: &mut Vec<Mes
     });
 }
 
-/// The folder a run opens in, and what the app tells the system and the
-/// window's foot.
+/// The folder a run opens in, what the app tells the system and the
+/// window's foot, and how long mail stays in Trash and Spam.
 fn general(
     ui: &mut egui::Ui,
     settings: &mut Settings,
@@ -378,6 +453,25 @@ fn general(
             ui,
             "How long notices at the foot of the window stay, such as Message sent or the offer to undo a move. A notice also stays while the pointer rests on it.",
         );
+        ui.add_space(8.0);
+        let label = ui.label("Delete mail in Trash and Spam");
+        let mut after = settings.accounts.delete_after();
+        egui::ComboBox::from_id_salt("delete-after")
+            .selected_text(delete_after_label(after))
+            .width(180.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut after, None, delete_after_label(None));
+                for choice in DeleteAfter::ALL {
+                    ui.selectable_value(&mut after, Some(choice), delete_after_label(Some(choice)));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        settings.accounts.set_delete_after(after);
+        description(
+            ui,
+            "Applies to the account open now. Mail still in Trash or Spam that long after Ruston Mail finds it there is deleted for good, and cannot be brought back. Ruston Mail checks while it is open, and as it starts if a check is due.",
+        );
     });
 }
 
@@ -428,8 +522,14 @@ const UNREAD_BADGE: Option<(&str, &str)> = if cfg!(target_os = "macos") {
     None
 };
 
-/// Choices that ask Proton, or this device, for more than the defaults do.
-fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
+/// Choices that ask Proton, or this device, for more than the defaults do,
+/// and the senders Proton has no keys for.
+fn advanced(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    messages: &mut Vec<Message>,
+    senders_without_keys: &[String],
+) {
     section(ui, title(SettingsSection::Advanced), |ui| {
         ui.add(widgets::Checkbox::new(
             &mut settings.check_recipient_protection,
@@ -458,6 +558,23 @@ fn advanced(ui: &mut egui::Ui, settings: &mut Settings) {
         description(
             ui,
             "A search then looks in the index that ruston-cli index builds on this device, which Ruston Mail reads without changing. That index holds your mail decrypted and unencrypted; Ruston Mail never writes it, and opening a result still needs Proton.",
+        );
+        ui.add_space(6.0);
+
+        ui.label("Senders without keys");
+        if senders_without_keys.is_empty() {
+            description(ui, "None remembered now.");
+        } else {
+            for sender in senders_without_keys {
+                ui.label(sender.as_str());
+            }
+            if ui.button("Ask again").clicked() {
+                messages.push(Message::ForgetSendersWithoutKeys);
+            }
+        }
+        description(
+            ui,
+            "When Proton has no keys to check a sender's signatures with, Ruston Mail remembers it for ten minutes instead of asking again each time their mail opens. A key they publish meanwhile shows after that, or after Ask again.",
         );
     });
 }
@@ -664,6 +781,15 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     if draft.notice_seconds != current.notice_seconds {
         messages.push(Message::SetNoticeSeconds(draft.notice_seconds));
     }
+    if draft.accounts.delete_after() != current.accounts.delete_after() {
+        messages.push(Message::SetDeleteAfter(draft.accounts.delete_after()));
+    }
+    if draft.accounts.sign_with() != current.accounts.sign_with() {
+        messages.push(Message::SetSignWith(draft.accounts.sign_with()));
+    }
+    if draft.accounts.signature() != current.accounts.signature() {
+        messages.push(Message::SetSignature(draft.accounts.signature().to_owned()));
+    }
     if draft.check_for_updates != current.check_for_updates {
         messages.push(Message::SetCheckForUpdates(draft.check_for_updates));
     }
@@ -686,6 +812,15 @@ fn percent_label(share: f32) -> String {
 
 fn seconds_label(seconds: u64) -> String {
     format!("{seconds} seconds")
+}
+
+fn delete_after_label(after: Option<DeleteAfter>) -> &'static str {
+    match after {
+        None => "Never",
+        Some(DeleteAfter::Day) => "After a day",
+        Some(DeleteAfter::Week) => "After a week",
+        Some(DeleteAfter::Month) => "After a month",
+    }
 }
 
 /// Fixed usable zoom levels; loaded settings clamp other values.

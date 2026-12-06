@@ -248,6 +248,47 @@ async fn the_senders_keys_are_asked_for_together() {
 }
 
 #[tokio::test]
+async fn a_conversations_bodies_download_while_its_senders_keys_are_asked_for() {
+    let server = wiremock::MockServer::start().await;
+    let (client, address, public) = conversation_client(&server);
+    let messages = [("alice@example.org", 10), ("bob@example.org", 20)];
+    // The keys take a second to come; the bodies need them only to open.
+    serve_conversation(
+        &server,
+        &address,
+        &public,
+        &messages,
+        Duration::from_secs(1),
+    )
+    .await;
+
+    let started = std::time::Instant::now();
+    let first_body_asked_for = async {
+        loop {
+            let requests = server.received_requests().await.unwrap();
+            if requests
+                .iter()
+                .any(|request| request.url.path() == "/mail/v4/messages/m0")
+            {
+                return started.elapsed();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (read, asked_after) = tokio::join!(client.read_conversation("c1"), first_body_asked_for);
+
+    assert!(
+        asked_after < Duration::from_millis(500),
+        "asked for after {asked_after:?}"
+    );
+    let (_, read) = read.unwrap();
+    assert!(
+        read.iter()
+            .all(|message| message.verdict == Verdict::Verified)
+    );
+}
+
+#[tokio::test]
 async fn an_undecryptable_message_leaves_the_rest_of_the_thread_readable() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
@@ -658,6 +699,52 @@ fn a_pgp_mime_body_names_its_attachments_by_position() {
     );
     assert_eq!(part(0), None);
     assert_eq!(part(3), None);
+}
+
+#[test]
+fn a_pgp_mime_body_of_messages_nested_deep_reads_within_a_workers_stack() {
+    // Each `message/rfc822` part holds a whole message, as deep as a sender
+    // likes. Letting go of them one inside the other took a step of the stack
+    // each, and past forty thousand of them ran out of the 2 MiB a worker has,
+    // which ends the process.
+    let mut nested = "Content-Type: message/rfc822\r\n\r\n"
+        .repeat(60_000)
+        .into_bytes();
+    nested.extend_from_slice(b"Subject: inside\r\n\r\nthe last one\r\n");
+    let read = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let (_, _, attachments) = extract_mime(&nested);
+            let parts = mime_attachment_parts(&nested).len();
+            let first = mime_attachment(&nested, 1).map(|(name, _)| name);
+            (attachments.len(), parts, first)
+        })
+        .unwrap()
+        .join()
+        .expect("read within a worker's stack");
+    assert_eq!(read, (1, 1, Some("attachment-1".to_owned())));
+}
+
+#[test]
+fn a_pgp_mime_body_of_too_many_parts_reads_as_text_with_none_of_them() {
+    // Its root is a part too, so it holds one more than its attachments.
+    let body = |attachments: usize| {
+        let mut body = "Content-Type: multipart/mixed; boundary=b\r\n\r\n".to_owned();
+        body.push_str(&"--b\r\nContent-Type: application/octet-stream\r\n\r\n".repeat(attachments));
+        body.push_str("--b--\r\n");
+        body.into_bytes()
+    };
+    let most = body(MAX_MIME_PARTS - 1);
+    assert_eq!(extract_mime(&most).2.len(), MAX_MIME_PARTS - 1);
+    assert_eq!(mime_attachment_parts(&most).len(), MAX_MIME_PARTS - 1);
+
+    let over = body(MAX_MIME_PARTS);
+    let (text, mime_type, attachments) = extract_mime(&over);
+    assert_eq!(text.as_bytes(), over.as_slice());
+    assert_eq!(mime_type, MimeType::PlainText.as_str());
+    assert!(attachments.is_empty());
+    assert!(mime_attachment_parts(&over).is_empty());
+    assert_eq!(mime_attachment(&over, 1), None);
 }
 
 #[test]

@@ -102,8 +102,14 @@ mod active {
 
     impl HasWindowHandle for Parent {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            // SAFETY: this handle is used synchronously on the UI thread before
-            // it can process a close event. rfd copies it as the dialog owner.
+            // SAFETY: the borrow lasts while `open` runs on the UI thread, where
+            // the window cannot close meanwhile. rfd copies the HWND as the
+            // dialog's owner and calls `Show` with it from a thread of its own
+            // for as long as the dialog is open, while the composer's window
+            // can close, as an expiring session closes it. An HWND is a handle
+            // Windows checks at each call, not memory: closing the owner
+            // closes the dialog with it, rfd reports it as cancelled, and the
+            // files of a draft that closed are not taken.
             Ok(unsafe { WindowHandle::borrow_raw(Win32WindowHandle::new(self.0).into()) })
         }
     }

@@ -14,9 +14,23 @@ use ruston_core::{
 };
 use serde_json::json;
 
+/// What a command prints: text for people, or JSON for scripts, as `--json`
+/// asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Text,
+    Json,
+}
+
+impl Output {
+    pub fn is_json(self) -> bool {
+        self == Self::Json
+    }
+}
+
 /// Show each folder's and label's total and unread count.
-pub fn counts(json: bool, counts: &[LabelCount]) {
-    if json {
+pub fn counts(output: Output, counts: &[LabelCount]) {
+    if output.is_json() {
         json_out(&json!({ "counts": counts }));
         return;
     }
@@ -36,33 +50,38 @@ fn label_name(id: &str) -> &str {
 
 /// Show a page of contacts, each with its addresses, and how many there are
 /// in all.
-pub fn contacts_list(json: bool, total: u32, contacts: &[Contact]) {
-    if json {
+pub fn contacts_list(output: Output, total: u32, contacts: &[Contact]) {
+    if output.is_json() {
         json_out(&json!({ "total": total, "contacts": contacts }));
         return;
     }
     terminal::println!("{} contact(s) (total {total})", contacts.len());
     for c in contacts {
         let emails: Vec<&str> = c.emails.iter().map(|e| e.email.as_str()).collect();
-        terminal::println!("  {}  {}  [{}]", c.id, c.name, emails.join(", "));
+        terminal::println!(
+            "  {}  {}  [{}]",
+            c.id,
+            screen_line(&c.name),
+            emails.join(", ")
+        );
     }
 }
 
 /// Show the email addresses contacts hold, each with its contact's name.
-pub fn contact_emails(json: bool, emails: &[ContactEmail]) {
-    if json {
+pub fn contact_emails(output: Output, emails: &[ContactEmail]) {
+    if output.is_json() {
         json_out(&json!({ "emails": emails }));
         return;
     }
     terminal::println!("{} email(s)", emails.len());
     for e in emails {
-        terminal::println!("  {}  {}", e.email, e.name);
+        terminal::println!("  {}  {}", e.email, screen_line(&e.name));
     }
 }
 
 /// Show each address the account sends from, with its ID.
-pub fn addresses_list(json: bool, addrs: &[AddressInfo]) {
-    if json {
+pub fn addresses_list(output: Output, addrs: &[AddressInfo]) {
+    if output.is_json() {
         json_out(&json!({ "addresses": addrs }));
         return;
     }
@@ -73,8 +92,8 @@ pub fn addresses_list(json: bool, addrs: &[AddressInfo]) {
 }
 
 /// Show the Sieve filters, each with whether it is enabled.
-pub fn filters_list(json: bool, filters: &[Filter]) {
-    if json {
+pub fn filters_list(output: Output, filters: &[Filter]) {
+    if output.is_json() {
         let filters: Vec<_> = filters.iter().map(filter_json).collect();
         json_out(&json!({ "filters": filters }));
         return;
@@ -91,8 +110,8 @@ pub fn filters_list(json: bool, filters: &[Filter]) {
 }
 
 /// Report the filter just created, by its name and ID.
-pub fn filter_created(json: bool, f: &Filter) {
-    if json {
+pub fn filter_created(output: Output, f: &Filter) {
+    if output.is_json() {
         json_out(&filter_json(f));
     } else {
         terminal::println!("Filter created: {} ({})", f.name, f.id);
@@ -243,8 +262,8 @@ pub(crate) fn subject_or_empty(s: &str) -> &str {
     if s.is_empty() { "(no subject)" } else { s }
 }
 
-pub fn messages_list(json: bool, total: u32, msgs: &[MessageMetadata]) {
-    if json {
+pub fn messages_list(output: Output, total: u32, msgs: &[MessageMetadata]) {
+    if output.is_json() {
         json_out(&json!({ "total": total, "messages": msgs }));
         return;
     }
@@ -262,8 +281,8 @@ pub fn messages_list(json: bool, total: u32, msgs: &[MessageMetadata]) {
     }
 }
 
-pub fn conversations_list(json: bool, total: u32, convs: &[Conversation]) {
-    if json {
+pub fn conversations_list(output: Output, total: u32, convs: &[Conversation]) {
+    if output.is_json() {
         json_out(&json!({ "total": total, "conversations": convs }));
         return;
     }
@@ -340,8 +359,8 @@ impl LabelKind {
     }
 }
 
-pub fn full_message(json: bool, msg: &FullMessage, format: ReadFormat, view: MessageView) {
-    if json {
+pub fn full_message(output: Output, msg: &FullMessage, format: ReadFormat, view: MessageView) {
+    if output.is_json() {
         if view == MessageView::BodyOnly {
             // Borrowed, not copied into a `json!` value: bodies can be large.
             #[derive(serde::Serialize)]
@@ -368,7 +387,12 @@ pub fn full_message(json: bool, msg: &FullMessage, format: ReadFormat, view: Mes
     if !msg.attachments.is_empty() {
         terminal::println!("Attachments:");
         for a in &msg.attachments {
-            terminal::println!("  - {} ({} bytes, id {})", a.name, a.size, a.id);
+            terminal::println!(
+                "  - {} ({} bytes, id {})",
+                screen_line(&a.name),
+                a.size,
+                a.id
+            );
         }
     }
     terminal::println!();
@@ -424,8 +448,8 @@ impl<'a> Thread<'a> {
     }
 }
 
-pub fn conversation_read(json: bool, conv: &Conversation, msgs: &[ConversationMessage]) {
-    if json {
+pub fn conversation_read(output: Output, conv: &Conversation, msgs: &[ConversationMessage]) {
+    if output.is_json() {
         json_out(&Thread::new(conv, msgs));
         return;
     }
@@ -460,17 +484,22 @@ pub fn conversation_read(json: bool, conv: &Conversation, msgs: &[ConversationMe
 }
 
 /// What a thread shows of an opened message: what `messages read` shows by
-/// default, HTML as text and a huge body cut short.
+/// default, HTML as text and a huge body cut short. A plain one is cut at the
+/// same size: the terminal interface lays out every line of it at each key.
 pub(crate) fn thread_body(message: &FullMessage) -> Cow<'_, str> {
-    displayed_body(&message.body, &message.mime_type, ReadFormat::Text)
+    if ruston_core::html::is_html_mime(&message.mime_type) {
+        displayed_body(&message.body, &message.mime_type, ReadFormat::Text)
+    } else {
+        html::within_bound(&message.body)
+    }
 }
 
-pub fn labels_list(json: bool, labels: &[Label], kind: LabelKind) {
+pub fn labels_list(output: Output, labels: &[Label], kind: LabelKind) {
     let noun = match kind {
         LabelKind::Labels => "label",
         LabelKind::Folders => "folder",
     };
-    if json {
+    if output.is_json() {
         json_out(&json!({ format!("{noun}s"): labels }));
         return;
     }
@@ -485,16 +514,16 @@ pub fn labels_list(json: bool, labels: &[Label], kind: LabelKind) {
     }
 }
 
-pub fn label_created(json: bool, label: &Label) {
-    if json {
+pub fn label_created(output: Output, label: &Label) {
+    if output.is_json() {
         json_out(label);
         return;
     }
     terminal::println!("Created '{}' (id {})", label.name, label.id);
 }
 
-pub fn attachments_list(json: bool, atts: &[Attachment]) {
-    if json {
+pub fn attachments_list(output: Output, atts: &[Attachment]) {
+    if output.is_json() {
         json_out(&json!({ "attachments": atts }));
         return;
     }
@@ -508,8 +537,8 @@ pub fn attachments_list(json: bool, atts: &[Attachment]) {
 }
 
 /// Report the attachment files a download wrote, where each one landed.
-pub fn downloaded(json: bool, files: &[String]) {
-    if json {
+pub fn downloaded(output: Output, files: &[String]) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "count": files.len(), "files": files }));
         return;
     }
@@ -521,8 +550,8 @@ pub fn downloaded(json: bool, files: &[String]) {
 
 /// Report what a command did to the items `ids` names; `action` is the
 /// command's own name, as typed (`move`, `delete`, `enable`...).
-pub fn action_result(json: bool, action: &str, ids: &[String]) {
-    if json {
+pub fn action_result(output: Output, action: &str, ids: &[String]) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "action": action, "count": ids.len(), "ids": ids }));
         return;
     }
@@ -531,8 +560,8 @@ pub fn action_result(json: bool, action: &str, ids: &[String]) {
 
 /// Report a setting turned on or off: `setting` names it in JSON, and
 /// `label` in text.
-pub fn setting_changed(json: bool, setting: &str, label: &str, on: bool) {
-    if json {
+pub fn setting_changed(output: Output, setting: &str, label: &str, on: bool) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "setting": setting, "value": on }));
         return;
     }
@@ -540,8 +569,8 @@ pub fn setting_changed(json: bool, setting: &str, label: &str, on: bool) {
 }
 
 /// Report a folder whose messages were all deleted for good.
-pub fn folder_emptied(json: bool, folder: EmptyFolder) {
-    if json {
+pub fn folder_emptied(output: Output, folder: EmptyFolder) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "action": "empty", "folder": folder.as_str() }));
         return;
     }
@@ -549,8 +578,8 @@ pub fn folder_emptied(json: bool, folder: EmptyFolder) {
 }
 
 /// Report a message body written to a file instead of shown.
-pub fn body_written(json: bool, bytes: usize, path: &std::path::Path) {
-    if json {
+pub fn body_written(output: Output, bytes: usize, path: &std::path::Path) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "bytes": bytes, "path": path.display().to_string() }));
         return;
     }
@@ -558,8 +587,8 @@ pub fn body_written(json: bool, bytes: usize, path: &std::path::Path) {
 }
 
 /// Report a successful send, with the sent message's ID.
-pub fn sent(json: bool, id: &str) {
-    if json {
+pub fn sent(output: Output, id: &str) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "id": id }));
         return;
     }
@@ -567,8 +596,8 @@ pub fn sent(json: bool, id: &str) {
 }
 
 /// Report a message Proton holds until `at` (Unix time): it has not left yet.
-pub fn scheduled(json: bool, id: &str, at: i64) {
-    if json {
+pub fn scheduled(output: Output, id: &str, at: i64) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "id": id, "scheduled_at": at }));
         return;
     }
@@ -580,8 +609,8 @@ fn scheduled_text(id: &str, at: i64) -> String {
 }
 
 /// Report a saved draft, which was not sent, with its message ID.
-pub fn draft_saved(json: bool, id: &str) {
-    if json {
+pub fn draft_saved(output: Output, id: &str) {
+    if output.is_json() {
         json_out(&json!({ "status": "ok", "id": id }));
         return;
     }
@@ -729,6 +758,23 @@ mod tests {
         let read = thread_body(&huge_message);
         assert!(read.len() < huge.len());
         assert!(read.contains("[Message truncated."));
+
+        // Plain text is cut at the same size, and kept as it is below it.
+        let plain = |body: String| FullMessage {
+            mime_type: "text/plain".into(),
+            ..message(body)
+        };
+        let lines = "é\n".repeat(1024 * 1024);
+        let read = thread_body(&plain(lines.clone())).into_owned();
+        assert!(read.len() <= 1024 * 1024, "{}", read.len());
+        assert!(
+            read.ends_with(
+                "[Message truncated. Use --format raw or --output to read the full body.]"
+            )
+        );
+        assert!(lines.starts_with(read.split("\n\n[Message").next().unwrap()));
+        let short = plain("Hello\nteam".into());
+        assert!(matches!(thread_body(&short), Cow::Borrowed("Hello\nteam")));
     }
 
     #[test]

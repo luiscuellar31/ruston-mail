@@ -143,6 +143,62 @@ async fn an_address_that_turned_email_encryption_off_gets_a_cleartext_package() 
     assert!(body["Packages"][0]["Addresses"]["fwd@proton.me"].is_object());
 }
 
+#[tokio::test]
+async fn unencrypted_copies_are_counted_in_a_warning_that_names_no_one() {
+    use std::sync::{Arc, Mutex};
+    use wiremock::matchers::query_param;
+
+    let server = MockServer::start().await;
+    let (me, _) = test_address("me@proton.me", "address-1");
+    mount_draft(&server).await;
+    for email in ["plain@example.com", "other@example.com"] {
+        Mock::given(method("GET"))
+            .and(path("/core/v4/keys/all"))
+            .and(query_param("Email", email))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+            )
+            .mount(&server)
+            .await;
+    }
+    mount_send(&server).await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || crypto::test_support::Capture(writer.clone()))
+        .finish();
+    // With a second dispatcher registered, tracing asks this thread's
+    // default about each event, whichever test reached it first.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let _default = tracing::subscriber::set_default(subscriber);
+
+    test_support::client(&server, vec![me])
+        .send(&SendOptions {
+            to: vec!["plain@example.com".into(), "other@example.com".into()],
+            body: "Hello".into(),
+            ..SendOptions::default()
+        })
+        .await
+        .unwrap();
+
+    let log = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+    let cleartext = |level: &str| -> Vec<String> {
+        log.lines()
+            .filter(|line| line.contains(level) && line.contains("CLEARTEXT"))
+            .map(str::to_owned)
+            .collect()
+    };
+    // A warning shows without `-v`, where a log could keep it: it says how
+    // many copies go out unencrypted, and only `-v` shows to whom.
+    let warnings = cleartext("WARN");
+    assert_eq!(warnings.len(), 1, "{log}");
+    assert!(warnings[0].contains("recipients=2"), "{log}");
+    assert!(!warnings[0].contains("@example.com"), "{log}");
+    assert_eq!(cleartext("DEBUG").len(), 2, "{log}");
+}
+
 fn attachment_path() -> PathBuf {
     // Tests run in parallel and the clock can read the same for two of
     // them, so a counter keeps each file to itself.
@@ -220,7 +276,7 @@ async fn invalid_attachments_are_rejected_before_draft_creation() {
     let client = Client {
         http: HttpClient::new(server.uri(), "Other"),
         keys: crypto::keys::KeyStore { addresses: vec![] },
-        sender_names: Default::default(),
+        address_settings: Default::default(),
         storage: crate::session::ProfileStorage::new(
             crate::session::Paths::with_base(path.with_extension("session")),
             "test",
@@ -1364,12 +1420,16 @@ async fn mail_goes_out_under_the_name_its_address_sends_under() {
     let (me, _) = test_address("me@proton.me", "address-1");
     let (alias, _) = test_address("alias@proton.me", "address-2");
     let mut client = test_support::client(&server, vec![me, alias]);
+    client.address_settings.insert(
+        "address-1".into(),
+        crate::api::keys::AddressSettings {
+            display_name: "Me Myself".into(),
+            ..Default::default()
+        },
+    );
     client
-        .sender_names
-        .insert("address-1".into(), "Me Myself".into());
-    client
-        .sender_names
-        .insert("address-2".into(), String::new());
+        .address_settings
+        .insert("address-2".into(), Default::default());
 
     for from in [None, Some("alias@proton.me")] {
         let opts = SendOptions {

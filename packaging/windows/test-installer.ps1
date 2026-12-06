@@ -1,9 +1,11 @@
 # ==============================================================================
 # Ruston Mail - Windows installer test
-# Installs silently for the current user with email-link registration, checks
-# what the installation adds, starts the installed app, uninstalls silently,
-# and checks that only user data is left. Other apps' registrations must stay.
-# Meant for disposable CI runners: it installs into the real user profile.
+# Installs silently for the current user with email-link registration and the
+# folder added to the user's PATH, checks what the installation adds, starts
+# the installed app, uninstalls silently, and checks that only user data is
+# left. Other apps' registrations and the rest of the PATH must stay as they
+# were. Meant for disposable CI runners: it installs into the real user
+# profile, and puts back the PATH it found.
 # ==============================================================================
 [CmdletBinding()]
 param(
@@ -24,10 +26,20 @@ $apps = 'HKCU:\Software\RegisteredApplications'
 if (-not (Test-Path $apps)) { New-Item -Path $apps | Out-Null }
 New-ItemProperty -Path $apps -Name 'Other app' -Value 'Software\Other\Capabilities' -PropertyType String -Force | Out-Null
 
+# The user's PATH, as written: an entry naming a variable must stay unexpanded.
+$environment = 'HKCU:\Environment'
+function Get-UserPath {
+    (Get-Item $environment).GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+}
+$foundPath = Get-UserPath
+$foundKind = if ($null -ne $foundPath) { (Get-Item $environment).GetValueKind('Path') }
+$planted = '%USERPROFILE%\planted-bin;C:\Planted'
+New-ItemProperty -Path $environment -Name Path -Value $planted -PropertyType ExpandString -Force | Out-Null
+
 Write-Step 'Installing'
 $setupLog = Join-Path ([System.IO.Path]::GetTempPath()) 'ruston-setup.log'
 $setup = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList `
-    '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=mailto', "/LOG=`"$setupLog`""
+    '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=mailto,path', "/LOG=`"$setupLog`""
 if ($setup.ExitCode -ne 0) {
     Get-Content -LiteralPath $setupLog -ErrorAction SilentlyContinue | Select-Object -Last 30 | Write-Host
     Stop-Test "Setup exited with status $($setup.ExitCode)"
@@ -48,6 +60,12 @@ $command = (Get-Item "$mailtoClassKey\shell\open\command").GetValue('')
 if ($command -ne ('"{0}" "%1"' -f (Join-Path $app 'ruston.exe'))) { Stop-Test "The mailto command is '$command'" }
 if ((Get-ItemPropertyValue $apps -Name 'Ruston Mail') -ne 'Software\Ruston Mail\Capabilities') {
     Stop-Test 'Ruston Mail is not a registered application'
+}
+
+$withApp = "$planted;$app"
+if ((Get-UserPath) -ne $withApp) { Stop-Test "The user's PATH is '$(Get-UserPath)', expected '$withApp'" }
+if ((Get-Item $environment).GetValueKind('Path') -ne 'ExpandString') {
+    Stop-Test "The user's PATH is no longer a REG_EXPAND_SZ value"
 }
 
 $cli = & (Join-Path $app 'ruston-cli.exe') --version
@@ -71,5 +89,11 @@ if ((Get-ItemPropertyValue $apps -Name 'Other app') -ne 'Software\Other\Capabili
     Stop-Test 'Another app lost its registration'
 }
 Remove-ItemProperty -Path $apps -Name 'Other app'
+if ((Get-UserPath) -ne $planted) { Stop-Test "The user's PATH is '$(Get-UserPath)', expected '$planted'" }
+if ($null -eq $foundPath) {
+    Remove-ItemProperty -Path $environment -Name Path
+} else {
+    New-ItemProperty -Path $environment -Name Path -Value $foundPath -PropertyType $foundKind -Force | Out-Null
+}
 
 Write-Step "$Installer installs, starts and uninstalls cleanly"

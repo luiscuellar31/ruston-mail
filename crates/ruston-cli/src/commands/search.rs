@@ -11,7 +11,7 @@ pub async fn index(ctx: &Ctx, folder: String, max_pages: u32, page_size: u32) ->
     let client = Client::resume(&ctx.profile).await?;
     let folder = client.folder_id(&folder).await?;
     let n = client.index_folder(&folder, max_pages, page_size).await?;
-    if ctx.json {
+    if ctx.output.is_json() {
         render::json_out(&json!({ "indexed": n }));
     } else {
         terminal::println!("Indexed {n} message(s) for local search.");
@@ -21,6 +21,6 @@ pub async fn index(ctx: &Ctx, folder: String, max_pages: u32, page_size: u32) ->
 
 pub async fn search(ctx: &Ctx, query: String, limit: u32) -> Result<()> {
     let msgs = LocalCache::open(&ctx.profile)?.search(&query, limit)?;
-    render::messages_list(ctx.json, msgs.len() as u32, &msgs);
+    render::messages_list(ctx.output, msgs.len() as u32, &msgs);
     Ok(())
 }

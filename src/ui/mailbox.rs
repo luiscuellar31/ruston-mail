@@ -1,3 +1,5 @@
+mod dragging;
+
 use eframe::egui::AtomExt as _;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Sense, Stroke};
 use jiff::ZonedDateTime;
@@ -5,9 +7,9 @@ use jiff::ZonedDateTime;
 use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
-    App, AuthState, DeviceIndex, ListAttempt, ListStatus, MIN_PANEL_WIDTH, MIN_READER_WIDTH,
-    Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout, panel_ratios,
-    panel_widths, widths_beside_rail,
+    App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
+    MIN_READER_WIDTH, Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout,
+    panel_ratios, panel_widths, widths_beside_rail,
 };
 use crate::mail::{
     ConversationSummary, CustomKind, Folder, ListFilter, ListOrder, MailFolder, MailboxError,
@@ -125,6 +127,7 @@ pub(super) fn show(
     };
 
     bottom_notice(&context, app, mailbox, state, Some(notice_place), messages);
+    dragging::show_dragged(&context);
     let conversations = conversations.map(|list| list.width());
 
     let stored = app.panels();
@@ -815,15 +818,17 @@ fn folder_button(
     // A label's icon has the label's color.
     let icon_color = (icon == theme::Icon::Label).then(|| label_color(look));
     let chosen = current == Some(&folder);
-    if place_button(ui, icon, icon_color, folder.name(), unread, chosen).clicked() {
+    let response = place_button(ui, icon, icon_color, folder.name(), unread, chosen);
+    dragging::drop_on(ui, &response, &folder, messages);
+    if response.clicked() {
         messages.push(Message::SelectFolder(folder));
     }
 }
 
 /// One place of the sidebar: its icon, in `icon_color` or else its text's,
 /// its name, and how many unread it holds at the right. The chosen one has
-/// the soft violet and its name in bold. A screen reader hears the name,
-/// and the unread.
+/// the soft violet, and its name in bold in the bundled typeface. A screen
+/// reader hears the name, and the unread.
 fn place_button(
     ui: &mut egui::Ui,
     icon: theme::Icon,
@@ -855,9 +860,13 @@ fn place_button(
         }
     });
     theme::paint_atom_icon(ui, &layout, icon, icon_color);
-    if selected && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID)) {
+    if selected
+        && super::fonts::single_weight(ui.ctx())
+        && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID))
+    {
         // The bundled font has one weight. A second pass one physical pixel
-        // to the right reads as bold at every display density.
+        // to the right reads as bold at every display density; the system's
+        // font, already heavier, would only smear, so it is drawn once.
         let offset = 1.0 / ui.ctx().pixels_per_point();
         let painter = ui.painter().with_clip_rect(rect);
         theme::paint_truncated_text_aligned(
@@ -1041,7 +1050,9 @@ fn folded_sidebar(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mu
                 );
                 let icon = folder_icon(&folder);
                 let chosen = current == Some(&folder);
-                if rail_place(ui, icon, &name, chosen, unread.is_some()).clicked() {
+                let response = rail_place(ui, icon, &name, chosen, unread.is_some());
+                dragging::drop_on(ui, &response, &folder, messages);
+                if response.clicked() {
                     messages.push(Message::SelectFolder(folder));
                 }
             }
@@ -1205,6 +1216,74 @@ pub(super) fn folder_icon(folder: &Folder) -> theme::Icon {
     }
 }
 
+/// In Trash or Spam, the way to delete everything there for good, after a
+/// question, beside Refresh; it waits while Proton empties the folder.
+fn empty_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    if !mailbox.deletes_for_good() {
+        return;
+    }
+    let running = matches!(app.emptying(), Some(Emptying::Running(_)));
+    let title = if running {
+        "Emptying…".to_owned()
+    } else {
+        format!("Empty {}", mailbox.folder().name())
+    };
+    let button = egui::Button::new(title)
+        .wrap_mode(egui::TextWrapMode::Extend)
+        .min_size(egui::vec2(0.0, widgets::icon_button_size(ui).y));
+    // Unfiltered and listed with nothing in it, the folder holds nothing to
+    // empty.
+    let empty = mailbox.filter() == ListFilter::All
+        && !mailbox.has_search_text()
+        && mailbox.is_empty_visible();
+    let enabled = !running && !empty && mailbox.takes_actions();
+    if ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.add(widgets::emphasized(button, widgets::Emphasis::Danger))
+        })
+        .inner
+        .clicked()
+    {
+        messages.push(Message::EmptyFolder);
+    }
+}
+
+/// In Trash or Spam, while the account deletes what stays there on its own,
+/// how long mail stays, and the way to that choice in Settings.
+fn auto_delete_note(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    let Some(after) = app
+        .settings()
+        .accounts
+        .delete_after()
+        .filter(|_| mailbox.deletes_for_good())
+    else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        widgets::detail(
+            ui,
+            &format!(
+                "Mail that stays here for {} is deleted automatically.",
+                after.name()
+            ),
+        );
+        if ui.link(egui::RichText::new("Change").small()).clicked() {
+            messages.push(Message::ShowSettingsSection(SettingsSection::General));
+            messages.push(Message::ShowSettings(true));
+        }
+    });
+}
+
+/// Why emptying `folder` did not happen.
+fn empty_failure(error: MailboxError, folder: &Folder) -> String {
+    let name = folder.name();
+    match error {
+        MailboxError::Connection => format!("Ruston Mail could not connect to empty {name}."),
+        MailboxError::Service => format!("Proton Mail could not empty {name}. Try again later."),
+        _ => format!("Ruston Mail could not empty {name}. Try again."),
+    }
+}
+
 fn conversation_pane(
     ui: &mut egui::Ui,
     app: &App,
@@ -1224,11 +1303,20 @@ fn conversation_pane(
         // list or running under the button.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             refresh_button(ui, app, mailbox, messages);
+            empty_button(ui, app, mailbox, messages);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::Label::new(list_title(ui, title)).truncate());
             });
         });
     });
+    if let Some(Emptying::Failed(folder, error)) = app.emptying()
+        && folder == mailbox.folder()
+    {
+        ui.label(
+            egui::RichText::new(empty_failure(*error, folder)).color(theme::colors(ui).danger),
+        );
+    }
+    auto_delete_note(ui, app, mailbox, messages);
     ui.add_space(6.0);
 
     let mut query = mailbox.search_query().to_owned();
@@ -1631,6 +1719,21 @@ fn notice_content(
         BottomNotice::Confirmation(Notice::Sent) => {
             notice_words(ui, "Message sent.");
         }
+        BottomNotice::Confirmation(Notice::AutoDeleted(1)) => {
+            notice_words(ui, "Automatically deleted 1 message from Trash and Spam.");
+        }
+        BottomNotice::Confirmation(Notice::AutoDeleted(count)) => {
+            notice_words(
+                ui,
+                format!("Automatically deleted {count} messages from Trash and Spam."),
+            );
+        }
+        BottomNotice::Confirmation(Notice::AutoDeleteFailed) => {
+            notice_words(
+                ui,
+                "Not all the mail due to go from Trash and Spam could be deleted. The next check tries again.",
+            );
+        }
         BottomNotice::Confirmation(Notice::UpdateAvailable(version)) => {
             notice_words(ui, format!("Ruston Mail {version} is available."));
             settings::download_button(ui, messages);
@@ -1956,6 +2059,7 @@ fn list_row(
             conversation_row(ui, conversation, labels, selected, now)
         })
         .inner;
+    dragging::drag_from(&response, mailbox, conversation, places);
     if response.clicked() {
         let held = click_modifiers(ui);
         let id = conversation.id.clone();
@@ -2132,8 +2236,14 @@ fn conversation_row(
     };
     let width = ui.available_width();
     let scale = theme::text_scale(ui.ctx());
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, row_height(scale)), Sense::click());
+    // Dragged, a row goes to a folder of the sidebar; on a touch screen a drag
+    // scrolls the list instead, as it did.
+    let sense = if ui.input(|input| input.has_touch_screen()) {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, row_height(scale)), sense);
     let hovered_fill = if response.hovered() && !selected {
         theme::colors(ui).row_hover
     } else {

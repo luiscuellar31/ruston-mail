@@ -16,14 +16,14 @@ pub async fn run(ctx: &Ctx, cmd: DraftsCmd) -> Result<()> {
     match cmd {
         DraftsCmd::List { page, page_size } => {
             let (total, msgs) = client.list_drafts(page, page_size).await?;
-            render::messages_list(ctx.json, total, &msgs);
+            render::messages_list(ctx.output, total, &msgs);
         }
         DraftsCmd::Save(args) => {
-            render::draft_saved(ctx.json, &client.save_draft(&message(args)?).await?);
+            render::draft_saved(ctx.output, &client.save_draft(&message(args)?).await?);
         }
         DraftsCmd::Edit { id, args } => {
             client.update_draft(&id, &message(args)?).await?;
-            render::action_result(ctx.json, "edit", &[id]);
+            render::action_result(ctx.output, "edit", &[id]);
         }
         DraftsCmd::Delete { ids, yes } => {
             if !yes {
@@ -43,7 +43,7 @@ pub async fn run(ctx: &Ctx, cmd: DraftsCmd) -> Result<()> {
                 }
             }
             client.delete_draft(&ids).await?;
-            render::action_result(ctx.json, "delete", &ids);
+            render::action_result(ctx.output, "delete", &ids);
         }
     }
     Ok(())

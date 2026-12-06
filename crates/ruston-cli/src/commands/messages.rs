@@ -172,14 +172,14 @@ pub async fn run(ctx: &Ctx, cmd: MessagesCmd) -> Result<()> {
                     .list_messages(&folder, page, page_size, unread)
                     .await?
             };
-            render::messages_list(ctx.json, total, &msgs);
+            render::messages_list(ctx.output, total, &msgs);
             Ok(())
         }
         MessagesCmd::Search(args) => {
             let client = Client::resume(&ctx.profile).await?;
             let opts = search_options(&client, args.into()).await?;
             let msgs = client.search_messages(&opts).await?;
-            render::messages_list(ctx.json, msgs.len() as u32, &msgs);
+            render::messages_list(ctx.output, msgs.len() as u32, &msgs);
             Ok(())
         }
         MessagesCmd::Read {
@@ -228,7 +228,7 @@ pub async fn run(ctx: &Ctx, cmd: MessagesCmd) -> Result<()> {
             let client = Client::resume(&ctx.profile).await?;
             let id = client.resolve_ref(&reference).await?;
             client.cancel_send(&id).await?;
-            render::action_result(ctx.json, "cancel-send", &[id]);
+            render::action_result(ctx.output, "cancel-send", &[id]);
             Ok(())
         }
         MessagesCmd::Move { references, dest } => {
@@ -293,7 +293,7 @@ async fn answer(
         Answer::Reply { all } => client.reply(reference, all, &opts).await?,
         Answer::Forward => client.forward(reference, &opts).await?,
     };
-    render::sent(ctx.json, &id);
+    render::sent(ctx.output, &id);
     Ok(())
 }
 
@@ -407,10 +407,10 @@ async fn read(
     let msg = client.read_message(&id).await?;
     if let Some(path) = output {
         write_private(path, msg.body.as_bytes())?;
-        render::body_written(ctx.json, msg.body.len(), path);
+        render::body_written(ctx.output, msg.body.len(), path);
     } else {
         render::full_message(
-            ctx.json,
+            ctx.output,
             &msg,
             format,
             render::MessageView::chosen(body_only),
@@ -443,8 +443,8 @@ async fn send(ctx: &Ctx, mut args: SendArgs) -> Result<()> {
         None => client.send(&opts).await?,
     };
     match opts.send_at {
-        Some(at) => render::scheduled(ctx.json, &id, at),
-        None => render::sent(ctx.json, &id),
+        Some(at) => render::scheduled(ctx.output, &id, at),
+        None => render::sent(ctx.output, &id),
     }
     Ok(())
 }
@@ -498,7 +498,7 @@ async fn delete(ctx: &Ctx, references: &[String], yes: bool) -> Result<()> {
         matched.into_iter().map(|meta| meta.id).collect()
     };
     client.delete_messages(&ids).await?;
-    render::action_result(ctx.json, "delete", &ids);
+    render::action_result(ctx.output, "delete", &ids);
     Ok(())
 }
 
@@ -511,7 +511,7 @@ async fn empty(ctx: &Ctx, folder: EmptyFolder, yes: bool) -> Result<()> {
     }
     let client = Client::resume(&ctx.profile).await?;
     client.empty_folder(folder.as_str()).await?;
-    render::folder_emptied(ctx.json, folder);
+    render::folder_emptied(ctx.output, folder);
     Ok(())
 }
 
@@ -521,7 +521,7 @@ async fn change_messages(ctx: &Ctx, references: &[String], change: Change) -> Re
     let client = Client::resume(&ctx.profile).await?;
     let ids = resolve_all(&client, references).await?;
     change.apply(&client, &ids).await?;
-    render::action_result(ctx.json, change.action(), &ids);
+    render::action_result(ctx.output, change.action(), &ids);
     Ok(())
 }
 

@@ -1840,6 +1840,25 @@ fn typing_on_after_enter_in_a_field_types_there_and_moves_no_mail() {
     assert_eq!(mailbox.search_query(), "thejust");
     assert_eq!(mailbox.selected_conversation(), None);
     assert!(mailbox.undo().is_none());
+    // The search's answer comes back through the runtime; until it does the
+    // list holds only what "thejust" matches here, which is nothing to open.
+    for _ in 0..200 {
+        if desktop
+            .app
+            .mailbox()
+            .unwrap()
+            .shown_search_query()
+            .is_some()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        run_pass(&mut desktop, &context, Vec::new());
+    }
+    assert_eq!(
+        desktop.app.mailbox().unwrap().shown_search_query(),
+        Some("the")
+    );
     // Tab gives the keys back to the window.
     run_pass(&mut desktop, &context, vec![pressed(egui::Key::Tab)]);
     run_pass(&mut desktop, &context, vec![typed("j")]);

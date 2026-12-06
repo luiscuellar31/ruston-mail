@@ -73,6 +73,26 @@ pub(super) fn apply(context: &egui::Context, typeface: Typeface) {
     context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), applied));
 }
 
+/// Whether text is drawn in the bundled typeface, which has one weight:
+/// the system's was not chosen, or has not loaded yet.
+pub(super) fn single_weight(context: &egui::Context) -> bool {
+    context
+        .data(|data| data.get_temp::<Applied>(egui::Id::new(APPLIED)))
+        .is_none_or(|applied| applied.typeface == Typeface::Bundled || !applied.primary_ready)
+}
+
+/// Marks `typeface` as the one text is drawn in, as `apply` does once its
+/// fonts have loaded, without loading any.
+#[cfg(test)]
+pub(super) fn mark_applied(context: &egui::Context, typeface: Typeface) {
+    let applied = Applied {
+        typeface,
+        primary_ready: typeface == Typeface::System,
+        fallbacks_ready: true,
+    };
+    context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), applied));
+}
+
 /// Tests read the fonts in place, so every test sees the same set.
 #[cfg(test)]
 fn load_in_background<T: Send + Sync + 'static>(
@@ -344,6 +364,24 @@ mod tests {
             PRIMARY.get_or_init(load_primary);
         }
         definitions(typeface)
+    }
+
+    #[test]
+    fn only_the_bundled_typeface_has_a_single_weight() {
+        let context = egui::Context::default();
+        assert!(single_weight(&context), "before any applies, egui's own");
+        mark_applied(&context, Typeface::Bundled);
+        assert!(single_weight(&context));
+        mark_applied(&context, Typeface::System);
+        assert!(!single_weight(&context));
+        // Chosen, but its font not loaded yet: the bundled faces still.
+        let waiting = Applied {
+            typeface: Typeface::System,
+            primary_ready: false,
+            fallbacks_ready: false,
+        };
+        context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), waiting));
+        assert!(single_weight(&context));
     }
 
     #[test]

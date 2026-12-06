@@ -131,8 +131,9 @@ remote requests. Quotes and lists show at most eight nesting levels. Converted
 text is limited to 1 MiB including its truncation notice; conversion may stop
 earlier if its temporary buffers reach their limit. Oversized link destinations
 are shown as plain labels. The notice explains how to read the full body with
-`--format raw` or save it with `--output`. These display limits do not truncate
-explicit HTML/raw formats, JSON, or exported files.
+`--format raw` or save it with `--output`. A plain-text message is cut at the
+same size in `conversations read` and in the terminal interface. These display
+limits do not truncate explicit HTML/raw formats, JSON, or exported files.
 
 The CLI filters terminal controls in displayed mail, metadata,
 prompts, status messages, errors, and diagnostics; line feeds and tabs remain.
@@ -297,10 +298,14 @@ process keeps `settings-demo.json` beside it instead, so nothing changed while
 trying the demo reaches a real account. It
 contains preferences, the window's size and place on screen, whether it was
 maximized, pane widths, and the accounts signed in to, up to five: each one's
-session profile, the address it signed in as, and the folder or label last
-read in it, which signing out of that account removes. A folder or label you
-created stays with its own account: another account signing in under the same
-profile opens its own Inbox, so that name never reaches it. It does not
+session profile, the address it signed in as, the folder or label last read in
+it, how long its Trash and Spam keep mail, which signature it adds and the one
+written for it, all of which signing out of that account removes. The
+signature each address has in Proton is read with the addresses when the
+session opens and kept in memory only. A folder or label you
+created, and your signature, stay with their own account: another account
+signing in under the same profile opens its own Inbox with no signature, so
+neither reaches it. It does not
 contain account passwords or session tokens. A missing, incomplete, or damaged
 settings file falls back to defaults. One that is there but cannot be read is
 first renamed with `.unreadable` added, such as `settings.json.unreadable`, so
@@ -308,6 +313,14 @@ the defaults saved instead replace nothing; if it cannot be renamed, it is left
 as it is and that run saves no preferences. A save that fails, on a full or
 read-only disk for example, is tried again with the next change and when Ruston
 Mail quits.
+
+An account that deletes old mail in Trash and Spam on its own (Settings ›
+General) has a file of its own beside `settings.json`, named after its session
+profile, such as `auto-delete-ruston.json`. It holds when the last check ran
+and the IDs of the messages that check found in Trash and Spam: Proton's own
+identifiers, with no subject, sender, address or content. Turning the choice
+off, signing out of the account, or another account signing in under its
+profile deletes the file. The demo never writes one.
 
 Signing out first removes local session metadata and credentials, then tries
 to revoke the server session for up to 30 seconds. If the access token has
@@ -345,6 +358,7 @@ access rules keep to that user, the system and administrators:
 | Tokens and key passphrase | Credential Manager, generic credentials named `<profile>:…ruston-mail` |
 | Session metadata | `%APPDATA%\ruston-mail\config\sessions` |
 | Desktop settings | `%APPDATA%\Ruston Mail\config\settings.json` |
+| Automatic deletion's last check | `%APPDATA%\Ruston Mail\config\auto-delete-<profile>.json` |
 | CLI cache | `%LOCALAPPDATA%\ruston-mail\cache\accounts` |
 | Single-instance lock | `%LOCALAPPDATA%\Ruston Mail\data\activation` |
 
@@ -358,9 +372,10 @@ delete the folders above to remove settings and the cache.
 
 ## Attachments
 
-Desktop attachments are downloaded only after **Save** or a confirmed **Save as…**
-destination. **Save** uses the system Downloads folder; **Save as…** uses the
-exact path chosen by the user, and cancelling its dialog starts no download.
+Desktop attachments are downloaded only when a file is chosen in the reader,
+which saves it in the system Downloads folder, or after a confirmed
+**Save as…** destination. **Save as…** uses the exact path chosen by the user,
+and cancelling its dialog starts no download.
 The CLI saves them in `--output-dir`, or the current directory
 by default. Both reduce sender-provided paths to a plain file name. Invisible
 direction marks are removed, so a name cannot disguise its real extension.
@@ -368,7 +383,10 @@ Characters no file system accepts become `_`, a name longer than 240 bytes is
 cut keeping its extension, leading dots and trailing dots and spaces are
 removed, a name left empty becomes `attachment`, Windows device names (`CON`,
 `COM1`, `LPT¹` and the like) receive an underscore prefix, and existing files
-are never overwritten. On Windows,
+are never overwritten. A saved attachment can be opened only by you, as an
+exported message: on Unix it uses mode `0600`, and on Windows an access list
+for you, administrators and the system that takes nothing from the destination
+folder, so a shared folder does not share it. On Windows,
 both mark a saved attachment as downloaded from the internet, as browsers do
 (a `Zone.Identifier` stream naming the Internet zone), so SmartScreen checks it
 before it runs and Office opens it in Protected View. A file system without
@@ -383,7 +401,10 @@ Attachments with a nonempty detached signature are verified against available
 sender keys before their plaintext reaches a file writer. Keys Proton marks as
 compromised are never used to verify attachments or message bodies, and sender
 keys are fetched again after ten minutes, so a key marked compromised during a
-session stops verifying. Missing usable keys, malformed signatures, and
+session stops verifying. That a sender has no keys is remembered for those ten
+minutes too, in memory only, so opening their mail again asks Proton nothing;
+the desktop lists those senders under Settings › Advanced, where **Ask again**
+forgets them. Missing usable keys, malformed signatures, and
 signature mismatches fail the download; plaintext
 discarded on this path is zeroized. This check is shared by desktop and CLI
 downloads, including bulk downloads and EML export. Unsigned attachments remain
@@ -436,11 +457,15 @@ The command never replaces an existing file. In live export, each file is
 written under a hidden temporary name (`.message-….eml.tmp`) and moved to its
 final name only once complete, so a file under its final name is always
 whole, and running the export again skips it. A message that cannot be
-decrypted, or whose attachments cannot, is skipped and its temporary file
-removed. A failed request or write removes the current temporary file and
-stops; files exported earlier remain. An interrupted process may leave a
-hidden temporary file holding plaintext, which the next export into that
-directory replaces when it reaches that message. Files that an older version
+decrypted, or whose attachments cannot or fail their signature check, is
+skipped and its temporary file removed. A PGP/MIME body's signature covers
+the attachments inside it, so the export checks it with the sender's keys, as
+reading does: an invalid one skips the message. Other bodies are written
+without checking their signature. A failed request or write stops the export and removes the
+temporary files of the messages under way; files already exported remain.
+An interrupted process may leave a hidden temporary file holding plaintext,
+which the next export into that directory replaces when it reaches that
+message. Files that an older version
 left incomplete count as exported.
 
 ## Network connections
@@ -481,4 +506,7 @@ come from the network stack and do not include the request's path or query.
 Paths may contain resource IDs. This policy covers core's HTTP request events
 and its conversion of HTTP errors; it does not anonymize other core targets,
 server-provided error text, or dependency diagnostics enabled by the CLI's
-broader verbosity levels or `RUST_LOG`.
+broader verbosity levels or `RUST_LOG`. Without `-v`, the CLI shows only
+warnings and errors, and core's warnings name no address: a key that does not
+unlock is named by its ID, and the copies of a message that go out
+unencrypted are counted, not listed.
