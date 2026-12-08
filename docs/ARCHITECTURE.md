@@ -1930,7 +1930,9 @@ Run and check commands are in [Development](DEVELOPMENT.md).
 
 The shared [CI workflow](../.github/workflows/ci.yml) checks Linux, macOS and
 Windows on x86_64 and arm64, Windows with the native MSVC toolchain. All
-platforms run the same formatting, Clippy, documentation, and test gates.
+platforms run the same Clippy and test gates; formatting and documentation,
+which read the same sources on both architectures, are checked on one of each
+system. Only runs on `main` save the build cache, which pull requests read.
 Linux validates the desktop entry and the AppStream metadata in
 [`packaging/linux/`](../packaging/linux/), which describe the application to
 software centers and AppImage catalogs. Windows additionally builds both
