@@ -846,3 +846,68 @@ fn a_forward_lists_the_files_it_carries_and_each_can_be_left_out() {
     let (shapes, _) = frame(&app, Vec::new());
     assert!(crate::ui::test_support::visible_text_rect(&shapes, "invoice.pdf (2.0 KB)").is_none());
 }
+
+#[test]
+fn the_sender_choice_stands_as_the_fields_under_it_do() {
+    use egui::accesskit::Role;
+
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::OpenCompose);
+    for scale in [1.0, 1.5] {
+        theme::set_text_scale(&context, scale);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, app.compose().unwrap(), &mut Vec::new());
+        });
+        let first = |role: Role| {
+            output
+                .platform_output
+                .accesskit_update
+                .iter()
+                .flat_map(|update| &update.nodes)
+                .find(|(_, node)| node.role() == role)
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("no {role:?}"))
+        };
+        let (from, to) = (first(Role::ComboBox), first(Role::TextInput));
+        let address = crate::ui::test_support::text_rect(&output.shapes, "demo@example.com");
+        output.drop_without_applying_deltas();
+        // As wide and as tall as To, which comes under it.
+        assert_eq!((from.x0, from.x1), (to.x0, to.x1), "at {scale}");
+        // A field's line keeps the fraction of a point a button's rounds off.
+        let taller = (from.y1 - from.y0) - (to.y1 - to.y0);
+        assert!(taller.abs() < 0.5, "at {scale}: {from:?} over {to:?}");
+        // Its address starts where what is typed in To does.
+        assert_eq!(
+            address.left() - from.x0 as f32,
+            widgets::field_padding().x,
+            "at {scale}"
+        );
+    }
+}
+
+#[test]
+fn a_files_line_is_centered_on_the_button_that_removes_it() {
+    let file = std::path::PathBuf::from("/nowhere/ruston-centered-line.txt");
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::OpenCompose);
+    let draft = app.compose().unwrap().id();
+    let _ = app.update(Message::AddComposeAttachments(draft, vec![file]));
+    for scale in [1.0, 1.5] {
+        theme::set_text_scale(&context, scale);
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, app.compose().unwrap(), &mut Vec::new());
+        });
+        let name = crate::ui::test_support::text_rect(&output.shapes, "ruston-centered-line.txt");
+        let remove = crate::ui::test_support::text_rect(&output.shapes, "Remove");
+        output.drop_without_applying_deltas();
+        assert!(
+            (name.center().y - remove.center().y).abs() < 0.5,
+            "at {scale}: the file's name at {name:?}, Remove at {remove:?}"
+        );
+    }
+}

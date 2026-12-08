@@ -203,6 +203,8 @@ pub enum Icon {
     About,
     /// Moving a conversation to a place chosen from a menu.
     MoveTo,
+    /// Making something new, as a folder.
+    Plus,
     Reply,
     ReplyAll,
     Forward,
@@ -261,6 +263,7 @@ impl Icon {
             Self::MoveTo => {
                 egui::include_image!("../../assets/icons/bootstrap/folder-symlink.svg")
             }
+            Self::Plus => egui::include_image!("../../assets/icons/bootstrap/plus-lg.svg"),
             Self::Reply => egui::include_image!("../../assets/icons/bootstrap/reply.svg"),
             Self::ReplyAll => egui::include_image!("../../assets/icons/bootstrap/reply-all.svg"),
             Self::Forward => {

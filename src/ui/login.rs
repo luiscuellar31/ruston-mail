@@ -63,9 +63,9 @@ pub(super) fn show(
                     let body_height = measure.min_rect().height();
                     let centered_top = viewport_top + (viewport_height - body_height) * 0.5;
                     ui.add_space((centered_top - ui.cursor().top()).max(24.0));
-                    let response = body(ui, app, show_password, messages);
-                    ui.add_space(24.0);
-                    response
+                    // The panel's own margin is the room under the group: more
+                    // here would make a window scroll that the group fits in.
+                    body(ui, app, show_password, messages)
                 })
                 .inner
         })
@@ -143,7 +143,7 @@ fn theme_toggle(
             Appearance::Dark,
         ),
     };
-    let response = icon_button(ui, icon, label);
+    let response = icon_button(ui, icon, label, theme::ICON_BUTTON_MIN_SIZE.y);
     if response.clicked() {
         messages.push(Message::SetAppearance(next));
     }
@@ -152,12 +152,19 @@ fn theme_toggle(
 
 /// A button that shows an icon and is announced by `label`; it is disabled
 /// inside a disabled `ui`.
-fn icon_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str) -> egui::Response {
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: egui::ImageSource<'static>,
+    label: &str,
+    height: f32,
+) -> egui::Response {
     let image = egui::Image::new(icon)
         .fit_to_exact_size(egui::Vec2::splat(16.0))
         .tint(theme::colors(ui).muted);
     let enabled = ui.is_enabled();
-    let response = ui.add(egui::Button::image(image).min_size(theme::ICON_BUTTON_MIN_SIZE));
+    let response = ui.add(
+        egui::Button::image(image).min_size(egui::vec2(theme::ICON_BUTTON_MIN_SIZE.x, height)),
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.on_hover_text(label)
 }
@@ -439,8 +446,10 @@ fn edit_secret_field(
     messages: &mut Vec<Message>,
 ) -> egui::Response {
     let name = field_label(ui, label);
+    // The button is drawn wider than its least width: its icon between a
+    // button's padding. A row that kept less would end past the other fields.
     let width =
-        (ui.available_width() - theme::ICON_BUTTON_MIN_SIZE.x - ui.spacing().item_spacing.x)
+        (ui.available_width() - widgets::icon_button_width(ui) - ui.spacing().item_spacing.x)
             .max(1.0);
     let mut unseen = String::new();
     let response = ui
@@ -456,7 +465,7 @@ fn edit_secret_field(
                 .labelled_by(name.id);
             keep_no_history(ui.ctx(), response.id);
             submit_on_enter(ui, &response, busy, messages);
-            password_toggle(ui, show_password, busy);
+            password_toggle(ui, show_password, busy, response.rect.height());
             response
         })
         .inner;
@@ -516,7 +525,13 @@ fn keep_no_history(context: &egui::Context, field: egui::Id) {
     }
 }
 
-fn password_toggle(ui: &mut egui::Ui, show_password: &mut bool, busy: bool) -> egui::Response {
+/// The button that shows or hides a password, as tall as the field it ends.
+fn password_toggle(
+    ui: &mut egui::Ui,
+    show_password: &mut bool,
+    busy: bool,
+    height: f32,
+) -> egui::Response {
     let (icon, label) = if *show_password {
         (
             egui::include_image!("../../assets/icons/bootstrap/eye-slash.svg"),
@@ -529,7 +544,7 @@ fn password_toggle(ui: &mut egui::Ui, show_password: &mut bool, busy: bool) -> e
         )
     };
     let response = ui
-        .add_enabled_ui(!busy, |ui| icon_button(ui, icon, label))
+        .add_enabled_ui(!busy, |ui| icon_button(ui, icon, label, height))
         .inner;
     if response.clicked() {
         *show_password = !*show_password;

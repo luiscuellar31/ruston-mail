@@ -26,10 +26,14 @@ pub(super) fn show(
     let section = app.settings_section();
     egui::Panel::bottom("settings-actions")
         .frame(
-            theme::panel_frame(theme::colors(root).panel).outer_margin(egui::Margin {
-                top: theme::PANEL_PADDING,
-                ..Default::default()
-            }),
+            // The pane keeps its own margin at the sides, so with none here
+            // the button ends where the cards above it do.
+            theme::panel_frame(theme::colors(root).panel)
+                .inner_margin(egui::Margin::symmetric(0, theme::PANEL_PADDING))
+                .outer_margin(egui::Margin {
+                    top: theme::PANEL_PADDING,
+                    ..Default::default()
+                }),
         )
         .show(root, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -46,11 +50,9 @@ pub(super) fn show(
             .id_salt(("settings-page", section))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.heading(
-                    egui::RichText::new("Settings")
-                        .size(theme::text_size(ui, theme::PAGE_TITLE_SIZE))
-                        .strong(),
-                );
+                let size = theme::text_size(ui, theme::PAGE_TITLE_SIZE);
+                ui.add_space(widgets::title_inset(ui, size));
+                ui.heading(egui::RichText::new("Settings").size(size).strong());
                 ui.add_space(18.0);
                 if sections_row {
                     sections(ui, section, messages);
@@ -437,7 +439,7 @@ fn general(
         let label = ui.label("Notice duration");
         egui::ComboBox::from_id_salt("notice-seconds")
             .selected_text(seconds_label(settings.notice_seconds))
-            .width(120.0)
+            .width(180.0)
             .show_ui(ui, |ui| {
                 for seconds in MIN_NOTICE_SECONDS..=MAX_NOTICE_SECONDS {
                     ui.selectable_value(

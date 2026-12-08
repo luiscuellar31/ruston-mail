@@ -303,6 +303,79 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
 }
 
 #[test]
+fn the_move_menus_offer_a_folder_to_make_for_their_rows() {
+    let (mut mailbox, request, detail) = loading_reader("Message", Folder::INBOX, 1);
+    mailbox.finish_conversation(&request, Ok(detail));
+    let row = mailbox.conversations()[0].clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(540.0, 950.0),
+        )),
+        ..Default::default()
+    };
+
+    // The toolbar's, with no folder yet to move to.
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let (_, _, buttons) = named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+    let mut frame = |input: egui::RawInput| {
+        reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            Reading::default(),
+            &mut state,
+            input,
+        )
+    };
+    frame(click_at(&input, named(&buttons, "Move to…").center()));
+    // A new popup is measured on its first frame and shown on the next.
+    frame(input.clone());
+    let (shapes, _) = frame(input.clone());
+    let (_, messages) = frame(click_at(&input, text_rect(&shapes, "New folder…").center()));
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [Message::NewFolder(NewFolderFor::RowsActedOn)]
+        ),
+        "the toolbar's menu did not ask for a folder for its rows"
+    );
+
+    // A row's, under the folders there are.
+    let context = egui::Context::default();
+    theme::install(&context);
+    let places = [Folder::custom("kZ9", "Invoices")];
+    let frame = |input: egui::RawInput| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(input, |ui| {
+            conversation_menu(ui, &mailbox, &row, &places, &mut messages);
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+    let (shapes, _) = frame(input.clone());
+    frame(click_at(&input, text_rect(&shapes, "Move to…").center()));
+    frame(input.clone());
+    let (shapes, _) = frame(input.clone());
+    let (folder, new) = (
+        text_rect(&shapes, "Invoices"),
+        text_rect(&shapes, "New folder…"),
+    );
+    assert!(folder.bottom() <= new.top(), "{folder:?} {new:?}");
+    let (_, messages) = frame(click_at(&input, new.center()));
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [Message::NewFolder(NewFolderFor::Row(id))] if *id == row.id
+        ),
+        "the row's menu did not ask for a folder for the row"
+    );
+}
+
+#[test]
 fn a_long_link_scrolls_inside_its_prompt_and_leaves_the_buttons_in_view() {
     let link = PendingLink {
         url: format!("https://example.com/?{}", "tracking=1&".repeat(400)),
@@ -3511,9 +3584,10 @@ fn rows_chosen_together_show_how_many_and_what_can_be_done_to_all() {
         named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
 
     assert!(visible_text_rect(&shapes, "2 conversations selected").is_some());
-    // Archive, Spam and Trash, then read and star, as for one conversation;
-    // the labels menu shows only for one, and nothing answers several.
-    assert_eq!(buttons.len(), 5, "{buttons:?}");
+    // Archive, Spam, Trash and Move to, then read and star, as for one
+    // conversation; the labels menu shows only for one, and nothing answers
+    // several.
+    assert_eq!(buttons.len(), 6, "{buttons:?}");
     let toolbar = [named(&buttons, "Archive")];
     let (_, messages) = reader_frame(
         &context,
@@ -3939,5 +4013,31 @@ fn the_row_over_a_thread_answers_its_newest_message_and_each_open_one_answers_it
             })
             .collect();
         assert_eq!(answers, [(answered, AnswerKind::Reply)]);
+    }
+}
+
+#[test]
+fn a_headers_chevron_is_centered_on_the_senders_line() {
+    let message = header_message(Some("Alex Rivera"));
+    for scale in [1.0, 1.5] {
+        for expanded in [false, true] {
+            let (_, shapes) = header_shapes_at(&message, expanded, 420.0, scale);
+            let sender = text_rect(&shapes, "Alex Rivera");
+            // The chevron is the header's only strokes: two short lines.
+            let chevron = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::LineSegment { points, .. } => {
+                        Some(egui::Rect::from_two_pos(points[0], points[1]))
+                    }
+                    _ => None,
+                })
+                .reduce(egui::Rect::union)
+                .expect("the header draws its chevron");
+            assert!(
+                (chevron.center().y - sender.center().y).abs() < 0.5,
+                "at {scale}, expanded {expanded}: chevron {chevron:?}, sender {sender:?}"
+            );
+        }
     }
 }

@@ -9,9 +9,9 @@ use ruston_core::{AddressInfo, Quote};
 
 use super::outgoing::{Outgoing, OutgoingKind, SendError};
 use super::{
-    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts, MailboxError,
-    MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, FolderError,
+    IncomingMail, ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts,
+    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 
 mod fixtures;
@@ -96,6 +96,8 @@ struct Fixture {
 #[derive(Clone)]
 pub struct DemoMailbox {
     fixtures: Arc<Mutex<Vec<Fixture>>>,
+    /// The folders made since the demo opened.
+    made: Arc<Mutex<Vec<Folder>>>,
 }
 
 impl Default for DemoMailbox {
@@ -108,7 +110,38 @@ impl DemoMailbox {
     pub fn new() -> Self {
         Self {
             fixtures: Arc::new(Mutex::new(fixtures())),
+            made: Arc::default(),
         }
+    }
+
+    /// The folders made since the demo opened, held for one operation.
+    fn made(&self) -> MutexGuard<'_, Vec<Folder>> {
+        self.made.lock().expect("demo folders lock poisoned")
+    }
+
+    /// The folders and labels of the demo account, as the sidebar lists
+    /// them: its own, then the folders made since it opened.
+    pub fn own_places(&self) -> OwnPlaces {
+        let mut places = own_places();
+        let labels = places.folders.split_off(1);
+        places.folders.extend(self.made().iter().cloned());
+        places.folders.extend(labels);
+        places
+    }
+
+    /// Makes a folder named `name`, unless a folder or a label has the
+    /// name, as Proton refuses it.
+    pub fn create_folder(&self, name: &str) -> Result<Folder, FolderError> {
+        let taken = |place: &Folder| place.name().eq_ignore_ascii_case(name);
+        let mut made = self.made();
+        if own_places().folders.iter().chain(made.iter()).any(taken) {
+            return Err(FolderError::Refused(
+                "A label or folder with this name already exists".to_owned(),
+            ));
+        }
+        let folder = Folder::custom(format!("demo-folder-{}", made.len() + 1), name);
+        made.push(folder.clone());
+        Ok(folder)
     }
 
     /// The fictional mail, held for one operation.
@@ -216,8 +249,8 @@ impl DemoMailbox {
     }
 
     pub fn counts(&self) -> MailboxCounts {
-        let fixtures = self.lock();
-        counts_from(&fixtures)
+        let places = self.own_places().folders;
+        counts_from(&self.lock(), places)
     }
 
     pub fn conversation_detail(
@@ -241,13 +274,14 @@ impl DemoMailbox {
         page_size: u32,
         now: i64,
     ) -> (ConversationPage, MailboxCounts) {
+        let places = self.own_places().folders;
         let fixtures = self.lock();
         let shows = |index: usize, fixture: &Fixture| {
             filtered_in(fixture, filter) || listed(&conversation_id(index))
         };
         (
             list_from(&fixtures, folder, shows, order, 0, page_size, now),
-            counts_from(&fixtures),
+            counts_from(&fixtures, places),
         )
     }
 
@@ -337,7 +371,8 @@ impl DemoMailbox {
     /// Moves a row to one of Proton's folders or to the one the demo account
     /// made. A label is not a place to move to, so that changes nothing.
     pub fn move_to(&self, id: &str, folder: &Folder) -> bool {
-        if folder.system().is_none() && !owns(folder, CustomKind::Folder) {
+        let own = owns(folder, CustomKind::Folder) || self.made().contains(folder);
+        if folder.system().is_none() && !own {
             return false;
         }
 
@@ -550,11 +585,12 @@ fn page_of(
     }
 }
 
-fn counts_from(fixtures: &[Fixture]) -> MailboxCounts {
+/// How many unread rows each of Proton's folders and of `places` lists.
+fn counts_from(fixtures: &[Fixture], places: Vec<Folder>) -> MailboxCounts {
     MailFolder::ALL
         .into_iter()
         .map(Folder::System)
-        .chain(own_places().folders)
+        .chain(places)
         .map(|folder| {
             let unread = fixtures
                 .iter()

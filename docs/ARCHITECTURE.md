@@ -133,11 +133,17 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   separate storage identifiers.
 - [`ui/window_place.rs`](../src/ui/window_place.rs) reads the main window's
   place from winit and puts it back before the window first shows, only when
-  its top edge lands on a connected screen, then maximizes it if it was. Places
-  are points on macOS and pixels elsewhere; Wayland gives none. `ui/mod.rs`
-  remembers the normal size and place, but nothing while the window is full
-  screen or minimized, and on Windows and Linux keeps the normal size while it
-  is maximized. On macOS, zoom is remembered as the larger frame it is.
+  its top edge lands on a connected screen, then maximizes it if it was. Under
+  X11 it does both again once the window has shown: a window manager puts a
+  window where it likes as it first shows, and ignores a request to maximize
+  one not shown yet. Places are points on macOS and pixels elsewhere; Wayland
+  gives none. `ui/mod.rs` remembers the normal size and place, but nothing
+  while the window is full screen or minimized, and on Windows and Linux keeps
+  the normal size while it is maximized. A window left maximized draws its
+  first frame at the normal size: until it is maximized again, or two seconds
+  have passed, nothing of that smaller window is remembered, and the panes
+  then take their shares of the larger one. On macOS, zoom is remembered as
+  the larger frame it is.
 - [`ui/readme_screenshots.rs`](../src/ui/readme_screenshots.rs), built only
   with the `readme-screenshots` feature that no release turns on, takes the
   README's screenshots for
@@ -230,7 +236,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   defines the work requested by the state machine. Its dispatch only names
   the method each message goes to, beside the one that asked for it, in the
   module of its part of the state: the list, its pages, a search, the
-  folders and the counts in [`listing.rs`](../src/app/listing.rs), saving an
+  folders and the counts in [`listing.rs`](../src/app/listing.rs), a folder
+  being made in [`folders.rs`](../src/app/folders.rs), saving an
   attachment in [`attachments.rs`](../src/app/attachments.rs), a link waiting
   to open in [`links.rs`](../src/app/links.rs), and inspections and new mail
   in their own.
@@ -650,7 +657,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   down. One column ignores
   the fold. The button that folds it is placed by hand in a child `Ui`, which
   takes no room the panel would grow to fit, beside a title row as tall as the
-  button, whose top a shorter row would leave for the scroll area to cut off. The View menu's Control-Command-S
+  button, whose top a shorter row would leave for the scroll area to cut off;
+  it ends where the places under it do (`row_end_button`), as the button
+  that makes a folder does beside the folders' heading. The View menu's Control-Command-S
   folds it on macOS, and `F9` elsewhere, read by `key_presses` as a mailbox
   shortcut that Settings, shown beside the sidebar, lets through.
   The Proton adapter
@@ -661,7 +670,20 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   form stay the place alone, and the sidebar indents and colors by them. Each
   `ConversationSummary` carries the label IDs Proton lists it with, and a row
   marks those of the account's labels with a dot in their colors; a label
-  Proton confirms is added to or taken from the rows at once. That block asks for
+  Proton confirms is added to or taken from the rows at once.
+  A folder is made from the button on the folders' heading, which shows
+  without any folder for that, or from **New folder…** at the end of a Move
+  to menu, for the rows that menu acts on (`NewFolderFor`).
+  [`app/folders.rs`](../src/app/folders.rs) keeps the folder being named
+  (`NewFolder`) with those rows, the window shows it as a dialog, and
+  shortcuts wait while it is open. `MailBackend::create_folder` asks Proton
+  for it at the top level, in one color; the folder joins the sidebar when
+  Proton answers, the list of folders is asked for again, and its rows move
+  into it as any move does. A refusal Proton words itself, such as a name
+  already taken, is shown as Proton sends it (`FolderError::Refused`) and
+  keeps the dialog for another name; an answer that never came also asks for
+  the list again, since the folder may have been made. The demo keeps the
+  folders it makes with its mail, for the session. That block asks for
   one more frame only while its measured height is new, so a window too short
   for it does not redraw on every frame;
   [`ui/compose.rs`](../src/ui/compose.rs) scrolls the editor in both placements.
@@ -1923,7 +1945,9 @@ Run and check commands are in [Development](DEVELOPMENT.md).
 
 The shared [CI workflow](../.github/workflows/ci.yml) checks Linux, macOS and
 Windows on x86_64 and arm64, Windows with the native MSVC toolchain. All
-platforms run the same formatting, Clippy, documentation, and test gates.
+platforms run the same Clippy and test gates; formatting and documentation,
+which read the same sources on both architectures, are checked on one of each
+system. Only runs on `main` save the build cache, which pull requests read.
 Linux validates the desktop entry and the AppStream metadata in
 [`packaging/linux/`](../packaging/linux/), which describe the application to
 software centers and AppImage catalogs. Windows additionally builds both

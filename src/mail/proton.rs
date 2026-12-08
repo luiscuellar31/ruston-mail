@@ -17,9 +17,9 @@ use ruston_core::{
 use super::outgoing::{Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError};
 use super::threading::{self, MessageFacts, OwnAddresses};
 use super::{
-    AuthError, ConversationDetail, ConversationPage, ConversationSummary, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder, MailMessage, MailboxCounts,
-    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    AuthError, ConversationDetail, ConversationPage, ConversationSummary, Folder, FolderError,
+    IncomingMail, ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder, MailMessage,
+    MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 use super::{INSPECTION_CONCURRENCY, MailAction};
 
@@ -41,6 +41,9 @@ const CHECK_PAGES: u32 = 100;
 /// Longest wait for any Proton request a view is waiting on. Without it a
 /// stuck call leaves the view loading forever, with no way back.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The color Proton keeps for a folder made here, which it asks for and
+/// shows only to those who turn folder colors on: the first of its palette.
+const NEW_FOLDER_COLOR: &str = "#8080FF";
 /// How many recipients' keys a draft's protection check asks for at once.
 const PROTECTION_CONCURRENCY: usize = 4;
 /// Saving an attachment may fetch its message, then the sender's keys and
@@ -238,6 +241,18 @@ impl ProtonMailService {
         )?;
 
         Ok(own_places(folders, labels))
+    }
+
+    /// Makes a folder named `name` at the top of the account's own.
+    pub async fn create_folder(&self, name: &str) -> Result<Folder, FolderError> {
+        let made = timed_with(
+            self.client.create_label(name, NEW_FOLDER_COLOR, true, None),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(Folder::custom(made.id, made.name))
     }
 
     /// Sends a message. Proton answers with the sent message's ID, which
@@ -1115,6 +1130,21 @@ fn hex_color(text: &str) -> Option<[u8; 3]> {
     }
     let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
     Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// Why Proton made no folder: in its own words when it refused the folder
+/// itself, as it does a name already taken.
+fn folder_error(error: Error) -> FolderError {
+    match error {
+        // With a code, the words are Proton's own. A 403 can refuse the
+        // folder alone, as it can one action.
+        Error::Api(refusal)
+            if refusal.code != 0 && !refusal.is_unauthorized() && !refusal.may_pass() =>
+        {
+            FolderError::Refused(refusal.message)
+        }
+        error => FolderError::Mailbox(map_mailbox_error(error)),
+    }
 }
 
 fn map_mailbox_error(error: Error) -> MailboxError {
