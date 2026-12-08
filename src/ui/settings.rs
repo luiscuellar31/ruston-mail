@@ -46,11 +46,9 @@ pub(super) fn show(
             .id_salt(("settings-page", section))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.heading(
-                    egui::RichText::new("Settings")
-                        .size(theme::text_size(ui, theme::PAGE_TITLE_SIZE))
-                        .strong(),
-                );
+                let size = theme::text_size(ui, theme::PAGE_TITLE_SIZE);
+                ui.add_space(widgets::title_inset(ui, size));
+                ui.heading(egui::RichText::new("Settings").size(size).strong());
                 ui.add_space(18.0);
                 if sections_row {
                     sections(ui, section, messages);

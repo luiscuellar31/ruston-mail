@@ -610,11 +610,13 @@ fn land_on(ui: &egui::Ui, top: f32) {
 }
 
 fn conversation_heading(ui: &mut egui::Ui, subject: Option<&str>, count: usize) {
+    let size = theme::text_size(ui, SUBJECT_SIZE);
+    ui.add_space(widgets::title_inset(ui, size));
     selectable_label(
         ui,
         egui::Label::new(
             egui::RichText::new(subject.unwrap_or("(No subject)"))
-                .size(theme::text_size(ui, SUBJECT_SIZE))
+                .size(size)
                 .strong(),
         )
         .wrap(),

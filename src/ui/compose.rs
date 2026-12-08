@@ -224,6 +224,9 @@ fn title_and_actions(
     messages: &mut Vec<Message>,
 ) {
     ui.horizontal_wrapped(|ui| {
+        // As tall as the icon button beside the list's title, so the title
+        // and the buttons are centered on the line that title is on.
+        ui.set_row_height(widgets::icon_button_size(ui).y);
         ui.heading(
             egui::RichText::new(heading(compose))
                 .size(theme::text_size(ui, theme::PAGE_TITLE_SIZE))

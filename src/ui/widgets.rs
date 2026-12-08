@@ -77,6 +77,23 @@ pub fn icon_button_size(ui: &egui::Ui) -> egui::Vec2 {
     egui::vec2(ICON_BUTTON_MIN_SIZE.x, ICON_BUTTON_MIN_SIZE.y.max(words))
 }
 
+/// The room to leave above a pane's title drawn at `size`, which puts it on the
+/// line of the titles that have an icon button beside them: those are
+/// centered on that button, which is taller than they are at small text.
+pub fn title_inset(ui: &egui::Ui, size: f32) -> f32 {
+    let line = ui
+        .fonts_mut(|fonts| {
+            fonts.layout_no_wrap(
+                "M".into(),
+                egui::FontId::proportional(size),
+                Color32::PLACEHOLDER,
+            )
+        })
+        .size()
+        .y;
+    ((icon_button_size(ui).y - line) / 2.0).max(0.0)
+}
+
 /// How wide an [`IconButton`] is drawn: its icon between a button's padding,
 /// which is more than the least width [`icon_button_size`] gives.
 pub fn icon_button_width(ui: &egui::Ui) -> f32 {

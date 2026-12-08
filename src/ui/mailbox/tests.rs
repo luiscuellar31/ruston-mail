@@ -4268,3 +4268,96 @@ fn the_chosen_place_is_bold_only_in_the_typeface_with_one_weight() {
     crate::ui::fonts::mark_applied(&context, crate::ui::fonts::Typeface::System);
     assert_eq!(drawn(&context), 1);
 }
+
+/// The place of the widget of `role` a screen reader calls `name` in a
+/// frame of the mailbox, in a window of the default size.
+fn announced_place(
+    context: &egui::Context,
+    app: &App,
+    role: egui::accesskit::Role,
+    name: &str,
+) -> egui::Rect {
+    let mut state = UiState::default();
+    let mut frame = || {
+        context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 700.0),
+                )),
+                ..Default::default()
+            },
+            |root| show(root, app, &mut state, &mut Vec::new()),
+        )
+    };
+    frame().drop_without_applying_deltas();
+    let output = frame();
+    let place = output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| &update.nodes)
+        .filter(|(_, node)| node.role() == role)
+        .find(|(_, node)| node.label().or(node.value()) == Some(name))
+        .and_then(|(_, node)| node.bounds())
+        .map(|bounds| {
+            egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            )
+        });
+    output.drop_without_applying_deltas();
+    place.unwrap_or_else(|| panic!("no {role:?} named {name:?}"))
+}
+
+#[test]
+fn every_pane_puts_its_title_on_the_line_of_the_sidebars() {
+    use egui::accesskit::Role;
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    for scale in [1.0, 1.5] {
+        theme::set_text_scale(&context, scale);
+        let (mut app, _) = App::boot(true, Settings::default());
+        let page = crate::mail::demo::DemoMailbox::new()
+            .list_conversations(
+                &Folder::INBOX,
+                0,
+                crate::mail::demo::PAGE_SIZE,
+                crate::mail::demo::now(),
+            )
+            .unwrap();
+        let opened = page.conversations[0].clone();
+        let _ = app.update(Message::ConversationsLoaded(1, Ok(page)));
+        let on_the_line = |app: &App, title: &str| {
+            let name = announced_place(&context, app, Role::Label, "Ruston Mail");
+            let pane = announced_place(&context, app, Role::Label, title);
+            // Each of one line, whatever the row it is centered in.
+            assert!(
+                (pane.center().y - name.center().y).abs() < 0.5,
+                "at {scale}: {title:?} at {pane:?}, the sidebar's at {name:?}"
+            );
+        };
+        on_the_line(&app, "Inbox");
+        let _ = app.update(Message::SelectConversation(opened.id.clone()));
+        // A subject may take two lines: its first is the one on the line.
+        let subject = opened.subject.as_deref().unwrap();
+        let name = announced_place(&context, &app, Role::Label, "Ruston Mail");
+        let pane = announced_place(&context, &app, Role::Label, subject);
+        assert!(
+            (pane.top() - name.top()).abs() < 0.5,
+            "at {scale}: the subject at {pane:?}, the sidebar's title at {name:?}"
+        );
+        let _ = app.update(Message::OpenCompose);
+        on_the_line(&app, "New message");
+        // Its buttons are centered on it.
+        let title = announced_place(&context, &app, Role::Label, "New message");
+        let send = announced_place(&context, &app, Role::Button, "Send");
+        assert!(
+            (send.center().y - title.center().y).abs() < 0.5,
+            "at {scale}: Send at {send:?}, its title at {title:?}"
+        );
+        let _ = app.update(Message::ShowSettings(true));
+        on_the_line(&app, "Settings");
+    }
+}
