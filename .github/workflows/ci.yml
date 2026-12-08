@@ -97,7 +97,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: ${{ matrix.cache-key }}
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Formatting
         if: matrix.sources
@@ -170,7 +170,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: msrv
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
         run: cargo check --locked --workspace --all-targets --all-features
