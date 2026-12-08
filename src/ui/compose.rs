@@ -299,10 +299,17 @@ fn sender_choice(ui: &mut egui::Ui, compose: &Compose, leaving: bool, messages: 
     let name = ui.label(egui::RichText::new("From").color(theme::colors(ui).muted));
     let mut chosen = sender.to_owned();
     ui.add_enabled_ui(!leaving, |ui| {
+        // As tall as the fields under it, with its address as far in as
+        // what is typed in them; the list it opens keeps its own rows.
+        let rows = std::mem::replace(
+            &mut ui.spacing_mut().button_padding,
+            widgets::field_padding(),
+        );
         egui::ComboBox::from_id_salt(("compose-sender", compose.id()))
             .selected_text(sender)
             .width(ui.available_width())
             .show_ui(ui, |ui| {
+                ui.spacing_mut().button_padding = rows;
                 for address in choices {
                     ui.selectable_value(&mut chosen, address.clone(), address.as_str());
                 }
@@ -374,16 +381,26 @@ fn attachment_list(
             .attachment_size(path)
             .map(|bytes| format!(" ({})", reader::size_label(bytes)))
             .unwrap_or_default();
-        ui.horizontal(|ui| {
-            file_label(ui, format!("{name}{size}"));
-            if ui
-                .add_enabled(!leaving, widgets::compact_button(ui, "Remove"))
-                .clicked()
-            {
-                messages.push(Message::RemoveComposeAttachment(index));
-            }
-        });
+        if file_row(ui, format!("{name}{size}"), leaving) {
+            messages.push(Message::RemoveComposeAttachment(index));
+        }
     }
+}
+
+/// A file's row: its line, then the button that takes it out of the
+/// message, in a row as tall as that button so the line is centered on it.
+/// Returns whether the button was pressed.
+fn file_row(ui: &mut egui::Ui, text: String, leaving: bool) -> bool {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), widgets::compact_button_height(ui)),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            file_label(ui, text);
+            ui.add_enabled(!leaving, widgets::compact_button(ui, "Remove"))
+                .clicked()
+        },
+    )
+    .inner
 }
 
 /// A file's line: a paperclip, painted as the reader's, then its name and
@@ -406,18 +423,10 @@ fn forwarded_list(
 ) {
     detail(ui, "Forwarded with it");
     for file in compose.forwarded() {
-        ui.horizontal(|ui| {
-            file_label(
-                ui,
-                format!("{} ({})", file.name, reader::size_label(file.size)),
-            );
-            if ui
-                .add_enabled(!leaving, widgets::compact_button(ui, "Remove"))
-                .clicked()
-            {
-                messages.push(Message::LeaveOutForwarded(file.id.clone()));
-            }
-        });
+        let line = format!("{} ({})", file.name, reader::size_label(file.size));
+        if file_row(ui, line, leaving) {
+            messages.push(Message::LeaveOutForwarded(file.id.clone()));
+        }
     }
 }
 

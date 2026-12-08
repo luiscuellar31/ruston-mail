@@ -375,6 +375,15 @@ pub fn field_frame(ui: &egui::Ui) -> egui::Frame {
         .inner_margin(FIELD_MARGIN)
 }
 
+/// How far inside a [`text_field`] its words start: its margin and its border.
+/// A control stacked with fields takes this as its padding to stand as tall.
+pub fn field_padding() -> egui::Vec2 {
+    egui::vec2(
+        f32::from(FIELD_MARGIN.left) + 1.0,
+        f32::from(FIELD_MARGIN.top) + 1.0,
+    )
+}
+
 /// A compact button that remains easy to click.
 pub fn compact_button<'a>(ui: &egui::Ui, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
     egui::Button::new(atoms)
