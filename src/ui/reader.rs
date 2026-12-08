@@ -1667,11 +1667,10 @@ fn paint_message_chevron(
     expanded: bool,
     response: Option<&egui::Response>,
 ) {
-    // On the sender's line, wherever text puts it.
-    let icon_center = egui::pos2(
-        rect.left() + 8.0,
-        rect.top() + 11.0 * theme::text_scale(ui.ctx()),
-    );
+    // In the middle of the sender's line, however tall text makes it.
+    let sender = FontId::proportional(theme::ROW_TEXT_SIZE * theme::text_scale(ui.ctx()));
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&sender));
+    let icon_center = egui::pos2(rect.left() + 8.0, rect.top() + line / 2.0);
     let points = chevron_points(icon_center, expanded);
     let color = if response.is_some_and(egui::Response::hovered) {
         ui.visuals().strong_text_color()

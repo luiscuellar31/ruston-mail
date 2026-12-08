@@ -3941,3 +3941,29 @@ fn the_row_over_a_thread_answers_its_newest_message_and_each_open_one_answers_it
         assert_eq!(answers, [(answered, AnswerKind::Reply)]);
     }
 }
+
+#[test]
+fn a_headers_chevron_is_centered_on_the_senders_line() {
+    let message = header_message(Some("Alex Rivera"));
+    for scale in [1.0, 1.5] {
+        for expanded in [false, true] {
+            let (_, shapes) = header_shapes_at(&message, expanded, 420.0, scale);
+            let sender = text_rect(&shapes, "Alex Rivera");
+            // The chevron is the header's only strokes: two short lines.
+            let chevron = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::LineSegment { points, .. } => {
+                        Some(egui::Rect::from_two_pos(points[0], points[1]))
+                    }
+                    _ => None,
+                })
+                .reduce(egui::Rect::union)
+                .expect("the header draws its chevron");
+            assert!(
+                (chevron.center().y - sender.center().y).abs() < 0.5,
+                "at {scale}, expanded {expanded}: chevron {chevron:?}, sender {sender:?}"
+            );
+        }
+    }
+}
