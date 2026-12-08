@@ -40,6 +40,21 @@ const SETTINGS_QUIET: f32 = 0.75;
 /// before it puts the panes back anyway.
 const LAYOUT_RESET_WAIT: f64 = 2.0;
 
+/// A state the window was asked for and has yet to reach. The sizes it
+/// passes through meanwhile are not remembered, and once it is there, or
+/// [`LAYOUT_RESET_WAIT`] has passed, the panes take their shares of the size
+/// it ends at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WindowWait {
+    /// For the default size, which a layout reset asked for at this time.
+    DefaultSize(f64),
+    /// To show for the first time, after its first frame is drawn: it is
+    /// then that some systems take the state it was left in.
+    FirstShow,
+    /// To be maximized as it was left, since this time.
+    Maximized(f64),
+}
+
 #[derive(Default)]
 pub(super) struct UiState {
     /// Password reveal is local to the current sign-in interaction.
@@ -148,8 +163,10 @@ struct DesktopApp {
     opened: std::time::Instant,
     /// Last window size dispatched, avoiding busy-loop repainting when window size is unchanged.
     last_window_size: Option<Window>,
-    /// Waits for the requested window size before resetting egui's cached pane widths.
-    layout_reset_at: Option<f64>,
+    /// Waits for the window to be as asked before resetting egui's cached pane widths.
+    window_wait: Option<WindowWait>,
+    /// Whether the window's first frame is drawn, after which eframe shows it.
+    first_frame_drawn: bool,
     /// The main window: the parent of native dialogs, retained until each
     /// completes, including portal export, the window whose place is
     /// remembered, and on Windows the taskbar button with the unread count.
@@ -197,7 +214,13 @@ impl DesktopApp {
         let mut app = Self::with_context(&creation.egui_ctx, demo, settings);
         app.main_window = creation.winit_window().cloned();
         if let Some(window) = &app.main_window {
-            window_place::restore(window, app.app.settings().window);
+            let saved = app.app.settings().window;
+            window_place::restore(window, saved);
+            // The first frame is drawn at the size to come back to, so a
+            // window left maximized is still on its way there.
+            if saved.maximized || window_place::waits_to_show(window) {
+                app.window_wait = Some(WindowWait::FirstShow);
+            }
         }
         app.install_native_menu(&creation.egui_ctx);
         app
@@ -237,7 +260,8 @@ impl DesktopApp {
             settings_seen_at: 0.0,
             opened: std::time::Instant::now(),
             last_window_size: None,
-            layout_reset_at: None,
+            window_wait: None,
+            first_frame_drawn: false,
             main_window: None,
             file_dialog_open: false,
             notifications: notifications::Notifications::default(),
@@ -318,8 +342,9 @@ impl DesktopApp {
                 return;
             }
         }
-        // The reset click was drawn with the previous pane widths.
-        if self.layout_reset_at.is_some() && matches!(message, Message::PanelsResized(_)) {
+        // Drawn with the pane widths of a window still on its way: a reset's
+        // click, or the first frame of a window left maximized.
+        if self.window_wait.is_some() && matches!(message, Message::PanelsResized(_)) {
             return;
         }
 
@@ -582,7 +607,8 @@ impl DesktopApp {
                         window.width / zoom,
                         window.height / zoom,
                     )));
-                    self.layout_reset_at = Some(context.input(|input| input.time));
+                    self.window_wait =
+                        Some(WindowWait::DefaultSize(context.input(|input| input.time)));
                     context.request_repaint_after(std::time::Duration::from_secs_f64(
                         LAYOUT_RESET_WAIT,
                     ));
@@ -653,6 +679,25 @@ impl DesktopApp {
         }
     }
 
+    /// Asks again for the state the window was left in, now that it has
+    /// shown, where the system takes it only then, and waits for a window
+    /// left maximized to be so.
+    fn restore_shown_window(&mut self, context: &egui::Context) {
+        if self.window_wait != Some(WindowWait::FirstShow) || !self.first_frame_drawn {
+            return;
+        }
+        let saved = self.app.settings().window;
+        if let Some(window) = self.main_window.as_deref()
+            && window_place::waits_to_show(window)
+        {
+            window_place::restore(window, saved);
+        }
+        self.window_wait = saved.maximized.then(|| {
+            context.request_repaint_after(std::time::Duration::from_secs_f64(LAYOUT_RESET_WAIT));
+            WindowWait::Maximized(context.input(|input| input.time))
+        });
+    }
+
     fn remember_window_size(&mut self, context: &egui::Context) {
         let (size, maximized, passing) = context.input(|input| {
             let viewport = input.viewport();
@@ -666,13 +711,15 @@ impl DesktopApp {
             )
         });
         // Full screen and the Dock or taskbar are passing states: the window
-        // to come back to is the one already remembered, and a reset can only
+        // to come back to is the one already remembered, and a wait can only
         // run out of time.
         let Some(size) = size.filter(|_| !passing) else {
-            self.settle_layout_reset(None, context);
+            self.settle_window_wait(None, context);
             return;
         };
         let saved = self.app.settings().window;
+        // Store unscaled points so zoom does not change the remembered window.
+        let unscaled = size * context.zoom_factor();
         let current = if maximized {
             // Restoring it returns to the normal size and place, which stay.
             Window {
@@ -680,8 +727,6 @@ impl DesktopApp {
                 ..saved
             }
         } else {
-            // Store unscaled points so zoom does not change the remembered window.
-            let unscaled = size * context.zoom_factor();
             Window {
                 width: unscaled.x,
                 height: unscaled.y,
@@ -693,9 +738,9 @@ impl DesktopApp {
                     .or(saved.position),
             }
         };
-        // The sizes a window passes through while a reset waits for its
-        // default one are not remembered.
-        if self.settle_layout_reset(Some(&current), context) {
+        // The sizes a window passes through on its way to the one asked for
+        // are not remembered.
+        if self.settle_window_wait(Some((&current, unscaled)), context) {
             return;
         }
         if self.last_window_size == Some(current) {
@@ -705,24 +750,43 @@ impl DesktopApp {
         self.dispatch(Message::WindowResized(current), context);
     }
 
-    /// Ends a layout reset once the window has its default size or the reset
-    /// has waited long enough, and puts the panes back to their default sizes
-    /// too. Returns whether the reset still waits. `current` is the window's
-    /// size, or `None` while it is full screen or minimized.
-    fn settle_layout_reset(&mut self, current: Option<&Window>, context: &egui::Context) -> bool {
-        let Some(started_at) = self.layout_reset_at else {
-            return false;
+    /// Ends the wait for the window once it is as asked or the wait has
+    /// been long enough, and gives the panes their shares of the size it has
+    /// now. Returns whether the wait goes on. `current` is the window to
+    /// remember and its size now, both in unscaled points, or `None` while it
+    /// is full screen or minimized.
+    fn settle_window_wait(
+        &mut self,
+        current: Option<(&Window, egui::Vec2)>,
+        context: &egui::Context,
+    ) -> bool {
+        let same = |a: egui::Vec2, b: egui::Vec2| (a - b).abs().max_elem() <= 1.0;
+        let (reached, since) = match self.window_wait {
+            None => return false,
+            Some(WindowWait::FirstShow) => return true,
+            Some(WindowWait::DefaultSize(since)) => {
+                let target = Window::default();
+                let reached = current.is_some_and(|(window, _)| {
+                    same(
+                        egui::vec2(window.width, window.height),
+                        egui::vec2(target.width, target.height),
+                    )
+                });
+                (reached, since)
+            }
+            // Under X11 a window says it is maximized before it has grown.
+            Some(WindowWait::Maximized(since)) => {
+                let reached = current.is_some_and(|(window, size)| {
+                    window.maximized && !same(size, egui::vec2(window.width, window.height))
+                });
+                (reached, since)
+            }
         };
-        let target = Window::default();
-        let reached = current.is_some_and(|current| {
-            (current.width - target.width).abs() <= 1.0
-                && (current.height - target.height).abs() <= 1.0
-        });
-        let timed_out = context.input(|input| input.time) - started_at >= LAYOUT_RESET_WAIT;
+        let timed_out = context.input(|input| input.time) - since >= LAYOUT_RESET_WAIT;
         if !reached && !timed_out {
             return true;
         }
-        self.layout_reset_at = None;
+        self.window_wait = None;
         self.last_window_size = None;
         mailbox::reset_panel_sizes(context);
         false
@@ -1114,6 +1178,7 @@ impl eframe::App for DesktopApp {
         self.receive_activation(context);
         self.focus_activated_composer(context);
         self.update_notifications(context);
+        self.restore_shown_window(context);
         self.remember_window_size(context);
         self.zoom_shortcuts(context);
         self.keyboard_shortcuts(context);
@@ -1150,6 +1215,7 @@ impl eframe::App for DesktopApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.first_frame_drawn = true;
         if self.window_close_approved {
             return;
         }
@@ -1162,6 +1228,9 @@ impl eframe::App for DesktopApp {
         if let Some(deletion) = self.app.pending_deletion() {
             pass.messages
                 .extend(reader::deletion_dialog(&context, deletion));
+        }
+        if let Some(folder) = self.app.new_folder() {
+            mailbox::new_folder_dialog(&context, folder, &mut pass.messages);
         }
         // The discard confirmation owns the decision even if input for the
         // same frame was already queued in a pane or the child composer.

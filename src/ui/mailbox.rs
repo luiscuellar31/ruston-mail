@@ -8,8 +8,8 @@ use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
     App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
-    MIN_READER_WIDTH, Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout,
-    panel_ratios, panel_widths, widths_beside_rail,
+    MIN_READER_WIDTH, Mailbox, Message, NewFolder, NewFolderFor, Notice, SettingsSection, UndoMove,
+    compact_layout, panel_ratios, panel_widths, widths_beside_rail,
 };
 use crate::mail::{
     ConversationSummary, CustomKind, Folder, ListFilter, ListOrder, MailFolder, MailboxError,
@@ -532,7 +532,7 @@ fn sidebar_content(
     place: SidebarPlace,
     messages: &mut Vec<Message>,
 ) {
-    let fold = widgets::icon_button_size(ui);
+    let fold = widgets::icon_button_width(ui);
     let title = ui
         .scope(|ui| {
             if place != SidebarPlace::Column {
@@ -542,7 +542,7 @@ fn sidebar_content(
             // sidebar its room at the right, in a row as tall as that button:
             // centered on a shorter title, its top would stick out above the
             // sidebar's scroll area, which cuts it off.
-            ui.set_max_width(ui.available_width() - fold.x - ui.spacing().item_spacing.x);
+            ui.set_max_width(ui.available_width() - fold - ui.spacing().item_spacing.x);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), title_row_height(ui)),
                 Layout::left_to_right(Align::Center),
@@ -551,23 +551,10 @@ fn sidebar_content(
             .inner
         })
         .inner;
-    if place == SidebarPlace::Column {
-        let button = egui::Rect::from_center_size(
-            egui::pos2(ui.max_rect().right() - fold.x / 2.0, title.rect.center().y),
-            fold,
-        );
-        // Placed by hand, in a child that takes no room from the sidebar: a
-        // button counted in its width would widen it on every frame.
-        if ui
-            .new_child(egui::UiBuilder::new().max_rect(button))
-            .add(widgets::IconButton::new(
-                theme::Icon::Sidebar,
-                "Hide sidebar",
-            ))
-            .clicked()
-        {
-            messages.push(Message::FoldSidebar(true));
-        }
+    if place == SidebarPlace::Column
+        && row_end_button(ui, title.rect, theme::Icon::Sidebar, "Hide sidebar").clicked()
+    {
+        messages.push(Message::FoldSidebar(true));
     }
     ui.add_space(12.0);
 
@@ -600,9 +587,16 @@ fn sidebar_content(
             .filter(|folder| folder.kind() == Some(kind))
             .cloned()
             .collect();
-        if !places.is_empty() {
-            ui.add_space(14.0);
-            widgets::detail(ui, heading);
+        // The folders' heading stays without any, for its button to make
+        // the first.
+        if !places.is_empty() || kind == CustomKind::Folder {
+            ui.add_space(PLACES_HEADING_GAP);
+            let row = places_heading(ui, heading);
+            if kind == CustomKind::Folder
+                && row_end_button(ui, row, theme::Icon::Plus, "New folder").clicked()
+            {
+                messages.push(Message::NewFolder(NewFolderFor::Itself));
+            }
             for place in places {
                 let look = app.place_look(&place);
                 if look.depth == 0 {
@@ -618,6 +612,99 @@ fn sidebar_content(
                 }
             }
         }
+    }
+}
+
+/// A heading over the places the account made, in a row as tall as the
+/// button the folders' carries, so both headings sit alike.
+fn places_heading(ui: &mut egui::Ui, heading: &str) -> egui::Rect {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
+        Layout::left_to_right(Align::Center),
+        |ui| widgets::detail(ui, heading),
+    )
+    .response
+    .rect
+}
+
+/// An icon button at the end of `row` of the sidebar, in its middle: the one
+/// that folds the sidebar beside its title, the one that makes a folder
+/// beside the folders' heading. It ends where the places do, so its icon ends
+/// where their unread counts do. Placed by hand, in a child that takes no
+/// room from the sidebar: a button counted in its width would widen it on
+/// every frame.
+fn row_end_button(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    icon: theme::Icon,
+    label: &str,
+) -> egui::Response {
+    let size = egui::vec2(
+        widgets::icon_button_width(ui),
+        widgets::icon_button_size(ui).y,
+    );
+    let place = egui::Rect::from_center_size(
+        egui::pos2(ui.max_rect().right() - size.x / 2.0, row.center().y),
+        size,
+    );
+    ui.new_child(egui::UiBuilder::new().max_rect(place))
+        .add(widgets::IconButton::new(icon, label))
+}
+
+/// Asks for the name of a folder to make, and says why Proton made none.
+/// It is the window's question, as the link's is.
+pub(super) fn new_folder_dialog(
+    context: &egui::Context,
+    folder: &NewFolder,
+    messages: &mut Vec<Message>,
+) {
+    let heading = match folder.moving() {
+        0 => "New folder".to_owned(),
+        1 => "Move to a new folder".to_owned(),
+        rows => format!("Move {rows} conversations to a new folder"),
+    };
+    let mut name = folder.name.clone();
+    let closed = widgets::dialog(context, "new-folder-prompt", &heading, |ui| {
+        let field = ui.add_enabled(
+            !folder.creating,
+            widgets::text_field(ui, &mut name)
+                .id(egui::Id::unique(NEW_FOLDER_FIELD))
+                .hint_text("Folder name")
+                .desired_width(f32::INFINITY),
+        );
+        // The hint is only a placeholder, so the field gets a name of its own.
+        ui.ctx()
+            .accesskit_node_builder(field.id, |node| node.set_label("Folder name"));
+        if field.changed() {
+            messages.push(Message::NewFolderName(name.clone()));
+        }
+        // Asked before the field takes the focus back, which Enter took.
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        // It opens ready to be typed in, and is again after a try that failed.
+        if !folder.creating && ui.memory(|memory| memory.focused().is_none()) {
+            field.request_focus();
+        }
+        if let Some(error) = &folder.error {
+            ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let cancel = widgets::dialog_button("Cancel", widgets::Emphasis::Secondary);
+            if ui.add_enabled(!folder.creating, cancel).clicked() {
+                messages.push(Message::CancelNewFolder);
+            }
+            let label = match (folder.creating, folder.moving()) {
+                (true, _) => "Creating…",
+                (false, 0) => "Create",
+                (false, _) => "Create and move",
+            };
+            let create = widgets::dialog_button(label, widgets::Emphasis::Primary);
+            if ui.add_enabled(folder.can_create(), create).clicked() || entered {
+                messages.push(Message::CreateFolder);
+            }
+        });
+    });
+    if closed {
+        messages.push(Message::CancelNewFolder);
     }
 }
 
@@ -1811,6 +1898,12 @@ const FOLDER_HEIGHT: f32 = 31.0;
 const NEW_MESSAGE_HEIGHT: f32 = 34.0;
 /// How far each folder a subfolder sits in moves it right.
 const SUBFOLDER_INDENT: f32 = 14.0;
+/// The room above the heading of the folders or of the labels. Its row is
+/// taller than its words, which sit as far from the place above as before
+/// the row took the folders' button.
+const PLACES_HEADING_GAP: f32 = 7.0;
+/// The field a new folder is named in.
+const NEW_FOLDER_FIELD: &str = "new-folder-name";
 /// Virtualized rows must draw at this height, times the scale text is drawn
 /// at, to stay aligned with scrolling.
 const ROW_HEIGHT: f32 = 60.0;

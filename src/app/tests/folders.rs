@@ -333,3 +333,123 @@ fn oldest_first_the_demo_lists_the_inbox_the_other_way_and_keeps_it_so_after_a_c
     ));
     assert_eq!(ids(&app), oldest_first);
 }
+
+/// Names the folder being made and asks for it.
+fn create_folder_named(app: &mut App, name: &str) {
+    let _ = app.update(Message::NewFolderName(name.to_owned()));
+    let _ = app.update(Message::CreateFolder);
+}
+
+#[test]
+fn a_folder_made_from_the_sidebar_shows_there() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let naming = app.new_folder().expect("the folder waits for its name");
+    assert!(!naming.can_create(), "nothing to make it with yet");
+    // Nothing is asked of Proton for a name of spaces.
+    create_folder_named(&mut app, "   ");
+    assert!(app.new_folder().is_some());
+    assert!(demo_service(&app).own_places().folders.len() == demo::own_places().folders.len());
+
+    create_folder_named(&mut app, "  Taxes ");
+
+    assert_eq!(app.new_folder(), None);
+    let made = app
+        .folders()
+        .iter()
+        .find(|place| place.name() == "Taxes")
+        .expect("the folder shows at once");
+    assert_eq!(made.kind(), Some(crate::mail::CustomKind::Folder));
+    // The list asked for next has it among the folders, before the labels.
+    let listed = demo_service(&app).own_places().folders;
+    assert_eq!(
+        listed.iter().map(Folder::name).collect::<Vec<_>>(),
+        ["Receipts", "Taxes", "Work", "Family", "Travel"]
+    );
+}
+
+#[test]
+fn a_name_proton_refuses_stays_to_be_changed() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    // The demo account already has a folder and a label by these names.
+    for taken in ["receipts", "Work"] {
+        create_folder_named(&mut app, taken);
+        let refused = app.new_folder().expect("the name stays to be changed");
+        assert_eq!(refused.name, taken);
+        assert!(!refused.creating);
+        assert!(matches!(refused.error, Some(FolderError::Refused(_))));
+    }
+
+    // Another name is another try, and Escape gives the folder up.
+    let _ = app.update(Message::NewFolderName("Taxes".into()));
+    assert_eq!(app.new_folder().unwrap().error, None);
+    press(&mut app, Key::Escape);
+    assert_eq!(app.new_folder(), None);
+    assert!(app.folders().iter().all(|place| place.name() != "Taxes"));
+}
+
+#[test]
+fn a_folder_made_for_mail_takes_it() {
+    let mut app = loaded_demo_app();
+    assert!(is_listed(&app, "demo-3"));
+    let _ = app.update(Message::NewFolder(NewFolderFor::Row("demo-3".into())));
+    assert_eq!(app.new_folder().map(NewFolder::moving), Some(1));
+
+    create_folder_named(&mut app, "Taxes");
+
+    let made = app
+        .folders()
+        .iter()
+        .find(|place| place.name() == "Taxes")
+        .cloned()
+        .expect("the folder is made");
+    assert!(!is_listed(&app, "demo-3"), "the row left the Inbox");
+    let moved = demo_service(&app)
+        .list_conversations(&made, 0, demo::PAGE_SIZE, NOW)
+        .unwrap();
+    assert_eq!(
+        moved
+            .conversations
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["demo-3"]
+    );
+
+    // With no row to act on, no folder is asked for.
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::RowsActedOn));
+    assert_eq!(app.new_folder(), None);
+}
+
+#[test]
+fn what_proton_answers_about_a_new_folder_reaches_only_its_session() {
+    let mut app = authenticated_app();
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let _ = app.update(Message::NewFolderName("Taxes".into()));
+
+    // A failure keeps the name, with the reason, for another try.
+    let lost = FolderError::Mailbox(MailboxError::Connection);
+    let _ = app.update(Message::FolderCreated(epoch, Err(lost.clone())));
+    let failed = app.new_folder().expect("the name stays");
+    assert_eq!((failed.name.as_str(), failed.creating), ("Taxes", false));
+    assert_eq!(failed.error, Some(lost));
+
+    // An answer for a session since closed makes nothing here.
+    let folder = Folder::custom("f1", "Taxes");
+    let _ = app.update(Message::FolderCreated(epoch + 1, Ok(folder.clone())));
+    assert!(app.folders().is_empty());
+
+    let _ = app.update(Message::FolderCreated(epoch, Ok(folder.clone())));
+    assert_eq!(app.folders(), [folder]);
+    assert_eq!(app.new_folder(), None);
+
+    // A session Proton no longer takes ends, as for anything else.
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let expired = FolderError::Mailbox(MailboxError::SessionExpired);
+    let _ = app.update(Message::FolderCreated(epoch, Err(expired)));
+    assert!(!app.auth_state().is_authenticated());
+    assert_eq!(app.new_folder(), None);
+}

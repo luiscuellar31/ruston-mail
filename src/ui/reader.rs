@@ -12,7 +12,7 @@ use super::widgets::{self, detail};
 use super::{UiState, theme};
 use crate::app::{
     AnswerKind, ConversationReader, Deletion, InlineImage, Mailbox, Message, MessagePictures,
-    PendingLink, ReaderState,
+    NewFolderFor, PendingLink, ReaderState,
 };
 use crate::downloads::SaveError;
 use crate::mail::{
@@ -610,11 +610,13 @@ fn land_on(ui: &egui::Ui, top: f32) {
 }
 
 fn conversation_heading(ui: &mut egui::Ui, subject: Option<&str>, count: usize) {
+    let size = theme::text_size(ui, SUBJECT_SIZE);
+    ui.add_space(widgets::title_inset(ui, size));
     selectable_label(
         ui,
         egui::Label::new(
             egui::RichText::new(subject.unwrap_or("(No subject)"))
-                .size(theme::text_size(ui, SUBJECT_SIZE))
+                .size(size)
                 .strong(),
         )
         .wrap(),
@@ -800,16 +802,13 @@ fn action_buttons<'a>(
             does: Does::Apply(MailAction::MoveTo(button.destination)),
         })
         .collect();
-    let destinations = move_destinations(location, view, places);
-    if !destinations.is_empty() {
-        buttons.push(ActionButton {
-            icon: theme::Icon::MoveTo,
-            label: "Move to…".to_owned(),
-            selected: None,
-            danger: false,
-            does: Does::MoveTo(destinations),
-        });
-    }
+    buttons.push(ActionButton {
+        icon: theme::Icon::MoveTo,
+        label: "Move to…".to_owned(),
+        selected: None,
+        danger: false,
+        does: Does::MoveTo(move_destinations(location, view, places)),
+    });
     if !labels.is_empty() {
         // Filled, like the star, while the rows carry any.
         let applied = labels.iter().filter(|&&(_, carried)| carried).count();
@@ -869,8 +868,13 @@ fn actions_group(
             }
             Does::MoveTo(destinations) => {
                 widgets::menu_below(ui, &response, |ui| {
-                    if let Some(action) = destination_list(ui, &destinations) {
-                        messages.push(Message::ApplyAction(action));
+                    if let Some(destination) = destination_list(ui, &destinations) {
+                        messages.push(match destination {
+                            Destination::Place(folder) => {
+                                Message::ApplyAction(MailAction::MoveTo(folder))
+                            }
+                            Destination::NewFolder => Message::NewFolder(NewFolderFor::RowsActedOn),
+                        });
                         ui.close();
                     }
                 });
@@ -991,7 +995,7 @@ pub(super) fn conversation_menu(
         mailbox.location_of(&row.id),
         places,
         flags(row.unread, row.starred),
-        act,
+        NewFolderFor::Row(row.id.clone()),
         messages,
     );
     let labels = labels_carried(places, &row.labels);
@@ -1022,22 +1026,27 @@ pub(super) fn selection_menu(
         mailbox.selection_location(),
         places,
         group_flags(&mailbox.selected_rows()),
-        Message::ApplyAction,
+        NewFolderFor::RowsActedOn,
         messages,
     );
 }
 
 /// A list menu of the moves out of `location`, Move to among them, and of
-/// `flags`, each asking for the message `act` makes of its action.
+/// `flags`, each acting on `rows`: one row of the list, or those the reader's
+/// toolbar acts on.
 fn action_menu(
     ui: &mut egui::Ui,
     mailbox: &Mailbox,
     location: Option<&Folder>,
     places: &[Folder],
     flags: [FlagButton; 2],
-    act: impl Fn(MailAction) -> Message,
+    rows: NewFolderFor,
     messages: &mut Vec<Message>,
 ) {
+    let act = |action| match &rows {
+        NewFolderFor::Row(row) => Message::ApplyRowAction(row.clone(), action),
+        NewFolderFor::RowsActedOn | NewFolderFor::Itself => Message::ApplyAction(action),
+    };
     ui.set_min_width(200.0);
     // An action asked for while the rows on screen take none would not start.
     let enabled = mailbox.takes_actions();
@@ -1061,14 +1070,15 @@ fn action_menu(
         item(ui, messages, icon, label, MailAction::MoveTo(destination));
     }
     let destinations = move_destinations(location, mailbox.folder(), places);
-    if !destinations.is_empty() {
-        icon_submenu(ui, enabled, theme::Icon::Folder, "Move to…", |ui| {
-            if let Some(action) = destination_list(ui, &destinations) {
-                messages.push(act(action));
-                ui.close();
-            }
-        });
-    }
+    icon_submenu(ui, enabled, theme::Icon::Folder, "Move to…", |ui| {
+        if let Some(destination) = destination_list(ui, &destinations) {
+            messages.push(match destination {
+                Destination::Place(folder) => act(MailAction::MoveTo(folder)),
+                Destination::NewFolder => Message::NewFolder(rows.clone()),
+            });
+            ui.close();
+        }
+    });
     if mailbox.deletes_for_good() {
         let trash = theme::Icon::Trash;
         item(
@@ -1137,22 +1147,36 @@ pub(super) fn move_targets(
         .collect()
 }
 
-/// The places of a Move to menu, each with the icon the sidebar gives it:
-/// the move to the one clicked, if any.
-fn destination_list(ui: &mut egui::Ui, destinations: &[&Folder]) -> Option<MailAction> {
+/// Where a Move to menu was asked to take mail.
+enum Destination {
+    /// A place there is.
+    Place(Folder),
+    /// A folder to make first.
+    NewFolder,
+}
+
+/// The places of a Move to menu, each with the icon the sidebar gives it,
+/// then a folder to make, which stays in view however many they are: the
+/// one clicked, if any.
+fn destination_list(ui: &mut egui::Ui, destinations: &[&Folder]) -> Option<Destination> {
     ui.set_min_width(MENU_MIN_WIDTH);
-    egui::ScrollArea::vertical()
-        .max_height(MENU_MAX_HEIGHT)
-        .show(ui, |ui| {
-            let mut chosen = None;
-            for destination in destinations {
-                if icon_item(ui, folder_icon(destination), destination.name()).clicked() {
-                    chosen = Some(MailAction::MoveTo((*destination).clone()));
+    let mut chosen = None;
+    if !destinations.is_empty() {
+        egui::ScrollArea::vertical()
+            .max_height(MENU_MAX_HEIGHT)
+            .show(ui, |ui| {
+                for destination in destinations {
+                    if icon_item(ui, folder_icon(destination), destination.name()).clicked() {
+                        chosen = Some(Destination::Place((*destination).clone()));
+                    }
                 }
-            }
-            chosen
-        })
-        .inner
+            });
+        ui.separator();
+    }
+    if icon_item(ui, theme::Icon::Plus, "New folder…").clicked() {
+        chosen = Some(Destination::NewFolder);
+    }
+    chosen
 }
 
 /// A menu entry led by its icon.
@@ -1665,11 +1689,10 @@ fn paint_message_chevron(
     expanded: bool,
     response: Option<&egui::Response>,
 ) {
-    // On the sender's line, wherever text puts it.
-    let icon_center = egui::pos2(
-        rect.left() + 8.0,
-        rect.top() + 11.0 * theme::text_scale(ui.ctx()),
-    );
+    // In the middle of the sender's line, however tall text makes it.
+    let sender = FontId::proportional(theme::ROW_TEXT_SIZE * theme::text_scale(ui.ctx()));
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&sender));
+    let icon_center = egui::pos2(rect.left() + 8.0, rect.top() + line / 2.0);
     let points = chevron_points(icon_center, expanded);
     let color = if response.is_some_and(egui::Response::hovered) {
         ui.visuals().strong_text_color()

@@ -77,6 +77,31 @@ pub fn icon_button_size(ui: &egui::Ui) -> egui::Vec2 {
     egui::vec2(ICON_BUTTON_MIN_SIZE.x, ICON_BUTTON_MIN_SIZE.y.max(words))
 }
 
+/// The room to leave above a pane's title drawn at `size`, which puts it on the
+/// line of the titles that have an icon button beside them: those are
+/// centered on that button, which is taller than they are at small text.
+pub fn title_inset(ui: &egui::Ui, size: f32) -> f32 {
+    let line = ui
+        .fonts_mut(|fonts| {
+            fonts.layout_no_wrap(
+                "M".into(),
+                egui::FontId::proportional(size),
+                Color32::PLACEHOLDER,
+            )
+        })
+        .size()
+        .y;
+    ((icon_button_size(ui).y - line) / 2.0).max(0.0)
+}
+
+/// How wide an [`IconButton`] is drawn: its icon between a button's padding,
+/// which is more than the least width [`icon_button_size`] gives.
+pub fn icon_button_width(ui: &egui::Ui) -> f32 {
+    icon_button_size(ui)
+        .x
+        .max(ICON_SIZE + 2.0 * ui.spacing().button_padding.x)
+}
+
 /// One button of a group [`segmented`] joins: an icon, named on hover and
 /// to screen readers as an [`IconButton`] is.
 pub struct Segment<'a> {
@@ -350,6 +375,15 @@ pub fn field_frame(ui: &egui::Ui) -> egui::Frame {
         .inner_margin(FIELD_MARGIN)
 }
 
+/// How far inside a [`text_field`] its words start: its margin and its border.
+/// A control stacked with fields takes this as its padding to stand as tall.
+pub fn field_padding() -> egui::Vec2 {
+    egui::vec2(
+        f32::from(FIELD_MARGIN.left) + 1.0,
+        f32::from(FIELD_MARGIN.top) + 1.0,
+    )
+}
+
 /// A compact button that remains easy to click.
 pub fn compact_button<'a>(ui: &egui::Ui, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
     egui::Button::new(atoms)
@@ -466,29 +500,47 @@ pub fn confirmation_with<T: Clone>(
     dismissed: T,
 ) -> Option<T> {
     let mut decision = None;
+    let closed = dialog(context, id, question, |ui| {
+        detail(ui);
+        ui.horizontal_wrapped(|ui| {
+            for (label, emphasis, choice) in choices {
+                if ui.add(dialog_button(label, *emphasis)).clicked() {
+                    decision = Some(choice.clone());
+                }
+            }
+        });
+    });
+    if decision.is_none() && closed {
+        decision = Some(dismissed);
+    }
+    decision
+}
+
+/// A dialog over the window, under `heading`. Returns whether Escape or a
+/// click outside asked to close it.
+pub fn dialog(
+    context: &egui::Context,
+    id: &str,
+    heading: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let width = (context.content_rect().width() - 48.0).clamp(0.0, 440.0);
     let frame = egui::Frame::popup(&context.style_of(context.theme())).inner_margin(20);
-    let modal = egui::Modal::new(Id::unique(id))
+    egui::Modal::new(Id::unique(id))
         .frame(frame)
         .show(context, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-            ui.heading(egui::RichText::new(question).strong());
-            detail(ui);
-            ui.horizontal_wrapped(|ui| {
-                for (label, emphasis, choice) in choices {
-                    let button =
-                        egui::Button::new(*label).min_size(egui::vec2(0.0, DIALOG_BUTTON_HEIGHT));
-                    if ui.add(emphasized(button, *emphasis)).clicked() {
-                        decision = Some(choice.clone());
-                    }
-                }
-            });
-        });
-    if decision.is_none() && modal.should_close() {
-        decision = Some(dismissed);
-    }
-    decision
+            ui.heading(egui::RichText::new(heading).strong());
+            content(ui);
+        })
+        .should_close()
+}
+
+/// A choice at the foot of a [`dialog`].
+pub fn dialog_button(label: &str, emphasis: Emphasis) -> impl Widget + '_ {
+    let button = egui::Button::new(label).min_size(egui::vec2(0.0, DIALOG_BUTTON_HEIGHT));
+    emphasized(button, emphasis)
 }
 
 /// A line of small, muted text beside what it tells about: a count, a size,

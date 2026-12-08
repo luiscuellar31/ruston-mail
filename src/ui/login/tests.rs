@@ -557,7 +557,7 @@ fn a_busy_password_toggle_is_announced_as_unavailable() {
     context.enable_accesskit();
     for busy in [false, true] {
         let output = context.run_ui(egui::RawInput::default(), |ui| {
-            password_toggle(ui, &mut false, busy);
+            password_toggle(ui, &mut false, busy, theme::ICON_BUTTON_MIN_SIZE.y);
         });
         let unavailable = output
             .platform_output
@@ -584,7 +584,8 @@ fn login_controls_switch_theme_and_reveal_password_only_when_enabled() {
         context
             .run_ui(input, |ui| {
                 rects.0 = theme_toggle(ui, Appearance::Dark, messages).rect;
-                rects.1 = password_toggle(ui, show_password, busy).rect;
+                rects.1 =
+                    password_toggle(ui, show_password, busy, theme::ICON_BUTTON_MIN_SIZE.y).rect;
             })
             .drop_without_applying_deltas();
         rects
@@ -894,4 +895,91 @@ fn password_visibility_survives_measurement() {
         })
         .drop_without_applying_deltas();
     assert!(show_password);
+}
+
+/// What a screen reader is told of the sign-in screen in a window of the
+/// default size, with text at `scale`: each widget's role, name and place.
+fn announced(app: &mut App, scale: f32) -> Vec<(egui::Role, String, egui::Rect)> {
+    let context = egui::Context::default();
+    theme::install(&context);
+    theme::set_text_scale(&context, scale);
+    context.enable_accesskit();
+    let mut show_password = false;
+    let mut frame = || {
+        context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 700.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                show(ui, app, &mut show_password, &mut Vec::new());
+            },
+        )
+    };
+    // The group is placed by what it measured the frame before.
+    frame().drop_without_applying_deltas();
+    let output = frame();
+    let nodes = output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| &update.nodes)
+        .filter_map(|(_, node)| {
+            let bounds = node.bounds()?;
+            Some((
+                node.role(),
+                node.label().or(node.value()).unwrap_or_default().to_owned(),
+                egui::Rect::from_min_max(
+                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                ),
+            ))
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    nodes
+}
+
+#[test]
+fn the_password_row_ends_where_the_other_fields_do() {
+    for scale in [1.0, 1.5] {
+        let nodes = announced(&mut App::signed_out(), scale);
+        let place = |role: egui::Role, name: &str| {
+            nodes
+                .iter()
+                .find(|(found, label, _)| *found == role && label == name)
+                .map(|(_, _, rect)| *rect)
+                .unwrap_or_else(|| panic!("at {scale}: no {role:?} named {name:?}"))
+        };
+        let username = place(egui::Role::TextInput, "");
+        let password = place(egui::Role::PasswordInput, "");
+        let toggle = place(egui::Role::Button, "Show password");
+        let submit = place(egui::Role::Button, "Sign in");
+        assert_eq!(toggle.right(), username.right(), "at {scale}");
+        assert_eq!(submit.right(), username.right(), "at {scale}");
+        // The button stands as tall as the field it ends.
+        assert_eq!(toggle.y_range(), password.y_range(), "at {scale}");
+    }
+}
+
+#[test]
+fn a_notice_of_two_lines_fits_the_default_window_without_scrolling() {
+    // The longest notice a sign-in gives is the one a demo window shows.
+    let (mut app, _) = App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::Logout);
+    let nodes = announced(&mut app, 1.0);
+    let notice = nodes
+        .iter()
+        .find(|(_, label, _)| label.starts_with("This window was started as a demo"))
+        .expect("the demo says it cannot sign in");
+    assert!(notice.2.height() > 20.0, "the notice no longer wraps");
+    assert!(
+        !nodes
+            .iter()
+            .any(|(role, _, _)| *role == egui::Role::ScrollBar),
+        "the sign-in screen scrolls in its default window"
+    );
 }

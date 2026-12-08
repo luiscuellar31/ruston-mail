@@ -62,8 +62,9 @@ rough edges.
 
 ## Limitations
 
-The desktop app can't save drafts or sign in with a security key yet, and it
-can't create, rename, or delete folders and labels. The
+The desktop app can't save drafts or sign in with a security key yet. It
+creates folders, but can't rename or delete them, or create, rename, or delete
+labels. The
 [user guide](docs/USAGE.md) has the details, and the [roadmap](#roadmap) says
 what comes first.
 
@@ -194,7 +195,7 @@ covers PowerShell, Linux launchers, Windows builds, packaging, and releases.
 ## Roadmap
 
 - Save drafts in the desktop app.
-- Create, rename, and delete folders and labels.
+- Rename and delete folders, and create, rename, and delete labels.
 - Sign in with a security key.
 
 ## Contributing

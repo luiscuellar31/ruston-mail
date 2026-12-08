@@ -205,6 +205,39 @@ fn api_error(http_status: u16) -> Error {
 }
 
 #[test]
+fn a_folder_proton_refuses_is_told_in_its_words_and_other_failures_in_ours() {
+    let refused = |http_status, code| {
+        folder_error(Error::Api(ApiError {
+            http_status,
+            code,
+            message: "A label or folder with this name already exists".into(),
+            raw_body: String::new(),
+        }))
+    };
+    for status in [409, 403] {
+        assert_eq!(
+            refused(status, 2500),
+            FolderError::Refused("A label or folder with this name already exists".into())
+        );
+    }
+    // Without a code the words are not Proton's, and a session it refuses
+    // or a busy server is no word on the folder.
+    assert_eq!(refused(422, 0), FolderError::Mailbox(MailboxError::Service));
+    assert_eq!(
+        refused(401, 401),
+        FolderError::Mailbox(MailboxError::SessionExpired)
+    );
+    assert_eq!(
+        refused(503, 2500),
+        FolderError::Mailbox(MailboxError::Service)
+    );
+    assert_eq!(
+        folder_error(Error::Other("unexpected".into())),
+        FolderError::Mailbox(MailboxError::Unavailable)
+    );
+}
+
+#[test]
 fn decrypted_messages_map_to_reader_models() {
     let meta = MessageMetadata {
         id: "message".into(),

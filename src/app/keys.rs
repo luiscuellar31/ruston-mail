@@ -169,7 +169,8 @@ impl App {
         let shortcut_blocked = (self.showing_settings
             && !matches!(shortcut, Shortcut::ToggleSettings | Shortcut::ToggleSidebar))
             || self.session.pending_link.is_some()
-            || self.session.pending_deletion.is_some();
+            || self.session.pending_deletion.is_some()
+            || self.session.new_folder.is_some();
         if shortcut_blocked && shortcut != Shortcut::Dismiss {
             return Effects::none();
         }
@@ -336,6 +337,11 @@ impl App {
         if self.session.pending_link.take().is_some()
             || self.session.pending_deletion.take().is_some()
         {
+            return Effects::none();
+        }
+        // So is the name of a folder to make.
+        if self.session.new_folder.is_some() {
+            self.cancel_new_folder();
             return Effects::none();
         }
         // Leave settings before touching a message still open behind it.

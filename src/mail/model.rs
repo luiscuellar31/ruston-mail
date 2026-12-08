@@ -460,6 +460,24 @@ pub enum MailboxError {
     AttachmentVerificationFailed,
 }
 
+/// Why a folder was not made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderError {
+    /// Proton refused it and says why: a name already taken, or as many
+    /// folders as the plan allows.
+    Refused(String),
+    Mailbox(MailboxError),
+}
+
+impl FolderError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Refused(why) => why,
+            Self::Mailbox(error) => error.new_folder_message(),
+        }
+    }
+}
+
 /// A session Proton no longer accepts, whatever was being done.
 pub(crate) const SESSION_EXPIRED: &str = "Your Proton session has expired. Sign in again.";
 
@@ -489,6 +507,17 @@ impl MailboxError {
             Self::SessionUnavailable => SESSION_UNAVAILABLE,
             Self::Service => "Proton Mail could not load this conversation. Try again later.",
             Self::Unavailable => "Ruston Mail could not load this conversation. Try again.",
+            Self::AttachmentVerificationFailed => ATTACHMENT_UNVERIFIED,
+        }
+    }
+
+    pub fn new_folder_message(self) -> &'static str {
+        match self {
+            Self::Connection => "Ruston Mail could not connect to create this folder.",
+            Self::SessionExpired => SESSION_EXPIRED,
+            Self::SessionUnavailable => SESSION_UNAVAILABLE,
+            Self::Service => "Proton Mail could not create this folder. Try again later.",
+            Self::Unavailable => "Ruston Mail could not create this folder. Try again.",
             Self::AttachmentVerificationFailed => ATTACHMENT_UNVERIFIED,
         }
     }

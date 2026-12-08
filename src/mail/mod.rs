@@ -15,9 +15,9 @@ pub(crate) const INSPECTION_CONCURRENCY: usize = 4;
 pub use auth::{AuthError, LoginRequest};
 pub use model::{
     BlockKind, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
-    IncomingMail, ListFilter, ListOrder, MailAction, MailAddress, MailAttachment, MailFolder,
-    MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, RichBlock,
-    RichBody, RichSpan, SummaryKind, UNREADABLE_NOTICE,
+    FolderError, IncomingMail, ListFilter, ListOrder, MailAction, MailAddress, MailAttachment,
+    MailFolder, MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook,
+    RichBlock, RichBody, RichSpan, SummaryKind, UNREADABLE_NOTICE,
 };
 pub use outgoing::{
     BodyFormat, Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError,
@@ -178,7 +178,16 @@ impl MailBackend {
     pub async fn list_folders(&self) -> Result<OwnPlaces, MailboxError> {
         match self {
             Self::Proton(service) => service.list_folders().await,
-            Self::Demo(_) => Ok(demo::own_places()),
+            Self::Demo(service) => Ok(service.own_places()),
+        }
+    }
+
+    /// Makes a folder named `name` at the top of the account's own. The
+    /// demo's lasts until the demo closes.
+    pub async fn create_folder(&self, name: &str) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.create_folder(name).await,
+            Self::Demo(service) => service.create_folder(name),
         }
     }
 
