@@ -532,7 +532,7 @@ fn sidebar_content(
     place: SidebarPlace,
     messages: &mut Vec<Message>,
 ) {
-    let fold = widgets::icon_button_size(ui);
+    let fold = widgets::icon_button_width(ui);
     let title = ui
         .scope(|ui| {
             if place != SidebarPlace::Column {
@@ -542,7 +542,7 @@ fn sidebar_content(
             // sidebar its room at the right, in a row as tall as that button:
             // centered on a shorter title, its top would stick out above the
             // sidebar's scroll area, which cuts it off.
-            ui.set_max_width(ui.available_width() - fold.x - ui.spacing().item_spacing.x);
+            ui.set_max_width(ui.available_width() - fold - ui.spacing().item_spacing.x);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), title_row_height(ui)),
                 Layout::left_to_right(Align::Center),
@@ -551,23 +551,10 @@ fn sidebar_content(
             .inner
         })
         .inner;
-    if place == SidebarPlace::Column {
-        let button = egui::Rect::from_center_size(
-            egui::pos2(ui.max_rect().right() - fold.x / 2.0, title.rect.center().y),
-            fold,
-        );
-        // Placed by hand, in a child that takes no room from the sidebar: a
-        // button counted in its width would widen it on every frame.
-        if ui
-            .new_child(egui::UiBuilder::new().max_rect(button))
-            .add(widgets::IconButton::new(
-                theme::Icon::Sidebar,
-                "Hide sidebar",
-            ))
-            .clicked()
-        {
-            messages.push(Message::FoldSidebar(true));
-        }
+    if place == SidebarPlace::Column
+        && row_end_button(ui, title.rect, theme::Icon::Sidebar, "Hide sidebar").clicked()
+    {
+        messages.push(Message::FoldSidebar(true));
     }
     ui.add_space(12.0);
 
@@ -619,6 +606,29 @@ fn sidebar_content(
             }
         }
     }
+}
+
+/// An icon button at the end of `row` of the sidebar, in its middle: the one
+/// that folds the sidebar, beside its title. It ends where the places do, so
+/// its icon ends where their unread counts do. Placed by hand, in a child
+/// that takes no room from the sidebar: a button counted in its width would
+/// widen it on every frame.
+fn row_end_button(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    icon: theme::Icon,
+    label: &str,
+) -> egui::Response {
+    let size = egui::vec2(
+        widgets::icon_button_width(ui),
+        widgets::icon_button_size(ui).y,
+    );
+    let place = egui::Rect::from_center_size(
+        egui::pos2(ui.max_rect().right() - size.x / 2.0, row.center().y),
+        size,
+    );
+    ui.new_child(egui::UiBuilder::new().max_rect(place))
+        .add(widgets::IconButton::new(icon, label))
 }
 
 fn sidebar_account(ui: &mut egui::Ui, app: &App, messages: &mut Vec<Message>) {

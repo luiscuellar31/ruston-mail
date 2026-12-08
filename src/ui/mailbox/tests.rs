@@ -872,20 +872,25 @@ fn the_button_that_folds_the_sidebar_is_drawn_whole() {
         };
         frame().drop_without_applying_deltas();
         let output = frame();
-        let button = output
-            .platform_output
-            .accesskit_update
-            .iter()
-            .flat_map(|update| &update.nodes)
-            .find(|(_, node)| node.label() == Some("Hide sidebar"))
-            .and_then(|(_, node)| node.bounds())
-            .map(|bounds| {
-                egui::Rect::from_min_max(
-                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
-                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
-                )
-            })
-            .expect("the sidebar offers to fold");
+        let named = |name: &str| {
+            output
+                .platform_output
+                .accesskit_update
+                .iter()
+                .flat_map(|update| &update.nodes)
+                .find(|(_, node)| node.label() == Some(name))
+                .and_then(|(_, node)| node.bounds())
+                .map(|bounds| {
+                    egui::Rect::from_min_max(
+                        egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                        egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                    )
+                })
+        };
+        let button = named("Hide sidebar").expect("the sidebar offers to fold");
+        // It ends where the places under it do.
+        let place = named("Drafts").expect("the sidebar lists its places");
+        assert_eq!(button.right(), place.right(), "at {scale}");
         // Its frame and its icon, each whole inside what it is clipped to.
         let drawn: Vec<_> = output
             .shapes

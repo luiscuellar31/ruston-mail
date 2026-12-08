@@ -77,6 +77,14 @@ pub fn icon_button_size(ui: &egui::Ui) -> egui::Vec2 {
     egui::vec2(ICON_BUTTON_MIN_SIZE.x, ICON_BUTTON_MIN_SIZE.y.max(words))
 }
 
+/// How wide an [`IconButton`] is drawn: its icon between a button's padding,
+/// which is more than the least width [`icon_button_size`] gives.
+pub fn icon_button_width(ui: &egui::Ui) -> f32 {
+    icon_button_size(ui)
+        .x
+        .max(ICON_SIZE + 2.0 * ui.spacing().button_padding.x)
+}
+
 /// One button of a group [`segmented`] joins: an icon, named on hover and
 /// to screen readers as an [`IconButton`] is.
 pub struct Segment<'a> {

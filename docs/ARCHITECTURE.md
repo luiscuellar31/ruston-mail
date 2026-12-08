@@ -656,7 +656,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   down. One column ignores
   the fold. The button that folds it is placed by hand in a child `Ui`, which
   takes no room the panel would grow to fit, beside a title row as tall as the
-  button, whose top a shorter row would leave for the scroll area to cut off. The View menu's Control-Command-S
+  button, whose top a shorter row would leave for the scroll area to cut off;
+  it ends where the places under it do (`row_end_button`). The View menu's Control-Command-S
   folds it on macOS, and `F9` elsewhere, read by `key_presses` as a mailbox
   shortcut that Settings, shown beside the sidebar, lets through.
   The Proton adapter
