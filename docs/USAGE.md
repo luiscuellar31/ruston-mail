@@ -1092,6 +1092,16 @@ case, or by its ID. A name two folders share is refused; give its path. Reading
 the local cache with `messages list --cached` works offline, so it takes only
 system folders and IDs.
 
+`local-labels` works on the labels kept on this device alone, the ones the
+desktop app lists under **On this device**: `list`, `create --name NAME`,
+`update LABEL` with `--name` or `--color`, `delete LABEL…`, `add LABEL ID…`
+and `rm LABEL ID…` to give a label to conversations or take it off, and
+`show LABEL` to list the conversations that carry it. A label is named by its
+name, ignoring case, or by its ID, and a conversation by its ID, as
+`conversations list` prints it. The labels are the signed-in account's, so
+the profile must be signed in. Proton is told nothing of them: only `show`
+asks it for anything, the conversations by their IDs.
+
 Output can be piped into tools that stop reading early, such as `head`: the
 CLI then ends quietly with exit status 0. A script can tell a refused or
 missing session, exit status 6, which signing in again fixes, from a mistake in

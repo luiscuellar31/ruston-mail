@@ -146,4 +146,25 @@ mod tests {
     async fn demo_dispatch_whoami() {
         assert!(run_demo(&["whoami"]).await.is_ok());
     }
+
+    #[tokio::test]
+    async fn the_demo_answers_for_a_label_of_this_device_without_any_file() {
+        for args in [
+            &["local-labels", "list"][..],
+            &["local-labels", "create", "--name", "Bills"],
+            &["local-labels", "update", "follow up", "--name", "Later"],
+            &["local-labels", "add", "local-demo", "conversation-1"],
+            &["local-labels", "rm", "Follow up", "conversation-1"],
+            &["local-labels", "show", "Follow up", "--unread"],
+            &["local-labels", "delete", "Follow up"],
+        ] {
+            assert!(run_demo(args).await.is_ok(), "{args:?}");
+        }
+        let taken = run_demo(&["local-labels", "create", "--name", "follow UP"]).await;
+        assert_eq!(
+            taken.unwrap_err().to_string(),
+            ruston_core::local_labels::NAME_TAKEN
+        );
+        assert!(run_demo(&["local-labels", "show", "Bills"]).await.is_err());
+    }
 }

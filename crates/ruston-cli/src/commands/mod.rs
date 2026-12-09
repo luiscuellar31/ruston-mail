@@ -9,6 +9,7 @@ pub mod drafts;
 pub mod export;
 pub mod filters;
 pub mod labels;
+pub mod local_labels;
 pub mod messages;
 pub mod prompt;
 pub mod search;
@@ -33,6 +34,7 @@ pub async fn run(ctx: &Ctx, command: Command) -> Result<()> {
         Command::Drafts { cmd } => drafts::run(ctx, cmd).await,
         Command::Filters { cmd } => filters::run(ctx, cmd).await,
         Command::Labels { cmd } => labels::run(ctx, cmd).await,
+        Command::LocalLabels { cmd } => local_labels::run(ctx, cmd).await,
         Command::Contacts { cmd } => contacts::run(ctx, cmd).await,
         Command::Addresses { cmd } => contacts::addresses(ctx, cmd).await,
         Command::Settings { cmd } => contacts::settings(ctx, cmd).await,

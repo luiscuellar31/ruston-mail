@@ -8,7 +8,7 @@ use super::{
 };
 use crate::cli::{
     AddressesCmd, AttachmentsCmd, ContactsCmd, ConversationsCmd, Ctx, DraftsCmd, FiltersCmd,
-    LabelAction, LabelsCmd, MessagesCmd, SettingsCmd,
+    LabelAction, LabelsCmd, LocalLabelsCmd, MessagesCmd, SettingsCmd,
 };
 use crate::commands::contacts::{ATTACH_PUBLIC_KEY, SIGN};
 use crate::mailbox::{someone_matches, within};
@@ -554,6 +554,42 @@ pub(super) fn settings(ctx: &Ctx, cmd: SettingsCmd) -> Result<()> {
 /// `counts`, of the demo's mail.
 pub(super) fn counts(ctx: &Ctx, conversations: bool) -> Result<()> {
     render::counts(ctx.output, &demo_counts(conversations));
+    Ok(())
+}
+
+/// `local-labels`, on one label the demo starts each command with, which
+/// its first conversation carries: nothing is kept from one command to the
+/// next, and no file is read or written.
+pub(super) fn local_labels(
+    ctx: &Ctx,
+    cmd: LocalLabelsCmd,
+    conversations: Vec<Conversation>,
+) -> Result<()> {
+    use crate::commands::local_labels::{change, named};
+    use ruston_core::local_labels::{Change, LocalLabels};
+
+    let mut labels = LocalLabels::default();
+    let id = "local-demo".to_owned();
+    let _ = labels.apply(&Change::Make {
+        id: id.clone(),
+        name: "Follow up".into(),
+        color: [0x1d, 0xa5, 0x83],
+    });
+    let _ = labels.apply(&Change::Set {
+        id,
+        conversations: conversations.iter().take(1).map(|c| c.id.clone()).collect(),
+        on: true,
+    });
+    if let LocalLabelsCmd::Show { label, unread } = &cmd {
+        let carried = &named(&labels, label)?.conversations;
+        let found: Vec<Conversation> = conversations
+            .into_iter()
+            .filter(|c| carried.contains(&c.id) && (!unread || c.has_unread()))
+            .collect();
+        render::conversations_list(ctx.output, found.len() as u32, &found);
+        return Ok(());
+    }
+    change(&mut labels, cmd)?.report(ctx.output);
     Ok(())
 }
 

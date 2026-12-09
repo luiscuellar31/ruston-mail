@@ -707,6 +707,7 @@ pub async fn dispatch(ctx: &Ctx, cmd: Command) -> Result<()> {
         Command::Settings { cmd } => commands::settings(ctx, cmd),
         Command::Counts { conversations } => commands::counts(ctx, conversations),
         Command::Labels { cmd } => commands::labels(ctx, cmd),
+        Command::LocalLabels { cmd } => commands::local_labels(ctx, cmd, mailbox.conversations),
         Command::Export { folder, out, max } => {
             commands::export(ctx, folder, out, max, &mailbox.messages)
         }
