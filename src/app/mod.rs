@@ -5,6 +5,7 @@ mod auto_delete;
 mod compose;
 mod deletion;
 mod effect;
+mod folders;
 mod inspection;
 mod keys;
 mod layout;
@@ -36,9 +37,9 @@ const RESIZE_STEP: f32 = 8.0;
 
 use crate::mail::{
     AuthError, BodyFormat, ConversationDetail, ConversationPage, ConversationSummary, Folder,
-    IncomingMail, ListFilter, ListOrder, MailAction, MailBackend, MailboxCounts, MailboxError,
-    OwnPlaces, PlaceLook, ProtectionCheck, ProtonMailService, ResumeOutcome, SendError,
-    SignInOutcome, SignInPrompt, SummaryKind, demo::DemoMailbox,
+    FolderError, IncomingMail, ListFilter, ListOrder, MailAction, MailBackend, MailboxCounts,
+    MailboxError, OwnPlaces, PlaceLook, ProtectionCheck, ProtonMailService, ResumeOutcome,
+    SendError, SignInOutcome, SignInPrompt, SummaryKind, demo::DemoMailbox,
 };
 
 use attachments::AttachmentSave;
@@ -49,6 +50,7 @@ use compose::ParkedDraft;
 pub use compose::{AnswerKind, Answering, Compose, ComposeField, ComposeId, Sending};
 pub use deletion::{Deletion, Emptying};
 pub use effect::{Effect, Effects, UiEffect};
+pub use folders::{NewFolderFor, PlaceDialog, PlaceTask};
 pub use keys::{Key, KeyPress};
 pub use layout::{
     MIN_PANEL_WIDTH, MIN_READER_WIDTH, compact as compact_layout, ratios as panel_ratios,
@@ -209,6 +211,28 @@ pub enum Message {
     /// The folders the account made, fetched when the mailbox opens and, if
     /// that fails, again with the next refresh.
     FoldersLoaded(SessionEpoch, Result<OwnPlaces, MailboxError>),
+    /// Asks for the name of a folder to make, for the mail that goes into it
+    /// or for none.
+    NewFolder(NewFolderFor),
+    /// Asks for the name of a folder to make inside this one.
+    NewFolderInside(Folder),
+    /// Asks for the name and the color of a label to make.
+    NewLabel,
+    /// Asks for another name for a folder or a label of the account's own,
+    /// and another color for a label.
+    EditPlace(Folder),
+    /// Asks whether to delete a folder or a label of the account's own.
+    DeletePlace(Folder),
+    /// The name in the dialog of a folder or a label, as it is typed.
+    PlaceName(String),
+    /// The color chosen there for a label.
+    PlaceColor([u8; 3]),
+    /// Asks Proton for what that dialog says.
+    ConfirmPlace,
+    CancelPlace,
+    /// The folder or the label as Proton left it, the one deleted for a
+    /// deletion, or why nothing changed.
+    PlaceDone(SessionEpoch, Result<Folder, FolderError>),
     /// Proton's answer to one request: the actions sent in it, in order.
     ActionFinished(Vec<ActionRequest>, Result<(), MailboxError>),
     MarkReadFinished(ActionRequest, Result<(), MailboxError>),
@@ -416,6 +440,8 @@ struct SessionState {
     place_looks: HashMap<String, PlaceLook>,
     /// The folder list failed to load, so the next refresh asks again.
     refetch_folders: bool,
+    /// A folder or a label being made, named, recolored or deleted.
+    place_dialog: Option<PlaceDialog>,
     /// The page a refresh the app started on its own asked for. The list
     /// does not show such a refresh unless someone asks for one meanwhile.
     automatic_refresh: Option<RequestId>,
@@ -960,6 +986,18 @@ impl App {
                 self.end_session_if_expired(error);
             }
             Message::FoldersLoaded(epoch, result) => return self.finish_folders(epoch, result),
+            Message::NewFolder(made_for) => self.name_new_folder(made_for),
+            Message::NewFolderInside(folder) => self.name_new_folder_inside(folder),
+            Message::NewLabel => self.name_new_label(),
+            Message::EditPlace(place) => self.edit_place(place),
+            Message::DeletePlace(place) => self.ask_to_delete_place(place),
+            Message::PlaceName(name) => self.name_place(name),
+            Message::PlaceColor(color) => self.color_place(color),
+            Message::ConfirmPlace => return self.confirm_place(),
+            Message::CancelPlace => self.cancel_place(),
+            Message::PlaceDone(epoch, result) => {
+                return self.finish_place(epoch, result);
+            }
             Message::CountsLoaded(request, result) => {
                 let error = self
                     .mailbox

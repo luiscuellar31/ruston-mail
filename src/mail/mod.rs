@@ -14,10 +14,11 @@ pub(crate) const INSPECTION_CONCURRENCY: usize = 4;
 
 pub use auth::{AuthError, LoginRequest};
 pub use model::{
-    BlockKind, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
-    IncomingMail, ListFilter, ListOrder, MailAction, MailAddress, MailAttachment, MailFolder,
-    MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, RichBlock,
-    RichBody, RichSpan, SummaryKind, UNREADABLE_NOTICE,
+    BlockKind, ConversationDetail, ConversationPage, ConversationSummary, CustomKind,
+    FOLDER_LEVELS, Folder, FolderError, IncomingMail, LABEL_COLORS, ListFilter, ListOrder,
+    MailAction, MailAddress, MailAttachment, MailFolder, MailMessage, MailboxCounts, MailboxError,
+    MessageBody, OwnPlaces, PlaceLook, RichBlock, RichBody, RichSpan, SummaryKind,
+    UNREADABLE_NOTICE,
 };
 pub use outgoing::{
     BodyFormat, Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError,
@@ -178,7 +179,45 @@ impl MailBackend {
     pub async fn list_folders(&self) -> Result<OwnPlaces, MailboxError> {
         match self {
             Self::Proton(service) => service.list_folders().await,
-            Self::Demo(_) => Ok(demo::own_places()),
+            Self::Demo(service) => Ok(service.own_places()),
+        }
+    }
+
+    /// Makes a folder or a label named `name`: a label in `color`, a folder
+    /// inside `inside` or at the top. What the demo makes or changes lasts
+    /// until the demo closes.
+    pub async fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.create_place(kind, name, color, inside).await,
+            Self::Demo(service) => service.create_place(kind, name, color, inside),
+        }
+    }
+
+    /// Names `place` `name`, in `color` when one is given: the place as it
+    /// is then.
+    pub async fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.edit_place(place, name, color).await,
+            Self::Demo(service) => service.edit_place(place, name, color),
+        }
+    }
+
+    /// Deletes `place`, with the folders inside it: the place deleted.
+    pub async fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.delete_place(place).await,
+            Self::Demo(service) => service.delete_place(place),
         }
     }
 

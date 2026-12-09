@@ -17,9 +17,9 @@ use ruston_core::{
 use super::outgoing::{Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError};
 use super::threading::{self, MessageFacts, OwnAddresses};
 use super::{
-    AuthError, ConversationDetail, ConversationPage, ConversationSummary, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder, MailMessage, MailboxCounts,
-    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    AuthError, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
+    FolderError, IncomingMail, ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder,
+    MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 use super::{INSPECTION_CONCURRENCY, MailAction};
 
@@ -41,6 +41,9 @@ const CHECK_PAGES: u32 = 100;
 /// Longest wait for any Proton request a view is waiting on. Without it a
 /// stuck call leaves the view loading forever, with no way back.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The color Proton keeps for a folder made here, which it asks for and
+/// shows only to those who turn folder colors on: the first of its palette.
+const NEW_FOLDER_COLOR: &str = "#8080FF";
 /// How many recipients' keys a draft's protection check asks for at once.
 const PROTECTION_CONCURRENCY: usize = 4;
 /// Saving an attachment may fetch its message, then the sender's keys and
@@ -238,6 +241,74 @@ impl ProtonMailService {
         )?;
 
         Ok(own_places(folders, labels))
+    }
+
+    /// Makes a folder or a label named `name`: a label in `color`, a folder
+    /// inside `inside` or at the top of the account's own.
+    pub async fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        let color = color.map_or_else(|| NEW_FOLDER_COLOR.to_owned(), hex);
+        let folder = kind == CustomKind::Folder;
+        let inside = inside.and_then(Folder::custom_id);
+        let made = timed_with(
+            self.client.create_label(name, &color, folder, inside),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(Folder::Custom {
+            id: made.id,
+            name: made.name,
+            kind,
+        })
+    }
+
+    /// Names `place` `name`, in `color` when one is given. It stays inside
+    /// the folder it is in.
+    pub async fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        let Folder::Custom { id, kind, .. } = place else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        let color = color.map(hex);
+        timed_with(
+            self.client
+                .update_label(id, Some(name), color.as_deref(), None),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind: *kind,
+        })
+    }
+
+    /// Deletes `place`. Proton deletes the folders inside a folder with it.
+    pub async fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        let Some(id) = place.custom_id() else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        timed_with(
+            self.client.delete_labels(&[id.to_owned()]),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(place.clone())
     }
 
     /// Sends a message. Proton answers with the sent message's ID, which
@@ -1115,6 +1186,26 @@ fn hex_color(text: &str) -> Option<[u8; 3]> {
     }
     let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
     Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// A color as Proton writes a label's: `#RRGGBB`.
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// Why Proton left a folder or a label as it was: in its own words when it
+/// refused the change itself, as it does a name already taken.
+fn folder_error(error: Error) -> FolderError {
+    match error {
+        // With a code, the words are Proton's own. A 403 can refuse the
+        // folder alone, as it can one action.
+        Error::Api(refusal)
+            if refusal.code != 0 && !refusal.is_unauthorized() && !refusal.may_pass() =>
+        {
+            FolderError::Refused(refusal.message)
+        }
+        error => FolderError::Mailbox(map_mailbox_error(error)),
+    }
 }
 
 fn map_mailbox_error(error: Error) -> MailboxError {

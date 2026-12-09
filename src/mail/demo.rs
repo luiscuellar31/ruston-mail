@@ -9,9 +9,9 @@ use ruston_core::{AddressInfo, Quote};
 
 use super::outgoing::{Outgoing, OutgoingKind, SendError};
 use super::{
-    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts, MailboxError,
-    MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, FolderError,
+    IncomingMail, ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts,
+    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 
 mod fixtures;
@@ -96,6 +96,9 @@ struct Fixture {
 #[derive(Clone)]
 pub struct DemoMailbox {
     fixtures: Arc<Mutex<Vec<Fixture>>>,
+    /// The folders and labels of the demo account as they are now, and how
+    /// many were made since the demo opened.
+    places: Arc<Mutex<(OwnPlaces, usize)>>,
 }
 
 impl Default for DemoMailbox {
@@ -108,7 +111,120 @@ impl DemoMailbox {
     pub fn new() -> Self {
         Self {
             fixtures: Arc::new(Mutex::new(fixtures())),
+            places: Arc::new(Mutex::new((own_places(), 0))),
         }
+    }
+
+    /// The demo account's folders and labels, held for one operation.
+    fn places(&self) -> MutexGuard<'_, (OwnPlaces, usize)> {
+        self.places.lock().expect("demo places lock poisoned")
+    }
+
+    /// The folders and labels of the demo account, as the sidebar lists
+    /// them: its folders, each with those inside it, then its labels.
+    pub fn own_places(&self) -> OwnPlaces {
+        self.places().0.clone()
+    }
+
+    /// Whether the demo account has `place`, as a folder or as a label.
+    fn owns(&self, place: &Folder, kind: CustomKind) -> bool {
+        place.kind() == Some(kind) && self.places().0.folders.contains(place)
+    }
+
+    /// Makes a folder or a label named `name`, unless a folder or a label
+    /// has the name, as Proton refuses it: a label in `color`, after the
+    /// others, and a folder after those inside `inside`, or after the other
+    /// folders.
+    pub fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        let mut own = self.places();
+        let (places, made) = &mut *own;
+        refuse_taken(places, name, None)?;
+        let is_folder = |place: &Folder| place.kind() == Some(CustomKind::Folder);
+        let (at, depth) = match (kind, inside) {
+            (CustomKind::Label, _) => (places.folders.len(), 0),
+            (CustomKind::Folder, None) => {
+                let folders = places.folders.iter().take_while(|place| is_folder(place));
+                (folders.count(), 0)
+            }
+            (CustomKind::Folder, Some(parent)) => {
+                let all = with_what_is_inside(places, parent)
+                    .ok_or(FolderError::Mailbox(MailboxError::Unavailable))?;
+                (all.end, depth_of(places, parent) + 1)
+            }
+        };
+        *made += 1;
+        let id = match kind {
+            CustomKind::Folder => format!("demo-folder-{made}"),
+            CustomKind::Label => format!("demo-label-{made}"),
+        };
+        let place = Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind,
+        };
+        places.folders.insert(at, place.clone());
+        places.looks.insert(id, PlaceLook { depth, color });
+        Ok(place)
+    }
+
+    /// Names `place` `name`, in `color` when one is given, unless another
+    /// folder or label has the name. Its mail stays in it.
+    pub fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        let Folder::Custom { id, kind, .. } = place else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        let renamed = Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind: *kind,
+        };
+        {
+            let mut own = self.places();
+            let places = &mut own.0;
+            refuse_taken(places, name, Some(id))?;
+            let listed = places
+                .folders
+                .iter_mut()
+                .find(|listed| listed.custom_id() == Some(id))
+                .ok_or(FolderError::Mailbox(MailboxError::Unavailable))?;
+            *listed = renamed.clone();
+            if let Some(color) = color {
+                places.looks.entry(id.clone()).or_default().color = Some(color);
+            }
+        }
+        for fixture in self.lock().iter_mut() {
+            if fixture.folder.custom_id() == Some(id) {
+                fixture.folder = renamed.clone();
+            }
+        }
+        Ok(renamed)
+    }
+
+    /// Deletes `place`, with the folders inside it. One already gone is
+    /// deleted again without a word, as Proton takes it. A folder's mail
+    /// stays, in no folder, where a search finds it, as Proton leaves it.
+    pub fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        let mut own = self.places();
+        let places = &mut own.0;
+        if let Some(gone) = with_what_is_inside(places, place) {
+            for place in places.folders.drain(gone).collect::<Vec<_>>() {
+                if let Some(id) = place.custom_id() {
+                    places.looks.remove(id);
+                }
+            }
+        }
+        Ok(place.clone())
     }
 
     /// The fictional mail, held for one operation.
@@ -216,8 +332,8 @@ impl DemoMailbox {
     }
 
     pub fn counts(&self) -> MailboxCounts {
-        let fixtures = self.lock();
-        counts_from(&fixtures)
+        let places = self.own_places().folders;
+        counts_from(&self.lock(), places)
     }
 
     pub fn conversation_detail(
@@ -241,13 +357,14 @@ impl DemoMailbox {
         page_size: u32,
         now: i64,
     ) -> (ConversationPage, MailboxCounts) {
+        let places = self.own_places().folders;
         let fixtures = self.lock();
         let shows = |index: usize, fixture: &Fixture| {
             filtered_in(fixture, filter) || listed(&conversation_id(index))
         };
         (
             list_from(&fixtures, folder, shows, order, 0, page_size, now),
-            counts_from(&fixtures),
+            counts_from(&fixtures, places),
         )
     }
 
@@ -337,7 +454,8 @@ impl DemoMailbox {
     /// Moves a row to one of Proton's folders or to the one the demo account
     /// made. A label is not a place to move to, so that changes nothing.
     pub fn move_to(&self, id: &str, folder: &Folder) -> bool {
-        if folder.system().is_none() && !owns(folder, CustomKind::Folder) {
+        let own = self.owns(folder, CustomKind::Folder);
+        if folder.system().is_none() && !own {
             return false;
         }
 
@@ -373,7 +491,10 @@ impl DemoMailbox {
 
     /// Gives a row one of the demo account's labels, or takes it away.
     pub fn set_label(&self, id: &str, label: &Folder, on: bool) -> bool {
-        let Some(label) = label.custom_id().filter(|_| owns(label, CustomKind::Label)) else {
+        let Some(label) = label
+            .custom_id()
+            .filter(|_| self.owns(label, CustomKind::Label))
+        else {
             return false;
         };
 
@@ -468,9 +589,38 @@ fn receipts() -> Folder {
     Folder::custom(RECEIPTS, "Receipts")
 }
 
-/// Whether the demo account made `place`, as a folder or as a label.
-fn owns(place: &Folder, kind: CustomKind) -> bool {
-    place.kind() == Some(kind) && own_places().folders.contains(place)
+/// How many folders `place` sits inside.
+fn depth_of(places: &OwnPlaces, place: &Folder) -> u8 {
+    let look = place.custom_id().and_then(|id| places.looks.get(id));
+    look.map_or(0, |look| look.depth)
+}
+
+/// Where `place` is listed, with the folders inside it, which come right
+/// after it.
+fn with_what_is_inside(places: &OwnPlaces, place: &Folder) -> Option<std::ops::Range<usize>> {
+    let at = places.folders.iter().position(|listed| listed == place)?;
+    let depth = depth_of(places, place);
+    let inside = places.folders[at + 1..]
+        .iter()
+        .take_while(|listed| {
+            listed.kind() == Some(CustomKind::Folder) && depth_of(places, listed) > depth
+        })
+        .count();
+    Some(at..at + 1 + inside)
+}
+
+/// Refuses `name` when a folder or a label other than `but` has it, in the
+/// words Proton refuses it with.
+fn refuse_taken(places: &OwnPlaces, name: &str, but: Option<&String>) -> Result<(), FolderError> {
+    let taken = places.folders.iter().any(|place| {
+        place.custom_id() != but.map(String::as_str) && place.name().eq_ignore_ascii_case(name)
+    });
+    if taken {
+        return Err(FolderError::Refused(
+            "A label or folder with this name already exists".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `folder` lists the row: the folder it is in, Starred for a starred
@@ -550,11 +700,12 @@ fn page_of(
     }
 }
 
-fn counts_from(fixtures: &[Fixture]) -> MailboxCounts {
+/// How many unread rows each of Proton's folders and of `places` lists.
+fn counts_from(fixtures: &[Fixture], places: Vec<Folder>) -> MailboxCounts {
     MailFolder::ALL
         .into_iter()
         .map(Folder::System)
-        .chain(own_places().folders)
+        .chain(places)
         .map(|folder| {
             let unread = fixtures
                 .iter()

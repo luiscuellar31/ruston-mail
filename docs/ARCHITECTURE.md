@@ -236,7 +236,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   defines the work requested by the state machine. Its dispatch only names
   the method each message goes to, beside the one that asked for it, in the
   module of its part of the state: the list, its pages, a search, the
-  folders and the counts in [`listing.rs`](../src/app/listing.rs), saving an
+  folders and the counts in [`listing.rs`](../src/app/listing.rs), a folder
+  or a label being made, changed or deleted in
+  [`folders.rs`](../src/app/folders.rs), saving an
   attachment in [`attachments.rs`](../src/app/attachments.rs), a link waiting
   to open in [`links.rs`](../src/app/links.rs), and inspections and new mail
   in their own.
@@ -657,7 +659,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   the fold. The button that folds it is placed by hand in a child `Ui`, which
   takes no room the panel would grow to fit, beside a title row as tall as the
   button, whose top a shorter row would leave for the scroll area to cut off;
-  it ends where the places under it do (`row_end_button`). The View menu's Control-Command-S
+  it ends where the places under it do (`row_end_button`), as the buttons
+  that make a folder and a label do beside their headings. The View menu's Control-Command-S
   folds it on macOS, and `F9` elsewhere, read by `key_presses` as a mailbox
   shortcut that Settings, shown beside the sidebar, lets through.
   The Proton adapter
@@ -668,7 +671,30 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   form stay the place alone, and the sidebar indents and colors by them. Each
   `ConversationSummary` carries the label IDs Proton lists it with, and a row
   marks those of the account's labels with a dot in their colors; a label
-  Proton confirms is added to or taken from the rows at once. That block asks for
+  Proton confirms is added to or taken from the rows at once.
+  A folder or a label is made from the button on its heading, which shows
+  without any place under it for that; a folder also from **New folder…** at
+  the end of a Move to menu, for the rows that menu acts on (`NewFolderFor`),
+  and from **New folder inside…** in a folder's menu, down to the third level
+  Proton takes (`FOLDER_LEVELS`). That menu (`place_menu`), which a right
+  click on a place of the account's own opens in the sidebar and the button
+  beside its name opens over its list, also renames a folder, renames or
+  recolors a label, and deletes either.
+  [`app/folders.rs`](../src/app/folders.rs) keeps the one being made, changed
+  or deleted (`PlaceDialog`, with its `PlaceTask`), the window shows it as a
+  dialog, and shortcuts wait while it is open. A label's color is one of
+  `LABEL_COLORS`, the only ones Proton takes. `MailBackend::create_place`,
+  `edit_place` and `delete_place` ask Proton; when it answers, the sidebar
+  shows the change at once (a new folder after those of its kind, or after
+  what its parent holds; a deleted one gone with the folders inside it, as
+  Proton deletes them), the open folder takes its new name or gives way to
+  the Inbox (`reconcile_open_folder`), the list of folders is asked for again,
+  and the rows a folder was made for move into it as any move does. A refusal
+  Proton words itself, such as a name already taken or one folder more than
+  the plan allows, is shown as Proton sends it (`FolderError::Refused`) and
+  keeps the dialog; an answer that never came also asks for the list again,
+  since the change may have been made. The demo keeps its folders and labels
+  as they are changed, with its mail, for the session. That block asks for
   one more frame only while its measured height is new, so a window too short
   for it does not redraw on every frame;
   [`ui/compose.rs`](../src/ui/compose.rs) scrolls the editor in both placements.

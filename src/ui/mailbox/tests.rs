@@ -444,11 +444,471 @@ fn the_accounts_own_folders_and_labels_come_under_headings() {
         assert!(pair[0].bottom() <= pair[1].top(), "{order:?}");
     }
 
+    // Without any, each heading stays, for its button to make the first.
     let shapes = draw(Vec::new());
-    assert!(
-        visible_text_rect(&shapes, "FOLDERS").is_none(),
-        "no heading over nothing"
+    assert!(visible_text_rect(&shapes, "FOLDERS").is_some());
+    assert!(visible_text_rect(&shapes, "LABELS").is_some());
+}
+
+#[test]
+fn the_folders_heading_ends_in_the_button_that_makes_one() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::FoldersLoaded(
+        1,
+        Ok(crate::mail::demo::own_places()),
+    ));
+    let mut state = UiState::default();
+    // Tall enough to show the account's folders without scrolling, with
+    // larger text too.
+    let size = egui::vec2(1100.0, 1000.0);
+    for scale in [1.0, 1.5] {
+        theme::set_text_scale(&context, scale);
+        accessible_frame(&context, &app, &mut state, size, None);
+        let (_, buttons) = accessible_frame(&context, &app, &mut state, size, None);
+        let place = |name: &str| {
+            buttons
+                .iter()
+                .find(|(label, ..)| label == name)
+                .map(|&(_, rect, _)| rect)
+                .unwrap_or_else(|| panic!("no button named {name}: {buttons:?}"))
+        };
+        // Between the last of Proton's folders and the first of the
+        // account's, touching neither.
+        let (trash, new, receipts) = (place("Trash"), place("New folder"), place("Receipts"));
+        assert!(
+            trash.bottom() <= new.top() && new.bottom() <= receipts.top(),
+            "at {scale}: {trash:?} {new:?} {receipts:?}"
+        );
+        // Under the button that folds the sidebar, both ending where the
+        // places do.
+        let fold = place("Hide sidebar");
+        assert_eq!(
+            (new.left(), new.right()),
+            (fold.left(), fold.right()),
+            "at {scale}"
+        );
+        assert_eq!(new.right(), receipts.right(), "at {scale}");
+
+        let (messages, _) = accessible_frame(&context, &app, &mut state, size, Some(new.center()));
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::NewFolder(NewFolderFor::Itself)]
+            ),
+            "at {scale}: the button did not ask for a folder"
+        );
+
+        // The labels' heading ends in its own, between the last folder and
+        // the first label, under the folders'.
+        let (label, work) = (place("New label"), place("Work"));
+        assert!(
+            receipts.bottom() <= label.top() && label.bottom() <= work.top(),
+            "at {scale}: {receipts:?} {label:?} {work:?}"
+        );
+        assert_eq!(
+            (label.left(), label.right()),
+            (new.left(), new.right()),
+            "at {scale}"
+        );
+        let (messages, _) =
+            accessible_frame(&context, &app, &mut state, size, Some(label.center()));
+        assert!(
+            matches!(messages.as_slice(), [Message::NewLabel]),
+            "at {scale}: the button did not ask for a label"
+        );
+    }
+}
+
+/// A frame of the dialog that names `app`'s new folder after `events`: what
+/// it asks for, and what it draws. A dialog is measured on its first frame
+/// and shown on the next.
+fn new_folder_frame(
+    context: &egui::Context,
+    app: &App,
+    events: Vec<egui::Event>,
+) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>) {
+    let mut messages = Vec::new();
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| place_dialog(ui.ctx(), app.place_dialog().unwrap(), &mut messages),
     );
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (messages, shapes)
+}
+
+#[test]
+fn a_new_folder_is_named_and_made_from_the_keyboard() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let key = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+
+    // It opens with the field ready, and what is typed goes into the name.
+    new_folder_frame(&context, &app, Vec::new());
+    let (messages, _) = new_folder_frame(&context, &app, vec![egui::Event::Text("Taxes".into())]);
+    assert!(
+        matches!(messages.as_slice(), [Message::PlaceName(name)] if name == "Taxes"),
+        "the field did not take the name"
+    );
+    for message in messages {
+        let _ = app.update(message);
+    }
+
+    // Enter makes it.
+    let (messages, _) = new_folder_frame(&context, &app, vec![key(egui::Key::Enter)]);
+    assert!(matches!(messages.as_slice(), [Message::ConfirmPlace]));
+
+    // Escape gives it up.
+    let (messages, _) = new_folder_frame(&context, &app, vec![key(egui::Key::Escape)]);
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::CancelPlace)),
+        "Escape did not give the folder up"
+    );
+}
+
+#[test]
+fn a_new_folder_says_what_it_is_for_and_why_it_was_not_made() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::ConversationsLoaded(
+        1,
+        Ok(pagination_page(0, 3, 3)),
+    ));
+
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "New folder").is_some());
+    assert!(visible_text_rect(&shapes, "Create").is_some());
+
+    // A name already taken, as the demo's own folder's is.
+    let _ = app.update(Message::PlaceName("Receipts".into()));
+    let _ = app.update(Message::ConfirmPlace);
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(
+        visible_text_rect(&shapes, "A label or folder with this name already exists").is_some(),
+        "the reason is not told"
+    );
+    let _ = app.update(Message::CancelPlace);
+
+    // Made for a row, it says the row goes there.
+    let row = app.mailbox().unwrap().conversations()[0].id.clone();
+    let _ = app.update(Message::NewFolder(NewFolderFor::Row(row)));
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "Move to a new folder").is_some());
+    assert!(visible_text_rect(&shapes, "Create and move").is_some());
+}
+
+/// A frame of `app`'s dialog of a folder or a label after `events`: what it
+/// asks for, and the name, place and choice of each color it offers.
+fn place_colors_frame(
+    context: &egui::Context,
+    app: &App,
+    events: Vec<egui::Event>,
+) -> (Vec<Message>, Vec<(String, egui::Rect, bool)>) {
+    let mut messages = Vec::new();
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| place_dialog(ui.ctx(), app.place_dialog().unwrap(), &mut messages),
+    );
+    let mut colors: Vec<(String, egui::Rect, bool)> = output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| &update.nodes)
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::RadioButton)
+        .filter_map(|(_, node)| {
+            let bounds = node.bounds()?;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            );
+            let chosen = node.toggled() == Some(egui::accesskit::Toggled::True);
+            Some((node.label()?.to_owned(), rect, chosen))
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    // As they are read: a row at a time, from its left.
+    colors.sort_by(|(_, a, _), (_, b, _)| {
+        (a.top(), a.left())
+            .partial_cmp(&(b.top(), b.left()))
+            .unwrap()
+    });
+    (messages, colors)
+}
+
+#[test]
+fn a_label_is_named_and_given_one_of_the_colors_proton_takes() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::NewLabel);
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "New label").is_some());
+
+    // Every color by its name, in two rows of ten, the first one chosen.
+    let (_, colors) = place_colors_frame(&context, &app, Vec::new());
+    let names: Vec<&str> = colors.iter().map(|(name, ..)| name.as_str()).collect();
+    let all: Vec<&str> = LABEL_COLORS.iter().map(|(_, name)| *name).collect();
+    assert_eq!(names, all);
+    let chosen: Vec<&str> = colors
+        .iter()
+        .filter(|(.., chosen)| *chosen)
+        .map(|(name, ..)| name.as_str())
+        .collect();
+    assert_eq!(chosen, ["Purple"]);
+    let (first, second) = colors.split_at(10);
+    for row in [first, second] {
+        assert!(
+            row.iter().all(|(_, dot, _)| dot.top() == row[0].1.top()),
+            "{row:?}"
+        );
+    }
+    assert!(first[0].1.bottom() <= second[0].1.top());
+    assert_eq!(first[0].1.left(), second[0].1.left(), "dark under light");
+
+    // A click chooses another, which the next frame shows chosen.
+    let teal = colors.iter().find(|(name, ..)| name == "Teal").unwrap().1;
+    let click = click_events(teal.center(), egui::PointerButton::Primary);
+    let (messages, _) = place_colors_frame(&context, &app, click);
+    let [Message::PlaceColor(color)] = messages.as_slice() else {
+        panic!("the color was not chosen");
+    };
+    assert_eq!(*color, LABEL_COLORS[7].0);
+    let _ = app.update(Message::PlaceColor(*color));
+    place_colors_frame(&context, &app, Vec::new());
+    let (_, colors) = place_colors_frame(&context, &app, Vec::new());
+    let chosen: Vec<_> = colors.iter().filter(|(.., chosen)| *chosen).collect();
+    assert!(
+        matches!(chosen.as_slice(), [(name, ..)] if name == "Teal"),
+        "{chosen:?}"
+    );
+
+    // A folder is asked for no color.
+    let _ = app.update(Message::CancelPlace);
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    place_colors_frame(&context, &app, Vec::new());
+    let (_, colors) = place_colors_frame(&context, &app, Vec::new());
+    assert!(colors.is_empty(), "{colors:?}");
+}
+
+#[test]
+fn deleting_a_folder_says_what_goes_with_it_and_waits_for_a_click() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::FoldersLoaded(
+        1,
+        Ok(crate::mail::demo::own_places()),
+    ));
+    let receipts = app.folders()[0].clone();
+    let _ = app.update(Message::NewFolderInside(receipts.clone()));
+    let _ = app.update(Message::PlaceName("2026".into()));
+    let _ = app.update(Message::ConfirmPlace);
+
+    let _ = app.update(Message::DeletePlace(receipts));
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "Delete Receipts?").is_some());
+    let detail = format!("{FOLDER_DELETION} The folder inside it is deleted with it.");
+    assert!(
+        visible_text_rect(&shapes, &detail).is_some(),
+        "it does not say what goes with the folder"
+    );
+
+    // Enter deletes nothing: only its button does.
+    let enter = egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+    let (messages, shapes) = new_folder_frame(&context, &app, vec![enter]);
+    assert!(messages.is_empty(), "Enter asked for something");
+    let delete = visible_text_rect(&shapes, "Delete").expect("the button that deletes");
+    let click = click_events(delete.center(), egui::PointerButton::Primary);
+    let (messages, _) = new_folder_frame(&context, &app, click);
+    assert!(matches!(messages.as_slice(), [Message::ConfirmPlace]));
+
+    // A label says what happens to the mail that carries it.
+    let _ = app.update(Message::CancelPlace);
+    let work = app
+        .folders()
+        .iter()
+        .find(|place| place.name() == "Work")
+        .cloned()
+        .unwrap();
+    let _ = app.update(Message::DeletePlace(work));
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "Delete Work?").is_some());
+    assert!(visible_text_rect(&shapes, &deletion_detail(false, 0)).is_some());
+}
+
+/// A frame of the menu of `place` after `events`: what it asks for, and
+/// what it draws.
+fn place_menu_frame(
+    context: &egui::Context,
+    app: &App,
+    place: &Folder,
+    events: Vec<egui::Event>,
+) -> (Vec<Message>, Vec<egui::epaint::ClippedShape>) {
+    let mut messages = Vec::new();
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 300.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| place_menu(ui, app, place, &mut messages),
+    );
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    (messages, shapes)
+}
+
+#[test]
+fn a_place_of_the_accounts_own_offers_what_can_be_done_with_it() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = App::boot(true, Settings::default());
+    let (receipts, deep, work) = (
+        Folder::custom("f1", "Receipts"),
+        Folder::custom("f3", "March"),
+        Folder::label("l1", "Work"),
+    );
+    let looks = [(
+        "f3".to_owned(),
+        PlaceLook {
+            depth: 2,
+            color: None,
+        },
+    )]
+    .into();
+    let _ = app.update(Message::FoldersLoaded(
+        1,
+        Ok(crate::mail::OwnPlaces {
+            folders: vec![receipts.clone(), deep.clone(), work.clone()],
+            looks,
+        }),
+    ));
+    let offered = |app: &App, place: &Folder| {
+        let (_, shapes) = place_menu_frame(&context, app, place, Vec::new());
+        ["New folder inside…", "Rename…", "Edit…", "Delete…"]
+            .into_iter()
+            .filter(|text| visible_text_rect(&shapes, text).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(&app, &receipts),
+        ["New folder inside…", "Rename…", "Delete…"]
+    );
+    // Proton takes no folder inside one of the third level, nor in a label.
+    assert_eq!(offered(&app, &deep), ["Rename…", "Delete…"]);
+    assert_eq!(offered(&app, &work), ["Edit…", "Delete…"]);
+
+    // Each asks for what it says, of that place.
+    let (_, shapes) = place_menu_frame(&context, &app, &receipts, Vec::new());
+    let asked = |text: &str| {
+        let item = visible_text_rect(&shapes, text).unwrap();
+        let click = click_events(item.center(), egui::PointerButton::Primary);
+        place_menu_frame(&context, &app, &receipts, click).0
+    };
+    assert!(matches!(
+        asked("New folder inside…").as_slice(),
+        [Message::NewFolderInside(place)] if *place == receipts
+    ));
+    assert!(matches!(
+        asked("Rename…").as_slice(),
+        [Message::EditPlace(place)] if *place == receipts
+    ));
+    assert!(matches!(
+        asked("Delete…").as_slice(),
+        [Message::DeletePlace(place)] if *place == receipts
+    ));
+}
+
+#[test]
+fn the_list_of_an_own_place_carries_the_button_of_its_menu() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::FoldersLoaded(
+        1,
+        Ok(crate::mail::demo::own_places()),
+    ));
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 1000.0);
+    let mut named = |app: &App| {
+        accessible_frame(&context, app, &mut state, size, None);
+        let (_, buttons) = accessible_frame(&context, app, &mut state, size, None);
+        let place = |name: &str| {
+            buttons
+                .iter()
+                .find(|(label, ..)| label == name)
+                .map(|&(_, rect, _)| rect)
+        };
+        (
+            place("Folder options"),
+            place("Label options"),
+            place("Refresh"),
+        )
+    };
+
+    // Proton's own folders have nothing to rename or delete.
+    let (folder, label, _) = named(&app);
+    assert_eq!((folder, label), (None, None));
+
+    let receipts = app.folders()[0].clone();
+    let _ = app.update(Message::SelectFolder(receipts));
+    let (folder, label, refresh) = named(&app);
+    let (folder, refresh) = (folder.expect("the folder's button"), refresh.unwrap());
+    assert_eq!(label, None);
+    // Beside Refresh, on its line, without touching it.
+    assert!(folder.right() <= refresh.left(), "{folder:?} {refresh:?}");
+    assert_eq!(folder.center().y, refresh.center().y);
+
+    let work = app.folders()[1].clone();
+    let _ = app.update(Message::SelectFolder(work));
+    let (folder, label, _) = named(&app);
+    assert!(folder.is_none() && label.is_some());
 }
 
 #[test]

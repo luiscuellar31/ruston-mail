@@ -29,6 +29,7 @@ fn bundled_ui_icons_render_and_can_be_tinted() {
         Icon::Keyboard,
         Icon::About,
         Icon::MoveTo,
+        Icon::Plus,
         Icon::Reply,
         Icon::ReplyAll,
         Icon::Forward,

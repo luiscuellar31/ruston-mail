@@ -87,6 +87,23 @@ in the color it has in Proton. Unread counts update as mail changes. If your fol
 cannot be loaded, the open folder stays open and the next refresh tries again.
 Folders and labels scroll independently when they do not fit. The account,
 Settings, and sign-out actions remain at the bottom of the sidebar.
+The **+** at the end of the **Folders** heading makes a folder: type its name
+and choose **Create**, or press `Enter`, and it joins the sidebar once Proton
+has made it. The **+** at the end of the **Labels** heading makes a label the
+same way, in the color you choose from the ones Proton takes. If Proton
+refuses it, as it does a name a folder or a label already has, or one more
+than your plan allows, the dialog says why in Proton's words and stays open;
+**Cancel** or `Esc` gives it up.
+A right click on one of your folders or labels opens what can be done with
+it, and so does the button with three dots beside its name over its list:
+- **New folder inside…** makes a folder in that folder. Proton takes three
+  levels, so a folder of the third level does not offer it.
+- **Rename…** gives a folder another name, and **Edit…** a label another name
+  or color. The folder stays open, with its mail, under its new name.
+- **Delete…** asks first. A deleted folder takes the folders inside it with
+  it; its conversations are not deleted, and stay in your account out of any
+  folder, where a search finds them. A deleted label comes off every
+  conversation that carries it. If the folder was open, the Inbox opens.
 The button beside **Ruston Mail** folds the sidebar into a strip of icons and
 gives its room to the reader: **New message**, Proton's folders, each with a
 dot while it holds unread mail, your folders and your labels behind a menu
@@ -268,7 +285,8 @@ The reader can:
 - Move it back to the Inbox. In Archive and Trash this is the first button; in
   Spam it is **Not spam**.
 - Move it into one of your folders, or back to the Inbox, with **Move to…**, the
-  folder with an arrow.
+  folder with an arrow. Its list ends in **New folder…**, which asks for a
+  name, makes the folder and moves the conversation into it.
 - Add or remove a custom label from the tag button, which is filled while the
   conversation carries one. In the list, a conversation shows a dot in the
   color of each of your labels it carries, up to three and a count of the
@@ -332,8 +350,8 @@ good, from the reader's toolbar or a row's menu, and with several chosen it
 deletes all of them; **Empty Trash** or **Empty Spam**, beside **Refresh**,
 deletes everything there. Each asks first, and nothing it deletes can be
 brought back, so no undo is offered. Search results never offer it, since they
-can come from any folder. Ruston Mail cannot create, rename, or remove folders
-and labels yet.
+can come from any folder. Ruston Mail cannot move a folder into another, or
+out of the one it is in, yet.
 
 To have Trash and Spam emptied of old mail on their own, choose how long mail
 may stay there in **Delete mail in Trash and Spam**, under Settings ›

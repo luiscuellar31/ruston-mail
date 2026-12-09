@@ -169,7 +169,8 @@ impl App {
         let shortcut_blocked = (self.showing_settings
             && !matches!(shortcut, Shortcut::ToggleSettings | Shortcut::ToggleSidebar))
             || self.session.pending_link.is_some()
-            || self.session.pending_deletion.is_some();
+            || self.session.pending_deletion.is_some()
+            || self.session.place_dialog.is_some();
         if shortcut_blocked && shortcut != Shortcut::Dismiss {
             return Effects::none();
         }
@@ -336,6 +337,11 @@ impl App {
         if self.session.pending_link.take().is_some()
             || self.session.pending_deletion.take().is_some()
         {
+            return Effects::none();
+        }
+        // So is the dialog of a folder or a label.
+        if self.session.place_dialog.is_some() {
+            self.cancel_place();
             return Effects::none();
         }
         // Leave settings before touching a message still open behind it.

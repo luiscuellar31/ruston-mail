@@ -8,12 +8,12 @@ use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
     App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
-    MIN_READER_WIDTH, Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout,
-    panel_ratios, panel_widths, widths_beside_rail,
+    MIN_READER_WIDTH, Mailbox, Message, NewFolderFor, Notice, PlaceDialog, PlaceTask,
+    SettingsSection, UndoMove, compact_layout, panel_ratios, panel_widths, widths_beside_rail,
 };
 use crate::mail::{
-    ConversationSummary, CustomKind, Folder, ListFilter, ListOrder, MailFolder, MailboxError,
-    PlaceLook,
+    ConversationSummary, CustomKind, Folder, LABEL_COLORS, ListFilter, ListOrder, MailFolder,
+    MailboxError, PlaceLook,
 };
 use crate::settings::{ComposePlacement, Panels};
 
@@ -587,32 +587,92 @@ fn sidebar_content(
             .filter(|folder| folder.kind() == Some(kind))
             .cloned()
             .collect();
-        if !places.is_empty() {
-            ui.add_space(14.0);
-            widgets::detail(ui, heading);
-            for place in places {
-                let look = app.place_look(&place);
-                if look.depth == 0 {
-                    folder_button(ui, mailbox, current, place, look, messages);
-                } else {
-                    // A subfolder sits under its parent, indented a step
-                    // for each folder it is in.
-                    let mut row = ui.available_rect_before_wrap();
-                    row.min.x += f32::from(look.depth) * SUBFOLDER_INDENT;
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
-                        folder_button(ui, mailbox, current, place, look, messages);
-                    });
-                }
-            }
+        // Each heading stays without any place under it, for its button to
+        // make the first.
+        ui.add_space(PLACES_HEADING_GAP);
+        let row = places_heading(ui, heading);
+        let (new, make) = match kind {
+            CustomKind::Folder => ("New folder", Message::NewFolder(NewFolderFor::Itself)),
+            CustomKind::Label => ("New label", Message::NewLabel),
+        };
+        if row_end_button(ui, row, theme::Icon::Plus, new).clicked() {
+            messages.push(make);
+        }
+        for place in places {
+            let look = app.place_look(&place);
+            // A subfolder sits under its parent, indented a step for each
+            // folder it is in.
+            let mut row = ui.available_rect_before_wrap();
+            row.min.x += f32::from(look.depth) * SUBFOLDER_INDENT;
+            let button = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                    folder_button(ui, mailbox, current, place.clone(), look, messages)
+                })
+                .inner;
+            button.context_menu(|ui| place_menu(ui, app, &place, messages));
         }
     }
 }
 
+/// What can be done with a folder or a label of the account's own: the menu
+/// a right click opens on it in the sidebar, and the one the button beside
+/// its name opens over its list.
+fn place_menu(ui: &mut egui::Ui, app: &App, place: &Folder, messages: &mut Vec<Message>) {
+    ui.set_min_width(PLACE_MENU_WIDTH);
+    let folder = place.kind() == Some(CustomKind::Folder);
+    let mut chosen = None;
+    if app.takes_folder_inside(place)
+        && reader::icon_item(ui, theme::Icon::Plus, "New folder inside…").clicked()
+    {
+        chosen = Some(Message::NewFolderInside(place.clone()));
+    }
+    let edit = if folder { "Rename…" } else { "Edit…" };
+    if reader::icon_item(ui, theme::Icon::Rename, edit).clicked() {
+        chosen = Some(Message::EditPlace(place.clone()));
+    }
+    if reader::icon_item(ui, theme::Icon::Trash, "Delete…").clicked() {
+        chosen = Some(Message::DeletePlace(place.clone()));
+    }
+    if let Some(chosen) = chosen {
+        messages.push(chosen);
+        ui.close();
+    }
+}
+
+/// The button over the list of a folder or a label of the account's own
+/// that opens what can be done with it, for those who do not right-click.
+fn place_menu_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    let place = mailbox.folder();
+    let name = match place.kind() {
+        Some(CustomKind::Folder) => "Folder options",
+        Some(CustomKind::Label) => "Label options",
+        None => return,
+    };
+    if mailbox.shown_search_query().is_some() {
+        return;
+    }
+    let button = ui.add(widgets::IconButton::new(theme::Icon::More, name));
+    widgets::menu_below(ui, &button, |ui| place_menu(ui, app, place, messages));
+}
+
+/// A heading over the places the account made, in a row as tall as the
+/// button the folders' carries, so both headings sit alike.
+fn places_heading(ui: &mut egui::Ui, heading: &str) -> egui::Rect {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
+        Layout::left_to_right(Align::Center),
+        |ui| widgets::detail(ui, heading),
+    )
+    .response
+    .rect
+}
+
 /// An icon button at the end of `row` of the sidebar, in its middle: the one
-/// that folds the sidebar, beside its title. It ends where the places do, so
-/// its icon ends where their unread counts do. Placed by hand, in a child
-/// that takes no room from the sidebar: a button counted in its width would
-/// widen it on every frame.
+/// that folds the sidebar beside its title, the one that makes a folder
+/// beside the folders' heading. It ends where the places do, so its icon ends
+/// where their unread counts do. Placed by hand, in a child that takes no
+/// room from the sidebar: a button counted in its width would widen it on
+/// every frame.
 fn row_end_button(
     ui: &mut egui::Ui,
     row: egui::Rect,
@@ -629,6 +689,151 @@ fn row_end_button(
     );
     ui.new_child(egui::UiBuilder::new().max_rect(place))
         .add(widgets::IconButton::new(icon, label))
+}
+
+/// The dialog of a folder or a label of the account's own: its name and a
+/// label's color, to make it or to change it, or whether to delete it; and
+/// why Proton left it as it was. It is the window's question, as the link's
+/// is.
+pub(super) fn place_dialog(
+    context: &egui::Context,
+    dialog: &PlaceDialog,
+    messages: &mut Vec<Message>,
+) {
+    let folder = dialog.kind() == CustomKind::Folder;
+    let heading = match (&dialog.task, dialog.moving()) {
+        (
+            PlaceTask::Make {
+                inside: Some(parent),
+                ..
+            },
+            _,
+        ) => format!("New folder in {}", parent.name()),
+        (PlaceTask::Make { .. }, _) if !folder => "New label".to_owned(),
+        (PlaceTask::Make { .. }, 0) => "New folder".to_owned(),
+        (PlaceTask::Make { .. }, 1) => "Move to a new folder".to_owned(),
+        (PlaceTask::Make { .. }, rows) => format!("Move {rows} conversations to a new folder"),
+        (PlaceTask::Edit { .. }, _) if folder => "Rename folder".to_owned(),
+        (PlaceTask::Edit { .. }, _) => "Edit label".to_owned(),
+        (PlaceTask::Delete { place, .. }, _) => format!("Delete {}?", place.name()),
+    };
+    let (confirm, emphasis) = match (&dialog.task, dialog.busy, dialog.moving()) {
+        (PlaceTask::Make { .. }, true, _) => ("Creating…", widgets::Emphasis::Primary),
+        (PlaceTask::Make { .. }, false, 0) => ("Create", widgets::Emphasis::Primary),
+        (PlaceTask::Make { .. }, false, _) => ("Create and move", widgets::Emphasis::Primary),
+        (PlaceTask::Edit { .. }, true, _) => ("Saving…", widgets::Emphasis::Primary),
+        (PlaceTask::Edit { .. }, false, _) => ("Save", widgets::Emphasis::Primary),
+        (PlaceTask::Delete { .. }, true, _) => ("Deleting…", widgets::Emphasis::Danger),
+        (PlaceTask::Delete { .. }, false, _) => ("Delete", widgets::Emphasis::Danger),
+    };
+    let closed = widgets::dialog(context, "place-prompt", &heading, |ui| {
+        let entered = match &dialog.task {
+            PlaceTask::Delete { inside, .. } => {
+                ui.label(deletion_detail(folder, *inside));
+                false
+            }
+            PlaceTask::Make { .. } | PlaceTask::Edit { .. } => {
+                let entered = place_name_field(ui, dialog, messages);
+                if let Some(chosen) = dialog.color {
+                    ui.add_enabled_ui(!dialog.busy, |ui| color_choice(ui, chosen, messages));
+                }
+                entered
+            }
+        };
+        if let Some(error) = &dialog.error {
+            ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let cancel = widgets::dialog_button("Cancel", widgets::Emphasis::Secondary);
+            if ui.add_enabled(!dialog.busy, cancel).clicked() {
+                messages.push(Message::CancelPlace);
+            }
+            let confirm = widgets::dialog_button(confirm, emphasis);
+            if ui.add_enabled(dialog.can_confirm(), confirm).clicked() || entered {
+                messages.push(Message::ConfirmPlace);
+            }
+        });
+    });
+    if closed {
+        messages.push(Message::CancelPlace);
+    }
+}
+
+/// The field for the name of a folder or a label: whether Enter was pressed
+/// in it.
+fn place_name_field(ui: &mut egui::Ui, dialog: &PlaceDialog, messages: &mut Vec<Message>) -> bool {
+    let hint = match dialog.kind() {
+        CustomKind::Folder => "Folder name",
+        CustomKind::Label => "Label name",
+    };
+    let mut name = dialog.name.clone();
+    let field = ui.add_enabled(
+        !dialog.busy,
+        widgets::text_field(ui, &mut name)
+            .id(egui::Id::unique(PLACE_NAME_FIELD))
+            .hint_text(hint)
+            .desired_width(f32::INFINITY),
+    );
+    // The hint is only a placeholder, so the field gets a name of its own.
+    ui.ctx()
+        .accesskit_node_builder(field.id, |node| node.set_label(hint));
+    if field.changed() {
+        messages.push(Message::PlaceName(name));
+    }
+    // Asked before the field takes the focus back, which Enter took.
+    let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    // It opens ready to be typed in, and is again after a try that failed.
+    if !dialog.busy && ui.memory(|memory| memory.focused().is_none()) {
+        field.request_focus();
+    }
+    entered
+}
+
+/// What deleting a folder, with `inside` folders in it, or a label does.
+fn deletion_detail(folder: bool, inside: usize) -> String {
+    if !folder {
+        return "The label comes off every conversation that carries it. The conversations stay \
+            where they are."
+            .to_owned();
+    }
+    let with_it = match inside {
+        0 => String::new(),
+        1 => " The folder inside it is deleted with it.".to_owned(),
+        inside => format!(" The {inside} folders inside it are deleted with it."),
+    };
+    format!("{FOLDER_DELETION}{with_it}")
+}
+
+/// The colors Proton takes for a label, as dots, the chosen one ringed.
+fn color_choice(ui: &mut egui::Ui, chosen: [u8; 3], messages: &mut Vec<Message>) {
+    let size = theme::text_size(ui, COLOR_DOT_SIZE);
+    // Two rows of ten where the dialog is wide enough, the darker of each
+    // color under it.
+    for row in LABEL_COLORS.chunks(LABEL_COLORS.len() / 2) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(COLOR_DOT_GAP, COLOR_DOT_GAP);
+            for &(color, name) in row {
+                let on = color == chosen;
+                let (rect, dot) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
+                let [r, g, b] = color;
+                let fill = Color32::from_rgb(r, g, b);
+                let ring = ui.visuals().widgets.inactive.fg_stroke.color;
+                let painter = ui.painter();
+                painter.circle_filled(rect.center(), size / 2.0 - 4.0, fill);
+                if on {
+                    painter.circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(2.0, ring));
+                } else if dot.hovered() && ui.is_enabled() {
+                    painter.circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(1.0, ring));
+                }
+                dot.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), on, name)
+                });
+                if dot.on_hover_text(name).clicked() && !on {
+                    messages.push(Message::PlaceColor(color));
+                }
+            }
+        });
+    }
 }
 
 fn sidebar_account(ui: &mut egui::Ui, app: &App, messages: &mut Vec<Message>) {
@@ -825,7 +1030,7 @@ fn folder_button(
     folder: Folder,
     look: PlaceLook,
     messages: &mut Vec<Message>,
-) {
+) -> egui::Response {
     let icon = folder_icon(&folder);
     let unread = mailbox
         .counts()
@@ -839,6 +1044,7 @@ fn folder_button(
     if response.clicked() {
         messages.push(Message::SelectFolder(folder));
     }
+    response
 }
 
 /// One place of the sidebar: its icon, in `icon_color` or else its text's,
@@ -1317,6 +1523,7 @@ fn conversation_pane(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             refresh_button(ui, app, mailbox, messages);
             empty_button(ui, app, mailbox, messages);
+            place_menu_button(ui, app, mailbox, messages);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::Label::new(list_title(ui, title)).truncate());
             });
@@ -1821,6 +2028,21 @@ const FOLDER_HEIGHT: f32 = 31.0;
 const NEW_MESSAGE_HEIGHT: f32 = 34.0;
 /// How far each folder a subfolder sits in moves it right.
 const SUBFOLDER_INDENT: f32 = 14.0;
+/// The room above the heading of the folders or of the labels. Its row is
+/// taller than its words, which sit as far from the place above as before
+/// the row took the folders' button.
+const PLACES_HEADING_GAP: f32 = 7.0;
+/// The field a new folder is named in.
+const PLACE_NAME_FIELD: &str = "place-name";
+/// Wide enough for the longest thing to do with a folder beside its icon.
+const PLACE_MENU_WIDTH: f32 = 190.0;
+/// A color of a label to choose, the ring of the chosen one included, and
+/// the room between two.
+const COLOR_DOT_SIZE: f32 = 26.0;
+const COLOR_DOT_GAP: f32 = 6.0;
+/// What deleting a folder does with its mail.
+const FOLDER_DELETION: &str = "Its conversations are not deleted: they stay in your account, \
+    out of any folder, where a search finds them.";
 /// Virtualized rows must draw at this height, times the scale text is drawn
 /// at, to stay aligned with scrolling.
 const ROW_HEIGHT: f32 = 60.0;

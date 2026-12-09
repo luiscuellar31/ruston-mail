@@ -1229,6 +1229,9 @@ impl eframe::App for DesktopApp {
             pass.messages
                 .extend(reader::deletion_dialog(&context, deletion));
         }
+        if let Some(dialog) = self.app.place_dialog() {
+            mailbox::place_dialog(&context, dialog, &mut pass.messages);
+        }
         // The discard confirmation owns the decision even if input for the
         // same frame was already queued in a pane or the child composer.
         if self.pending_discard.is_some() {

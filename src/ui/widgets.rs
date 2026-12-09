@@ -500,29 +500,47 @@ pub fn confirmation_with<T: Clone>(
     dismissed: T,
 ) -> Option<T> {
     let mut decision = None;
+    let closed = dialog(context, id, question, |ui| {
+        detail(ui);
+        ui.horizontal_wrapped(|ui| {
+            for (label, emphasis, choice) in choices {
+                if ui.add(dialog_button(label, *emphasis)).clicked() {
+                    decision = Some(choice.clone());
+                }
+            }
+        });
+    });
+    if decision.is_none() && closed {
+        decision = Some(dismissed);
+    }
+    decision
+}
+
+/// A dialog over the window, under `heading`. Returns whether Escape or a
+/// click outside asked to close it.
+pub fn dialog(
+    context: &egui::Context,
+    id: &str,
+    heading: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let width = (context.content_rect().width() - 48.0).clamp(0.0, 440.0);
     let frame = egui::Frame::popup(&context.style_of(context.theme())).inner_margin(20);
-    let modal = egui::Modal::new(Id::unique(id))
+    egui::Modal::new(Id::unique(id))
         .frame(frame)
         .show(context, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-            ui.heading(egui::RichText::new(question).strong());
-            detail(ui);
-            ui.horizontal_wrapped(|ui| {
-                for (label, emphasis, choice) in choices {
-                    let button =
-                        egui::Button::new(*label).min_size(egui::vec2(0.0, DIALOG_BUTTON_HEIGHT));
-                    if ui.add(emphasized(button, *emphasis)).clicked() {
-                        decision = Some(choice.clone());
-                    }
-                }
-            });
-        });
-    if decision.is_none() && modal.should_close() {
-        decision = Some(dismissed);
-    }
-    decision
+            ui.heading(egui::RichText::new(heading).strong());
+            content(ui);
+        })
+        .should_close()
+}
+
+/// A choice at the foot of a [`dialog`].
+pub fn dialog_button(label: &str, emphasis: Emphasis) -> impl Widget + '_ {
+    let button = egui::Button::new(label).min_size(egui::vec2(0.0, DIALOG_BUTTON_HEIGHT));
+    emphasized(button, emphasis)
 }
 
 /// A line of small, muted text beside what it tells about: a count, a size,
