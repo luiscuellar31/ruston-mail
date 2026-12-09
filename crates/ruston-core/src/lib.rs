@@ -78,6 +78,7 @@ pub mod cache;
 pub mod crypto;
 pub mod error;
 pub mod html;
+pub mod local_labels;
 pub mod mail;
 pub mod model;
 mod private_file;

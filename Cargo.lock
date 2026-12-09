@@ -5874,6 +5874,7 @@ dependencies = [
  "cssparser",
  "directories",
  "futures",
+ "getrandom 0.4.3",
  "html5ever",
  "jiff",
  "keyring",
