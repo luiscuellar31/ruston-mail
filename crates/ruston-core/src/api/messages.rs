@@ -40,6 +40,8 @@ pub struct ListQuery {
     pub end: Option<i64>,
     /// The account address to list for, by its ID.
     pub address_id: Option<String>,
+    /// Only these items, by their IDs; any of them when there are none.
+    pub ids: Vec<String>,
 }
 
 impl ListQuery {
@@ -77,10 +79,13 @@ impl ListQuery {
         let by_time = req
             .query("Sort", "Time")
             .query("Desc", flag(!self.oldest_first));
-        filters
+        let filtered = filters
             .into_iter()
             .filter_map(|(name, value)| Some((name, value?)))
-            .fold(by_time, |req, (name, value)| req.query(name, value))
+            .fold(by_time, |req, (name, value)| req.query(name, value));
+        self.ids
+            .iter()
+            .fold(filtered, |req, id| req.query("ID[]", id.as_str()))
     }
 }
 
@@ -275,6 +280,7 @@ mod tests {
             begin: Some(1_700_000_000),
             end: Some(1_800_000_000),
             address_id: Some("address".into()),
+            ids: vec!["one".into(), "two".into()],
         };
         assert_eq!(
             sent(&every),
@@ -293,6 +299,8 @@ mod tests {
                 "Begin=1700000000",
                 "End=1800000000",
                 "AddressID=address",
+                "ID[]=one",
+                "ID[]=two",
             ]
         );
     }
