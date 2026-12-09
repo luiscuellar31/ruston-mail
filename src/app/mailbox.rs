@@ -3036,7 +3036,8 @@ fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
 /// Whether a view lists mail by a name it carries, Starred or a label, rather
 /// than by the folder it sits in.
 fn lists_by_label(folder: &Folder) -> bool {
-    folder.system() == Some(MailFolder::Starred) || folder.kind() == Some(CustomKind::Label)
+    folder.system() == Some(MailFolder::Starred)
+        || matches!(folder.kind(), Some(CustomKind::Label | CustomKind::Local))
 }
 
 #[cfg(test)]

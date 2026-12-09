@@ -270,11 +270,26 @@ impl App {
             page_size,
         } = request;
 
+        // A label of this device lists the conversations it holds the IDs
+        // of, wherever Proton keeps them.
+        let held = folder.is_local().then(|| {
+            let id = folder.custom_id().unwrap_or_default();
+            self.local_labels().conversations(id).to_vec()
+        });
         Effects::perform(
             async move {
-                backend
-                    .list_conversations(&folder, filter, order, page, page_size)
-                    .await
+                match held {
+                    Some(ids) => {
+                        backend
+                            .list_by_id(&ids, filter, order, page, page_size)
+                            .await
+                    }
+                    None => {
+                        backend
+                            .list_conversations(&folder, filter, order, page, page_size)
+                            .await
+                    }
+                }
             },
             move |result| Message::ConversationsLoaded(id, result),
         )
@@ -357,6 +372,7 @@ impl App {
             Ok(places) => {
                 self.session.folders = places.folders;
                 self.session.place_looks = places.looks;
+                self.show_local_labels();
             }
             // Without them the sidebar shows Proton's own until the next
             // refresh asks again. A list that did not arrive says nothing about
@@ -377,7 +393,10 @@ impl App {
             return Effects::none();
         };
 
-        let folders = self.session.folders.clone();
+        // Proton counts what it keeps; a label of this device is not asked
+        // about.
+        let mut folders = self.session.folders.clone();
+        folders.retain(|place| !place.is_local());
 
         Effects::perform(
             async move { backend.conversation_counts(&folders).await },

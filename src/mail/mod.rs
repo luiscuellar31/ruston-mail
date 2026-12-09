@@ -137,6 +137,28 @@ impl MailBackend {
         }
     }
 
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`, wherever they are: what a label of this device lists.
+    pub async fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+    ) -> Result<ConversationPage, MailboxError> {
+        match self {
+            Self::Proton(service) => {
+                service
+                    .list_by_id(ids, filter, order, page, page_size)
+                    .await
+            }
+            Self::Demo(service) => {
+                Ok(service.list_by_id(ids, filter, order, page, page_size, demo::now()))
+            }
+        }
+    }
+
     /// Checks whether an ambiguous multi-message conversation is only repeated
     /// inbound mail. Returns `Some(split_rows)` if proven independent inbound messages,
     /// or `None` if grouping should be kept or inspection failed/timed out.

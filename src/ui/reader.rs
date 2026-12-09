@@ -22,6 +22,7 @@ use crate::mail::{
 };
 use crate::settings::Reading;
 use ruston_core::html::rich::TableRow;
+use ruston_core::local_labels::LocalLabels;
 
 const SUBJECT_SIZE: f32 = 21.0;
 /// A sender's address beside their name.
@@ -57,6 +58,8 @@ pub(super) struct ReaderView<'a> {
     pub(super) mailbox: &'a Mailbox,
     /// The folders and labels a conversation can be moved to or given.
     pub(super) places: &'a [Folder],
+    /// The labels of this device, and the conversations that carry them.
+    pub(super) local: &'a LocalLabels,
     pub(super) actions_available: bool,
     pub(super) saves: AttachmentSaves<'a>,
     pub(super) reading: Reading,
@@ -552,11 +555,18 @@ fn reading_column(
         .last()
         .map(|message| message.id.as_str());
     if let Some(summary) = summary {
+        // Besides the labels Proton says it carries, those of this device.
+        let local = mailbox
+            .row_conversation(summary)
+            .into_iter()
+            .flat_map(|conversation| view.local.carried_by(conversation))
+            .map(str::to_owned);
+        let carried: Vec<String> = detail_data.labels.iter().cloned().chain(local).collect();
         let buttons = action_buttons(
             mailbox.selected_location(),
             mailbox.folder(),
             view.places,
-            labels_carried(view.places, &detail_data.labels),
+            labels_carried(view.places, &carried),
             flags(summary.unread, summary.starred),
         );
         // An action asked for while another is on its way waits its turn.
@@ -1245,7 +1255,7 @@ fn wrap_for(ui: &mut egui::Ui, width: f32) {
 fn labels_carried<'a>(places: &'a [Folder], carried: &[String]) -> Vec<(&'a Folder, bool)> {
     places
         .iter()
-        .filter(|place| place.kind() == Some(CustomKind::Label))
+        .filter(|place| matches!(place.kind(), Some(CustomKind::Label | CustomKind::Local)))
         .map(|label| {
             let on = label
                 .custom_id()
@@ -1263,7 +1273,14 @@ fn label_list(ui: &mut egui::Ui, labels: &[(&Folder, bool)]) -> Option<MailActio
         .max_height(MENU_MAX_HEIGHT)
         .show(ui, |ui| {
             let mut switched = None;
-            for &(label, carried) in labels {
+            for (at, &(label, carried)) in labels.iter().enumerate() {
+                // Those only this device keeps come last, under their name.
+                if label.is_local() && !labels[..at].iter().any(|(before, _)| before.is_local()) {
+                    if at > 0 {
+                        ui.separator();
+                    }
+                    widgets::detail(ui, "ON THIS DEVICE");
+                }
                 let mut on = carried;
                 if ui
                     .add(widgets::Checkbox::new(&mut on, label.name()))

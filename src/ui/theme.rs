@@ -209,6 +209,8 @@ pub enum Icon {
     Rename,
     /// What else can be done with what is shown.
     More,
+    /// What this device alone keeps.
+    Device,
     Reply,
     ReplyAll,
     Forward,
@@ -270,6 +272,7 @@ impl Icon {
             Self::Plus => egui::include_image!("../../assets/icons/bootstrap/plus-lg.svg"),
             Self::Rename => egui::include_image!("../../assets/icons/bootstrap/pencil.svg"),
             Self::More => egui::include_image!("../../assets/icons/bootstrap/three-dots.svg"),
+            Self::Device => egui::include_image!("../../assets/icons/bootstrap/laptop.svg"),
             Self::Reply => egui::include_image!("../../assets/icons/bootstrap/reply.svg"),
             Self::ReplyAll => egui::include_image!("../../assets/icons/bootstrap/reply-all.svg"),
             Self::Forward => {

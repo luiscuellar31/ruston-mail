@@ -1323,3 +1323,11 @@ fn a_filter_and_an_order_become_what_core_asks_proton_for() {
         (Some(false), false, true)
     );
 }
+
+#[test]
+fn a_label_of_this_device_is_never_named_to_proton() {
+    let bills = Folder::local("local-1", "Bills");
+    // What is read or done under it is read or done in All mail.
+    assert_eq!(label_id(&bills), label_ids::ALL_MAIL);
+    assert_eq!(context_label(Some(&bills)), label_ids::ALL_MAIL);
+}

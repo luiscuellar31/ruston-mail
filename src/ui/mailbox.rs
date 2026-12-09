@@ -443,6 +443,7 @@ fn reading_pane(
         let view = reader::ReaderView {
             mailbox,
             places: app.folders(),
+            local: app.local_labels(),
             actions_available: app.mailbox_actions_available(),
             saves: reader::AttachmentSaves {
                 saving: app.saving_attachment(),
@@ -576,10 +577,12 @@ fn sidebar_content(
 
     // The account's own folders and labels each come under a heading, as
     // in Proton's web client, so a folder of its own is not read as one of
-    // Proton's.
+    // Proton's; the labels only this device keeps come under one that says
+    // so.
     for (heading, kind) in [
         ("FOLDERS", CustomKind::Folder),
         ("LABELS", CustomKind::Label),
+        ("ON THIS DEVICE", CustomKind::Local),
     ] {
         let places: Vec<_> = app
             .folders()
@@ -594,6 +597,7 @@ fn sidebar_content(
         let (new, make) = match kind {
             CustomKind::Folder => ("New folder", Message::NewFolder(NewFolderFor::Itself)),
             CustomKind::Label => ("New label", Message::NewLabel),
+            CustomKind::Local => ("New label on this device", Message::NewLocalLabel),
         };
         if row_end_button(ui, row, theme::Icon::Plus, new).clicked() {
             messages.push(make);
@@ -645,7 +649,7 @@ fn place_menu_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: 
     let place = mailbox.folder();
     let name = match place.kind() {
         Some(CustomKind::Folder) => "Folder options",
-        Some(CustomKind::Label) => "Label options",
+        Some(CustomKind::Label | CustomKind::Local) => "Label options",
         None => return,
     };
     if mailbox.shown_search_query().is_some() {
@@ -701,6 +705,7 @@ pub(super) fn place_dialog(
     messages: &mut Vec<Message>,
 ) {
     let folder = dialog.kind() == CustomKind::Folder;
+    let local = dialog.kind() == CustomKind::Local;
     let heading = match (&dialog.task, dialog.moving()) {
         (
             PlaceTask::Make {
@@ -709,6 +714,7 @@ pub(super) fn place_dialog(
             },
             _,
         ) => format!("New folder in {}", parent.name()),
+        (PlaceTask::Make { .. }, _) if local => "New label on this device".to_owned(),
         (PlaceTask::Make { .. }, _) if !folder => "New label".to_owned(),
         (PlaceTask::Make { .. }, 0) => "New folder".to_owned(),
         (PlaceTask::Make { .. }, 1) => "Move to a new folder".to_owned(),
@@ -737,6 +743,9 @@ pub(super) fn place_dialog(
                 if let Some(chosen) = dialog.color {
                     ui.add_enabled_ui(!dialog.busy, |ui| color_choice(ui, chosen, messages));
                 }
+                if local {
+                    widgets::detail(ui, LOCAL_LABEL_NOTE);
+                }
                 entered
             }
         };
@@ -764,7 +773,7 @@ pub(super) fn place_dialog(
 fn place_name_field(ui: &mut egui::Ui, dialog: &PlaceDialog, messages: &mut Vec<Message>) -> bool {
     let hint = match dialog.kind() {
         CustomKind::Folder => "Folder name",
-        CustomKind::Label => "Label name",
+        CustomKind::Label | CustomKind::Local => "Label name",
     };
     let mut name = dialog.name.clone();
     let field = ui.add_enabled(
@@ -1280,6 +1289,11 @@ fn folded_sidebar(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mu
             for (kind, icon, name) in [
                 (CustomKind::Folder, theme::Icon::Folder, "Folders"),
                 (CustomKind::Label, theme::Icon::Label, "Labels"),
+                (
+                    CustomKind::Local,
+                    theme::Icon::Device,
+                    "Labels on this device",
+                ),
             ] {
                 let places: Vec<&Folder> = app
                     .folders()
@@ -1429,7 +1443,7 @@ pub(super) fn folder_icon(folder: &Folder) -> theme::Icon {
             ..
         } => theme::Icon::Folder,
         Folder::Custom {
-            kind: CustomKind::Label,
+            kind: CustomKind::Label | CustomKind::Local,
             ..
         } => theme::Icon::Label,
     }
@@ -2040,6 +2054,9 @@ const PLACE_MENU_WIDTH: f32 = 190.0;
 /// the room between two.
 const COLOR_DOT_SIZE: f32 = 26.0;
 const COLOR_DOT_GAP: f32 = 6.0;
+/// What sets a label of this device apart from one of Proton's.
+const LOCAL_LABEL_NOTE: &str = "Kept on this device only: Proton and your other devices do not \
+    show it.";
 /// What deleting a folder does with its mail.
 const FOLDER_DELETION: &str = "Its conversations are not deleted: they stay in your account, \
     out of any folder, where a search finds them.";
@@ -2294,6 +2311,7 @@ fn list_row(
     now: &ZonedDateTime,
     messages: &mut Vec<Message>,
 ) {
+    let conversation = &*with_local_labels(mailbox, conversation, labels);
     let selected = mailbox.is_chosen(&conversation.id);
     let response = ui
         .push_id(&conversation.id, |ui| {
@@ -2387,6 +2405,9 @@ struct RowLabel<'a> {
     id: &'a str,
     name: &'a str,
     color: Color32,
+    /// The conversations that carry it, for a label of this device: a row
+    /// does not come from Proton saying so itself.
+    carried_by: &'a [String],
 }
 
 /// The account's labels, in the sidebar's order, as rows mark them.
@@ -2397,15 +2418,40 @@ fn row_labels(app: &App) -> Vec<RowLabel<'_>> {
             Folder::Custom {
                 id,
                 name,
-                kind: CustomKind::Label,
+                kind: CustomKind::Label | CustomKind::Local,
             } => Some(RowLabel {
                 id,
                 name,
                 color: label_color(app.place_look(folder)),
+                carried_by: app.local_labels().conversations(id),
             }),
             _ => None,
         })
         .collect()
+}
+
+/// `row` as its marks and its menu read it: carrying, besides what Proton
+/// says, the labels of this device its conversation was given. A message
+/// listed on its own is part of the conversation that carries them.
+fn with_local_labels<'a>(
+    mailbox: &Mailbox,
+    row: &'a ConversationSummary,
+    labels: &[RowLabel],
+) -> std::borrow::Cow<'a, ConversationSummary> {
+    let conversation = mailbox.row_conversation(row);
+    let local: Vec<String> = labels
+        .iter()
+        .filter(|label| {
+            conversation.is_some_and(|id| label.carried_by.iter().any(|known| known == id))
+        })
+        .map(|label| label.id.to_owned())
+        .collect();
+    if local.is_empty() {
+        return std::borrow::Cow::Borrowed(row);
+    }
+    let mut marked = row.clone();
+    marked.labels.extend(local);
+    std::borrow::Cow::Owned(marked)
 }
 
 /// Paints a dot in each label's color, the first ones up to

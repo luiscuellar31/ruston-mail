@@ -11,6 +11,7 @@ mod folders;
 mod inspections;
 mod keyboard;
 mod links;
+mod local_labels;
 mod mailto;
 mod notifications;
 mod pictures;

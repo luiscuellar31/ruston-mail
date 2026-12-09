@@ -215,6 +215,41 @@ impl ProtonMailService {
         })
     }
 
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`: what a label of this device lists. Proton is asked for all
+    /// of them, wherever they are, and they are put in order here; each
+    /// stays one row, as a search's results do.
+    // shortcut: every page asks Proton for the whole label, 50 IDs to a
+    // request; keep each conversation's time beside its ID once labels of
+    // thousands are common.
+    pub async fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+    ) -> Result<ConversationPage, MailboxError> {
+        let options = list_options(filter, order);
+        let found = timed(self.client.conversations_by_id(ids, options)).await?;
+        let mut rows: Vec<ConversationSummary> = found
+            .into_iter()
+            .map(|conversation| summarize(conversation, &Folder::INBOX))
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(order.rank(row.time.unwrap_or_default())));
+        let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+        let conversations = rows
+            .into_iter()
+            .skip((page as usize).saturating_mul(page_size as usize))
+            .take(page_size as usize)
+            .collect();
+        Ok(ConversationPage {
+            conversations,
+            total,
+            inspect_candidates: Vec::new(),
+        })
+    }
+
     /// Checks whether an ambiguous multi-message conversation is only repeated
     /// inbound mail. Returns `Some(split_rows)` if proven independent inbound messages,
     /// or `None` if grouping should be kept or inspection failed/timed out.
@@ -252,6 +287,10 @@ impl ProtonMailService {
         color: Option<[u8; 3]>,
         inside: Option<&Folder>,
     ) -> Result<Folder, FolderError> {
+        // A label of this device is the app's to keep, never Proton's.
+        if kind == CustomKind::Local {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        }
         let color = color.map_or_else(|| NEW_FOLDER_COLOR.to_owned(), hex);
         let folder = kind == CustomKind::Folder;
         let inside = inside.and_then(Folder::custom_id);
@@ -793,6 +832,12 @@ fn list_options(filter: ListFilter, order: ListOrder) -> ListOptions {
 /// Maps folders to Proton wire identifiers.
 fn label_id(folder: &Folder) -> &str {
     match folder {
+        // A label of this device is no place of Proton's: what is read or
+        // done under it is read or done in All mail, as for a search's rows.
+        Folder::Custom {
+            kind: CustomKind::Local,
+            ..
+        } => label_ids::ALL_MAIL,
         Folder::Custom { id, .. } => id,
         Folder::System(folder) => system_label_id(*folder),
     }

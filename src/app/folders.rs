@@ -160,11 +160,12 @@ impl App {
         }
     }
 
-    /// Asks for the name and the color of a label to make.
-    pub(super) fn name_new_label(&mut self) {
+    /// Asks for the name and the color of a label to make: one of Proton's,
+    /// or one this device keeps, as `kind` says.
+    pub(super) fn name_new_label(&mut self, kind: CustomKind) {
         self.ask_of_place(
             PlaceTask::Make {
-                kind: CustomKind::Label,
+                kind,
                 inside: None,
                 rows: Vec::new(),
             },
@@ -178,7 +179,7 @@ impl App {
         if !self.session.folders.contains(&place) {
             return;
         }
-        let color = (place.kind() == Some(CustomKind::Label))
+        let color = (place.kind() != Some(CustomKind::Folder))
             .then(|| self.place_look(&place).color)
             .flatten();
         let name = place.name().to_owned();
@@ -224,7 +225,7 @@ impl App {
     pub(super) fn color_place(&mut self, color: [u8; 3]) {
         if let Some(dialog) = self.session.place_dialog.as_mut()
             && !dialog.busy
-            && dialog.kind() == CustomKind::Label
+            && dialog.kind() != CustomKind::Folder
         {
             dialog.color = Some(color);
             dialog.error = None;
@@ -239,7 +240,8 @@ impl App {
         }
     }
 
-    /// Asks Proton for what the dialog says.
+    /// Asks Proton for what the dialog says, unless it is about a label of
+    /// this device, which is the app's own to change.
     pub(super) fn confirm_place(&mut self) -> Effects {
         let Some(dialog) = self
             .session
@@ -249,6 +251,9 @@ impl App {
         else {
             return Effects::none();
         };
+        if dialog.kind() == CustomKind::Local {
+            return self.confirm_local_place();
+        }
         let Some(backend) = self.backend.clone() else {
             return Effects::none();
         };
@@ -366,7 +371,8 @@ impl App {
 
     /// Lists `place`, just made: a folder inside another after what that one
     /// holds, a step deeper; any other folder after the folders, which come
-    /// before the labels; and a label after the rest.
+    /// before the labels; and a label after Proton's others, before those of
+    /// this device.
     fn show_new_place(&mut self, place: &Folder, inside: Option<&Folder>, color: Option<[u8; 3]>) {
         let places = &self.session.folders;
         if places.contains(place) {
@@ -376,10 +382,10 @@ impl App {
             let end = self.with_what_is_inside(parent)?.end;
             Some((end, self.place_look(parent).depth + 1))
         });
-        let is_label = |listed: &Folder| listed.kind() == Some(CustomKind::Label);
+        let is_folder = |listed: &Folder| listed.kind() == Some(CustomKind::Folder);
         let after_its_kind = match place.kind() {
-            Some(CustomKind::Folder) => places.iter().position(is_label),
-            _ => None,
+            Some(CustomKind::Folder) => places.iter().position(|listed| !is_folder(listed)),
+            _ => places.iter().position(Folder::is_local),
         };
         let (at, depth) = under.unwrap_or((after_its_kind.unwrap_or(places.len()), 0));
         self.session.folders.insert(at, place.clone());

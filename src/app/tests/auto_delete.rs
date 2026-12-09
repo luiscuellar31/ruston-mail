@@ -28,7 +28,7 @@ fn turn_on(app: &mut App, after: DeleteAfter) -> Effects {
 }
 
 /// Runs what `effects` ask for, as the shell would, handing results back.
-async fn settle(app: &mut App, effects: Effects) {
+pub(super) async fn settle(app: &mut App, effects: Effects) {
     for effect in effects.into_iter() {
         match effect {
             Effect::Future(work) => {

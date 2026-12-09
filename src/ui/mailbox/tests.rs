@@ -912,6 +912,118 @@ fn the_list_of_an_own_place_carries_the_button_of_its_menu() {
 }
 
 #[test]
+fn labels_of_this_device_come_under_a_heading_of_their_own_with_its_button() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::FoldersLoaded(
+        1,
+        Ok(crate::mail::demo::own_places()),
+    ));
+    let mut state = UiState::default();
+    let size = egui::vec2(1100.0, 1000.0);
+    let named = |buttons: &[(String, egui::Rect, bool)], name: &str| {
+        buttons
+            .iter()
+            .find(|(label, ..)| label == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .1
+    };
+
+    // Without any, the heading stays, for its button to make the first.
+    accessible_frame(&context, &app, &mut state, size, None);
+    let (_, buttons) = accessible_frame(&context, &app, &mut state, size, None);
+    let new = named(&buttons, "New label on this device");
+    assert!(named(&buttons, "Travel").bottom() <= new.top());
+    assert_eq!(new.right(), named(&buttons, "New label").right());
+    let (messages, _) = accessible_frame(&context, &app, &mut state, size, Some(new.center()));
+    assert!(
+        matches!(messages.as_slice(), [Message::NewLocalLabel]),
+        "the button did not ask for a label of this device"
+    );
+
+    for message in [
+        Message::NewLocalLabel,
+        Message::PlaceName("Bills".into()),
+        Message::ConfirmPlace,
+    ] {
+        let _ = app.update(message);
+    }
+    accessible_frame(&context, &app, &mut state, size, None);
+    let (_, buttons) = accessible_frame(&context, &app, &mut state, size, None);
+    let bills = named(&buttons, "Bills");
+    assert!(named(&buttons, "New label on this device").bottom() <= bills.top());
+    let (messages, _) = accessible_frame(&context, &app, &mut state, size, Some(bills.center()));
+    assert!(
+        matches!(messages.as_slice(), [Message::SelectFolder(label)] if label.is_local()),
+        "the label did not open"
+    );
+}
+
+#[test]
+fn a_label_of_this_device_says_in_its_dialog_where_it_is_kept() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::NewLocalLabel);
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "New label on this device").is_some());
+    assert!(visible_text_rect(&shapes, LOCAL_LABEL_NOTE).is_some());
+    let (_, colors) = place_colors_frame(&context, &app, Vec::new());
+    assert_eq!(colors.len(), LABEL_COLORS.len());
+
+    // One of Proton's says no such thing.
+    let _ = app.update(Message::CancelPlace);
+    let _ = app.update(Message::NewLabel);
+    new_folder_frame(&context, &app, Vec::new());
+    let (_, shapes) = new_folder_frame(&context, &app, Vec::new());
+    assert!(visible_text_rect(&shapes, "New label").is_some());
+    assert!(visible_text_rect(&shapes, LOCAL_LABEL_NOTE).is_none());
+}
+
+#[test]
+fn a_row_carries_the_labels_of_this_device_given_to_its_conversation() {
+    let (mut app, _) = App::boot(true, Settings::default());
+    let page = crate::mail::demo::DemoMailbox::new().list_conversations(
+        &Folder::INBOX,
+        0,
+        50,
+        crate::mail::demo::now(),
+    );
+    let _ = app.update(Message::ConversationsLoaded(1, page));
+    for message in [
+        Message::NewLocalLabel,
+        Message::PlaceName("Bills".into()),
+        Message::ConfirmPlace,
+    ] {
+        let _ = app.update(message);
+    }
+    let bills = app.folders().last().cloned().expect("the label made");
+    let rows = app.mailbox().unwrap().conversations().to_vec();
+    let given = crate::mail::MailAction::SetLabel {
+        label: bills.clone(),
+        on: true,
+    };
+    let _ = app.update(Message::ApplyRowAction(rows[1].id.clone(), given));
+
+    let labels = row_labels(&app);
+    assert!(labels.iter().any(|label| label.name == "Bills"));
+    let mailbox = app.mailbox().unwrap();
+    let marked = with_local_labels(mailbox, &rows[1], &labels);
+    assert_eq!(
+        marked.labels.last().map(String::as_str),
+        bills.custom_id(),
+        "its marks and its menu read the label"
+    );
+    // Any other row is read as it came.
+    let plain = with_local_labels(mailbox, &rows[0], &labels);
+    assert!(matches!(plain, std::borrow::Cow::Borrowed(_)));
+}
+
+#[test]
 fn compact_navigation_and_settings_fit_both_themes_at_high_zoom() {
     for appearance in [
         crate::settings::Appearance::Dark,
@@ -3753,6 +3865,7 @@ fn a_row_marks_the_account_labels_it_carries_in_their_colors() {
             id: name,
             name,
             color,
+            carried_by: &[],
         })
         .collect();
     let context = egui::Context::default();

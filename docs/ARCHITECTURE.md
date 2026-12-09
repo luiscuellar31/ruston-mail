@@ -693,8 +693,37 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   Proton words itself, such as a name already taken or one folder more than
   the plan allows, is shown as Proton sends it (`FolderError::Refused`) and
   keeps the dialog; an answer that never came also asks for the list again,
-  since the change may have been made. The demo keeps its folders and labels
-  as they are changed, with its mail, for the session. That block asks for
+  since the change may have been made.
+  A third heading, **On this device**, lists the labels kept for the account
+  on this device alone, which Proton never hears of. Core keeps them
+  ([`local_labels.rs`](../crates/ruston-core/src/local_labels.rs): names,
+  colors and the conversations that carry each) in a file named after the
+  account's ID, not its profile, in a `local-labels` folder beside the saved
+  sessions, so signing out leaves them and only that account's session reads
+  them again. Each is a place of kind `CustomKind::Local`, listed after
+  Proton's and put back there whenever Proton's are loaded again
+  (`show_local_labels` in
+  [`app/local_labels.rs`](../src/app/local_labels.rs)), so the sidebar, the
+  dialog and the Labels menus treat it as they do a label, while the app, not
+  the backend, answers for it: `confirm_place` makes, changes and deletes it,
+  a `SetLabel` with one marks the row's conversation (`set_local_label`; a
+  message's own row stands for its conversation), and the rows and the reader
+  read what a conversation carries from the labels in memory as they draw
+  (`with_local_labels`), leaving the mailbox's rows as Proton sent them.
+  Opening one asks Proton for the conversations it holds by their IDs in All
+  mail (`MailBackend::list_by_id`, core's `conversations_by_id`, 50 a
+  request), sorted and paged in memory; its rows are not split into messages
+  and it has no unread count. The adapter reads such a place as All mail
+  (`label_id`) and refuses to make one, so its ID is never sent. The file is
+  read when the mailbox opens. Each change (`local_labels::Change`) is made
+  in memory at once and queued for the file, which takes the queue off the UI
+  thread under the file's lock, on top of what it holds then
+  (`LocalLabelsFile::update`): the CLI's `local-labels` commands
+  ([`commands/local_labels.rs`](../crates/ruston-cli/src/commands/local_labels.rs))
+  change the same file the same way, so neither undoes the other, and the app
+  shows what the CLI changed when the account next opens. A new label's ID
+  is random (`new_id`), so both can make one at once. The demo keeps its
+  folders and labels as they are changed, with its mail, for the session. That block asks for
   one more frame only while its measured height is new, so a window too short
   for it does not redraw on every frame;
   [`ui/compose.rs`](../src/ui/compose.rs) scrolls the editor in both placements.
@@ -1710,6 +1739,7 @@ instead of an unknown outcome.
 | Offline demo data | [`src/mail/demo.rs`](../src/mail/demo.rs), [`crates/ruston-cli/src/demo.rs`](../crates/ruston-cli/src/demo.rs) | Each frontend's entry point |
 | Desktop identity and icons | [`src/ui/identity.rs`](../src/ui/identity.rs), [`build.rs`](../build.rs) | [`packaging/linux/`](../packaging/linux/), [`assets/icons/hicolor/`](../assets/icons/hicolor/), [`assets/windows/`](../assets/windows/), [`packaging/macos/`](../packaging/macos/) |
 | macOS menus, window chrome, and safe root closing | [`src/ui/macos.rs`](../src/ui/macos.rs), [`src/ui/close.rs`](../src/ui/close.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/ui/theme.rs`](../src/ui/theme.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/app/compose.rs`](../src/app/compose.rs) |
+| Labels kept on this device | Core [`local_labels.rs`](../crates/ruston-core/src/local_labels.rs), [`src/app/local_labels.rs`](../src/app/local_labels.rs), [`commands/local_labels.rs`](../crates/ruston-cli/src/commands/local_labels.rs) | [`src/app/folders.rs`](../src/app/folders.rs), [`src/app/listing.rs`](../src/app/listing.rs), [`src/ui/mailbox.rs`](../src/ui/mailbox.rs), [`src/ui/reader.rs`](../src/ui/reader.rs), core [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs) |
 | Deleting Trash and Spam on its own | [`src/auto_delete.rs`](../src/auto_delete.rs), [`src/app/auto_delete.rs`](../src/app/auto_delete.rs) | [`src/accounts.rs`](../src/accounts.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), [privacy guide](PRIVACY.md) |
 | Desktop new-mail detection and notifications | [`src/app/notifications.rs`](../src/app/notifications.rs), [`src/ui/notifications.rs`](../src/ui/notifications.rs) | [`src/ui/auto_refresh.rs`](../src/ui/auto_refresh.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), native [`src/ui/notifications/`](../src/ui/notifications/) |
 | Build, packaging, and CI | [Workspace manifest](../Cargo.toml), [`packaging/`](../packaging/) | [CI workflows](../.github/workflows/), [development guide](DEVELOPMENT.md) |
@@ -1730,7 +1760,8 @@ address signing in under a profile is another account, which starts in its own
 Inbox, deleting nothing on its own and with no signature. An account that deletes on its own keeps
 its last check in `auto-delete-<profile>.json` beside the settings, which
 turning that off, signing out, or another account opening under the profile
-forgets. One account is open at a time
+forgets. The labels an account keeps on this device are not there: core
+keeps them by account, and they outlast its session. One account is open at a time
 ([`src/app/accounts.rs`](../src/app/accounts.rs)). Switching closes the open
 mailbox as signing out does, dropping every piece of that session's state,
 but revokes nothing: the session stays saved, and the other account's opens

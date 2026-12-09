@@ -376,6 +376,58 @@ fn the_move_menus_offer_a_folder_to_make_for_their_rows() {
 }
 
 #[test]
+fn the_labels_of_this_device_come_last_in_a_label_menu_under_their_name() {
+    let places = [
+        Folder::custom("f1", "Invoices"),
+        Folder::label("work", "Work"),
+        Folder::local("local-1", "Bills"),
+    ];
+    let bills = &places[2];
+    let labels = labels_carried(&places, &["local-1".to_owned()]);
+    let listed: Vec<(&str, bool)> = labels
+        .iter()
+        .map(|(label, on)| (label.name(), *on))
+        .collect();
+    assert_eq!(listed, [("Work", false), ("Bills", true)]);
+
+    let context = egui::Context::default();
+    theme::install(&context);
+    let input = egui::RawInput::default();
+    let frame = |input: egui::RawInput| {
+        let mut switched = None;
+        let output = context.run_ui(input, |ui| switched = label_list(ui, &labels));
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, switched)
+    };
+    let (shapes, _) = frame(input.clone());
+    let (work, heading, device) = (
+        text_rect(&shapes, "Work"),
+        text_rect(&shapes, "ON THIS DEVICE"),
+        text_rect(&shapes, "Bills"),
+    );
+    assert!(
+        work.bottom() <= heading.top() && heading.bottom() <= device.top(),
+        "{work:?} {heading:?} {device:?}"
+    );
+    let (_, switched) = frame(click_at(&input, device.center()));
+    assert_eq!(
+        switched,
+        Some(MailAction::SetLabel {
+            label: bills.clone(),
+            on: false,
+        })
+    );
+
+    // With no label of Proton's, the name alone says whose they are.
+    let only = [(bills, false)];
+    let output = context.run_ui(input, |ui| {
+        label_list(ui, &only);
+    });
+    assert!(visible_text_rect(&output.shapes, "ON THIS DEVICE").is_some());
+}
+
+#[test]
 fn a_long_link_scrolls_inside_its_prompt_and_leaves_the_buttons_in_view() {
     let link = PendingLink {
         url: format!("https://example.com/?{}", "tracking=1&".repeat(400)),
@@ -1474,6 +1526,7 @@ fn named_reader_frame(
         let view = ReaderView {
             mailbox,
             places,
+            local: &ruston_core::local_labels::LocalLabels::default(),
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading: Reading::default(),
@@ -1545,6 +1598,7 @@ fn reader_frame(
         let view = ReaderView {
             mailbox,
             places,
+            local: &ruston_core::local_labels::LocalLabels::default(),
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading,
@@ -3785,6 +3839,7 @@ fn selecting_frame(
             let view = ReaderView {
                 mailbox,
                 places: &[],
+                local: &ruston_core::local_labels::LocalLabels::default(),
                 actions_available: true,
                 saves: AttachmentSaves::default(),
                 reading: Reading::default(),

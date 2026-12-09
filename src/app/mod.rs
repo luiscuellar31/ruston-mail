@@ -11,6 +11,7 @@ mod keys;
 mod layout;
 mod links;
 mod listing;
+mod local_labels;
 mod mailbox;
 mod mailto;
 mod notifications;
@@ -36,10 +37,10 @@ use crate::settings::{Appearance, ComposePlacement, Panels, Settings, StartFolde
 const RESIZE_STEP: f32 = 8.0;
 
 use crate::mail::{
-    AuthError, BodyFormat, ConversationDetail, ConversationPage, ConversationSummary, Folder,
-    FolderError, IncomingMail, ListFilter, ListOrder, MailAction, MailBackend, MailboxCounts,
-    MailboxError, OwnPlaces, PlaceLook, ProtectionCheck, ProtonMailService, ResumeOutcome,
-    SendError, SignInOutcome, SignInPrompt, SummaryKind, demo::DemoMailbox,
+    AuthError, BodyFormat, ConversationDetail, ConversationPage, ConversationSummary, CustomKind,
+    Folder, FolderError, IncomingMail, ListFilter, ListOrder, MailAction, MailBackend,
+    MailboxCounts, MailboxError, OwnPlaces, PlaceLook, ProtectionCheck, ProtonMailService,
+    ResumeOutcome, SendError, SignInOutcome, SignInPrompt, SummaryKind, demo::DemoMailbox,
 };
 
 use attachments::AttachmentSave;
@@ -218,6 +219,8 @@ pub enum Message {
     NewFolderInside(Folder),
     /// Asks for the name and the color of a label to make.
     NewLabel,
+    /// Asks for the name and the color of a label this device keeps.
+    NewLocalLabel,
     /// Asks for another name for a folder or a label of the account's own,
     /// and another color for a label.
     EditPlace(Folder),
@@ -461,6 +464,8 @@ struct SessionState {
     auto_delete: auto_delete::Checks,
     /// The senders found to have no keys, as Settings last asked.
     senders_without_keys: Vec<String>,
+    /// The labels this device keeps for the account.
+    local: local_labels::Kept,
 }
 
 pub struct App {
@@ -506,6 +511,9 @@ pub struct App {
     /// The folder that keeps each account's own files, beside the settings
     /// of a real account; none for the demo's and for settings in memory.
     account_files: Option<PathBuf>,
+    /// The folder core keeps each account's labels of this device in, which
+    /// the command line reads too; none wherever `account_files` is none.
+    local_label_files: Option<PathBuf>,
     /// Settings changes and the last revision written to disk.
     /// The UI waits for resizing to settle before calling [`Self::save_settings`].
     settings_revision: u64,
@@ -564,6 +572,9 @@ impl App {
 
     fn new(settings: Settings) -> Self {
         let account_files = settings.account_files_folder();
+        let local_label_files = account_files
+            .as_ref()
+            .and_then(|_| ruston_core::local_labels::system_folder().ok());
         Self {
             demo_process: false,
             auth_state: AuthState::CheckingSession,
@@ -585,6 +596,7 @@ impl App {
             session: SessionState::default(),
             settings,
             account_files,
+            local_label_files,
             settings_revision: 0,
             settings_written: 0,
             settings_failed: None,
@@ -988,7 +1000,8 @@ impl App {
             Message::FoldersLoaded(epoch, result) => return self.finish_folders(epoch, result),
             Message::NewFolder(made_for) => self.name_new_folder(made_for),
             Message::NewFolderInside(folder) => self.name_new_folder_inside(folder),
-            Message::NewLabel => self.name_new_label(),
+            Message::NewLabel => self.name_new_label(CustomKind::Label),
+            Message::NewLocalLabel => self.name_new_label(CustomKind::Local),
             Message::EditPlace(place) => self.edit_place(place),
             Message::DeletePlace(place) => self.ask_to_delete_place(place),
             Message::PlaceName(name) => self.name_place(name),
@@ -1335,6 +1348,13 @@ impl App {
     fn apply_to_rows(&mut self, rows: Vec<String>, action: MailAction) -> Effects {
         if !self.auth_state.is_authenticated() || rows.is_empty() {
             return Effects::none();
+        }
+        // A label of this device is the app's own to give: no mailbox hears
+        // of it.
+        if let MailAction::SetLabel { label, on } = &action
+            && label.is_local()
+        {
+            return self.set_local_label(&rows, label, *on);
         }
         match self.backend.clone() {
             Some(MailBackend::Demo(service)) => self.apply_demo_action(&service, &rows, action),

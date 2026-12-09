@@ -54,6 +54,9 @@ pub enum CustomKind {
     Folder,
     /// A label: mail keeps its folder and carries this name as well.
     Label,
+    /// A label kept on this device alone: Proton does not know it, and its
+    /// ID is never sent there.
+    Local,
 }
 
 /// A system folder or account-owned folder/label.
@@ -89,6 +92,20 @@ impl Folder {
             name: name.into(),
             kind: CustomKind::Label,
         }
+    }
+
+    /// A label this device keeps for the account.
+    pub fn local(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::Custom {
+            id: id.into(),
+            name: name.into(),
+            kind: CustomKind::Local,
+        }
+    }
+
+    /// Whether this is a label only this device keeps.
+    pub fn is_local(&self) -> bool {
+        self.kind() == Some(CustomKind::Local)
     }
 
     pub fn name(&self) -> &str {

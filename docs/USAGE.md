@@ -104,10 +104,27 @@ it, and so does the button with three dots beside its name over its list:
   it; its conversations are not deleted, and stay in your account out of any
   folder, where a search finds them. A deleted label comes off every
   conversation that carries it. If the folder was open, the Inbox opens.
+
+Under **On this device** are labels Ruston Mail keeps for the account on this
+computer alone, as many as you like whatever your plan: Proton is never told
+of them, so Proton's own apps and your other devices do not show them. The
+**+** at the end of that heading makes one, with a name and a color; it is
+given to a conversation and taken away from the same **Labels** menus as
+Proton's labels, where these come last under **On this device**, marks its
+rows with a dot in its color, and opens from the sidebar as a list of the
+conversations that carry it, wherever each one is. It is renamed, recolored
+and deleted from the same menu as Proton's. Such a label goes on a whole
+conversation, not on one of its messages, and shows no unread count; an
+account last read in one opens in its Inbox the next time. These labels are
+the account's own: signing out leaves them on this computer, and they show
+again only once that same account is signed in, whichever of your accounts'
+places it takes; another account never sees them. The command line works on
+the same labels (`ruston-cli local-labels`), and what it changes while the
+app is open shows in the app the next time the account opens.
 The button beside **Ruston Mail** folds the sidebar into a strip of icons and
 gives its room to the reader: **New message**, Proton's folders, each with a
-dot while it holds unread mail, your folders and your labels behind a menu
-each, and **Settings** at the foot; each says its name when the pointer rests
+dot while it holds unread mail, your folders, your labels and the labels of
+this device behind a menu each, and **Settings** at the foot; each says its name when the pointer rests
 on it. The strip's top button unfolds it again, as does **View > Show
 Sidebar** (`Ctrl+Cmd+S`) on macOS; on Linux and Windows `F9` folds and
 unfolds it. Ruston Mail remembers the choice, and

@@ -109,11 +109,15 @@ impl Accounts {
             .unwrap_or(Folder::INBOX)
     }
 
-    /// Notes `folder` as the last one read in the open account.
+    /// Notes `folder` as the last one read in the open account. A label of
+    /// this device is noted as the Inbox: a version from before there were
+    /// any could not read settings that named one, and would start without
+    /// them all.
     pub fn set_folder(&mut self, folder: Folder) {
         let active = self.active.clone();
         if let Some(account) = self.get_mut(&active) {
-            account.folder = (folder != Folder::INBOX).then_some(folder);
+            let kept = folder != Folder::INBOX && !folder.is_local();
+            account.folder = kept.then_some(folder);
         }
     }
 
@@ -344,6 +348,10 @@ mod tests {
 
         // The Inbox is no folder of its own.
         accounts.set_folder(Folder::INBOX);
+        assert_eq!(accounts.get("ruston-2").unwrap().folder, None);
+        // Nor is a label of this device, which older settings cannot name.
+        accounts.set_folder(archive);
+        accounts.set_folder(Folder::local("local-1", "Bills"));
         assert_eq!(accounts.get("ruston-2").unwrap().folder, None);
     }
 

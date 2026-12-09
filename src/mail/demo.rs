@@ -146,23 +146,24 @@ impl DemoMailbox {
         let (places, made) = &mut *own;
         refuse_taken(places, name, None)?;
         let is_folder = |place: &Folder| place.kind() == Some(CustomKind::Folder);
-        let (at, depth) = match (kind, inside) {
-            (CustomKind::Label, _) => (places.folders.len(), 0),
+        let (at, depth, word) = match (kind, inside) {
+            (CustomKind::Label, _) => (places.folders.len(), 0, "label"),
             (CustomKind::Folder, None) => {
                 let folders = places.folders.iter().take_while(|place| is_folder(place));
-                (folders.count(), 0)
+                (folders.count(), 0, "folder")
             }
             (CustomKind::Folder, Some(parent)) => {
                 let all = with_what_is_inside(places, parent)
                     .ok_or(FolderError::Mailbox(MailboxError::Unavailable))?;
-                (all.end, depth_of(places, parent) + 1)
+                (all.end, depth_of(places, parent) + 1, "folder")
+            }
+            // A label of this device is the app's to keep, not a mailbox's.
+            (CustomKind::Local, _) => {
+                return Err(FolderError::Mailbox(MailboxError::Unavailable));
             }
         };
         *made += 1;
-        let id = match kind {
-            CustomKind::Folder => format!("demo-folder-{made}"),
-            CustomKind::Label => format!("demo-label-{made}"),
-        };
+        let id = format!("demo-{word}-{made}");
         let place = Folder::Custom {
             id: id.clone(),
             name: name.to_owned(),
@@ -285,6 +286,30 @@ impl DemoMailbox {
         Ok(list_from(
             &fixtures, folder, shows, order, page, page_size, now,
         ))
+    }
+
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`, wherever they are: what a label of this device lists.
+    pub fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+        now: i64,
+    ) -> ConversationPage {
+        let fixtures = self.lock();
+        let matching = fixtures
+            .iter()
+            .enumerate()
+            .filter(|(index, fixture)| {
+                !fixture.deleted
+                    && ids.contains(&conversation_id(*index))
+                    && filtered_in(fixture, filter)
+            })
+            .collect();
+        page_of(matching, order, page, page_size, now)
     }
 
     /// The signature the fictional account's Proton settings give the
