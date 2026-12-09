@@ -236,8 +236,8 @@ impl Client {
 
     /// Renames, recolors or moves a label or folder. What is `None` stays as
     /// it is. Proton's own apps send a label's name and color with every
-    /// change, so whichever of the two is not given is read from the account
-    /// first.
+    /// change, and Proton puts a folder sent without its parent at the top,
+    /// so whichever of the three is not given is read from the account first.
     pub async fn update_label(
         &self,
         id: &str,
@@ -245,8 +245,10 @@ impl Client {
         color: Option<&str>,
         parent: Option<&str>,
     ) -> Result<()> {
-        let (name, color) = match (name, color) {
-            (Some(name), Some(color)) => (name.to_owned(), color.to_owned()),
+        let (name, color, parent) = match (name, color, parent) {
+            (Some(name), Some(color), Some(parent)) => {
+                (name.to_owned(), color.to_owned(), Some(parent.to_owned()))
+            }
             _ => {
                 let current = self
                     .own_places()
@@ -259,6 +261,7 @@ impl Client {
                 (
                     name.map_or(current.name, str::to_owned),
                     color.map_or(current.color, str::to_owned),
+                    parent.map(str::to_owned).or(current.parent_id),
                 )
             }
         };
@@ -570,14 +573,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_label_update_with_both_name_and_color_asks_for_nothing_else() {
+    async fn a_renamed_folder_stays_inside_the_folder_it_is_in() {
         let server = MockServer::start().await;
-        let both = serde_json::json!({"Name": "Taxes", "Color": "#FF0000"});
-        expect_put(&server, "/core/v4/labels/label-1", both).await;
+        own_labels(
+            &server,
+            serde_json::json!([]),
+            serde_json::json!([
+                {"ID": "folder-0", "Name": "Money", "Color": "#8080FF", "Type": 3},
+                {"ID": "folder-1", "Name": "Tax", "Color": "#8080FF", "Type": 3,
+                 "ParentID": "folder-0"},
+            ]),
+        )
+        .await;
+        // Without its parent, Proton would put the folder at the top.
+        let renamed =
+            serde_json::json!({"Name": "Taxes", "Color": "#FF0000", "ParentID": "folder-0"});
+        expect_put(&server, "/core/v4/labels/folder-1", renamed).await;
+        let top = serde_json::json!({"Name": "Savings", "Color": "#8080FF"});
+        expect_put(&server, "/core/v4/labels/folder-0", top).await;
         let client = test_support::client(&server, Vec::new());
 
         client
-            .update_label("label-1", Some("Taxes"), Some("#FF0000"), None)
+            .update_label("folder-1", Some("Taxes"), Some("#FF0000"), None)
+            .await
+            .unwrap();
+        client
+            .update_label("folder-0", Some("Savings"), None, None)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_label_update_with_name_color_and_parent_asks_for_nothing_else() {
+        let server = MockServer::start().await;
+        let all = serde_json::json!({"Name": "Taxes", "Color": "#FF0000", "ParentID": "folder-0"});
+        expect_put(&server, "/core/v4/labels/label-1", all).await;
+        let client = test_support::client(&server, Vec::new());
+
+        client
+            .update_label("label-1", Some("Taxes"), Some("#FF0000"), Some("folder-0"))
             .await
             .unwrap();
         let asked = server.received_requests().await.unwrap();
