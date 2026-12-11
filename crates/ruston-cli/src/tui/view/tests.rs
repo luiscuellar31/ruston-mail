@@ -1146,6 +1146,86 @@ fn the_files_a_message_carries_are_listed_over_it() {
 }
 
 #[test]
+fn a_draft_opened_says_what_it_holds_and_that_its_formatting_is_not_kept() {
+    let mut app = with_mail("alex@example.test", "Quarterly report");
+    let content = ruston_core::DraftContent {
+        to: vec!["sam@proton.me".into()],
+        subject: "Plans".into(),
+        text: "See you there.".into(),
+        html: Some("<p>See <b>you</b> there.</p>".into()),
+        attachments: vec![ruston_core::Attachment {
+            name: "plan.pdf".into(),
+            size: 24_576,
+            ..ruston_core::Attachment::default()
+        }],
+        ..ruston_core::DraftContent::default()
+    };
+    let reopened = |content| Compose::reopened("me@example.test".into(), "d1".into(), content);
+    app.compose = Some(reopened(content.clone()));
+    let screen = text(&drawn(100, 20, &app, &Theme::new(false)));
+    for line in [
+        " Draft ",
+        "From     me@example.test",
+        "To       sam@proton.me",
+        "Subject  Plans",
+        "This draft has formatting, which changing its text here does not keep.",
+        "Saved with the draft: plan.pdf (24 KB)",
+        "See you there.",
+        "Esc save or close",
+    ] {
+        assert!(screen.contains(line), "{line} missing:\n{screen}");
+    }
+    // The warning fits a terminal 80 columns wide.
+    let screen = text(&drawn(80, 20, &app, &Theme::new(false)));
+    assert!(screen.contains("here does not keep."), "{screen}");
+    // The files it holds are listed with those attached, said to be its own.
+    app.compose.as_mut().unwrap().files = Some(super::super::compose::Files::default());
+    let screen = text(&drawn(100, 20, &app, &Theme::new(false)));
+    assert!(
+        screen.contains(" plan.pdf · 24 KB · saved with the draft"),
+        "{screen}"
+    );
+    assert!(!screen.contains("to be removed"), "{screen}");
+    // Delete marks it to leave the draft, and the editor names it no more.
+    for code in [KeyCode::Up, KeyCode::Delete] {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        app.compose.as_mut().unwrap().key(&key);
+    }
+    let screen = text(&drawn(100, 20, &app, &Theme::new(false)));
+    assert!(
+        screen.contains(" plan.pdf · 24 KB · saved with the draft, to be removed"),
+        "{screen}"
+    );
+    assert!(!screen.contains("Saved with the draft:"), "{screen}");
+    // A draft written as plain text has no formatting to lose.
+    app.compose = Some(reopened(ruston_core::DraftContent {
+        html: None,
+        ..content
+    }));
+    let screen = text(&drawn(100, 20, &app, &Theme::new(false)));
+    assert!(screen.contains(" Draft "), "{screen}");
+    assert!(!screen.contains("formatting"), "{screen}");
+}
+
+#[test]
+fn the_reader_says_how_to_go_on_writing_a_draft_it_shows() {
+    // A conversation whose newest message is in the place `label`.
+    let conversation = |label: &str| {
+        let mut newest = message("me@example.test", 1, 0, "Soon.");
+        if let ConversationMessage::Opened(message) = &mut newest {
+            message.meta.label_ids = vec![label.to_owned()];
+        }
+        opened(&[message("alex@example.test", 0, 0, "When?"), newest])
+    };
+    let app = conversation(label_ids::DRAFTS);
+    let screen = text(&drawn(120, 30, &app, &Theme::new(false)));
+    assert!(screen.contains("Draft:   E goes on writing it"), "{screen}");
+    let app = conversation(label_ids::SENT);
+    let screen = text(&drawn(120, 30, &app, &Theme::new(false)));
+    assert!(!screen.contains("goes on writing"), "{screen}");
+}
+
+#[test]
 fn sending_asks_naming_who_gets_it_and_how_proton_protects_it() {
     let mut app = with_mail("alex@example.test", "Quarterly report");
     app.update(Message::Compose);
@@ -1160,6 +1240,8 @@ fn sending_asks_naming_who_gets_it_and_how_proton_protects_it() {
                 subject: String::new(),
                 body: String::new(),
                 attachments: Vec::new(),
+                draft: None,
+                html: false,
             },
             files: vec!["plan.pdf (24 KB)".into()],
             checks,
@@ -1196,13 +1278,22 @@ fn sending_asks_naming_who_gets_it_and_how_proton_protects_it() {
         "{screen}"
     );
 
-    app.question = Some(Question::Discard);
+    app.question = Some(Question::Close { reopened: false });
     let screen = text(&drawn(100, 30, &app, &Theme::new(false)));
     for line in [
-        " Discard ",
-        "Discard the message you are writing?",
-        "This cannot be undone.",
-        "y discards it; any other key goes back to it.",
+        " Close ",
+        "Save this message in Drafts before closing it?",
+        "s saves it; d discards it, which cannot be undone;",
+        "any other key goes back to it.",
+    ] {
+        assert!(screen.contains(line), "{line} missing:\n{screen}");
+    }
+    // A draft opened from Proton stays there when its changes are discarded.
+    app.question = Some(Question::Close { reopened: true });
+    let screen = text(&drawn(100, 30, &app, &Theme::new(false)));
+    for line in [
+        "Save the changes to this draft before closing it?",
+        "s saves them; d discards them, and the draft stays as it was;",
     ] {
         assert!(screen.contains(line), "{line} missing:\n{screen}");
     }

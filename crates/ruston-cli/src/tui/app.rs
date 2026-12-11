@@ -13,7 +13,7 @@ use ratatui::layout::{Position, Rect};
 use ruston_core::mail::organize::folder_id_among;
 use ruston_core::mail::send::PROTECTION_LOOKUP_LIMIT;
 use ruston_core::model::enums::label_ids;
-use ruston_core::{Conversation, Error, Label, RecipientProtection, SearchOpts};
+use ruston_core::{Conversation, DraftContent, Error, Label, RecipientProtection, SearchOpts};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -154,7 +154,8 @@ pub(crate) const GO_TO: [(char, &str, &str); 8] = [
 ];
 
 /// A question over the panes before something that cannot be undone. Only
-/// `y` answers yes; any other key leaves everything as it is.
+/// `y` answers yes, or for a message being closed, `s` to save it and `d`
+/// to discard it; any other key leaves everything as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Question {
     /// Whether to delete forever the conversations `ids`, whose subjects
@@ -168,9 +169,11 @@ pub(crate) enum Question {
     /// Whether to delete forever everything in the place with label ID
     /// `place`, named `name`.
     Empty { place: String, name: String },
-    /// Whether to throw away the message being written, which is kept
-    /// nowhere else.
-    Discard,
+    /// What to do with the message being closed: save it in Drafts, discard
+    /// it, or go on writing it. With `reopened`, it is a draft opened from
+    /// Proton, which stays there as it was when its changes are discarded,
+    /// but for the files already taken off it.
+    Close { reopened: bool },
     /// Whether to send `outgoing`, with the files named in `files`,
     /// saying how Proton would protect it for each recipient as the
     /// lookups numbered `request` answer.
@@ -298,6 +301,15 @@ pub(crate) struct App {
     pub(crate) sender: String,
     /// The last send asked about; lookups for any other come too late.
     send_request: u64,
+    /// The last draft asked for, to go on writing it, likewise.
+    draft_request: u64,
+    /// The conversation asked for from Drafts, by its request: once it has
+    /// loaded, its draft opens to go on writing it.
+    drafting: Option<u64>,
+    /// The conversation asked for again once a draft of it was saved or
+    /// sent, by its request: nothing said so meanwhile, so the status bar
+    /// keeps what it says once it has loaded.
+    rereading: Option<u64>,
     /// The last file checked or path completed, likewise.
     file_request: u64,
     /// The command line, while `:` has it open at the foot.
@@ -377,6 +389,10 @@ pub(crate) enum Message {
     ShowAttachments,
     /// Answers yes to the question on screen.
     Yes,
+    /// Answers the question about a message being closed: save it in Drafts.
+    Save,
+    /// Answers it: discard what was written.
+    Discard,
     /// Marks the selected conversation, or takes its mark away.
     Mark,
     /// Marks every conversation listed, or takes the marks away when all
@@ -416,6 +432,9 @@ pub(crate) enum Message {
     Compose,
     /// Opens an answer to the conversation the reader shows.
     Answer(AnswerKind),
+    /// Opens the draft of the conversation the reader shows, to go on
+    /// writing it.
+    EditDraft,
     /// A key typed while a message is being written.
     Edit(KeyEvent),
     /// Text pasted whole, where the terminal marks pastes.
@@ -466,6 +485,26 @@ pub(crate) enum Message {
     },
     /// Whether the message went.
     Sent(Result<(), SendFailure>),
+    /// Whether the message was saved in Drafts.
+    Saved(Result<(), String>),
+    /// Whether the draft being saved or sent lost the first of the files
+    /// it was to lose.
+    RemovedFromDraft(Result<(), String>),
+    /// The attachment ID the draft being saved or sent gave the first of
+    /// its new files, once it took it.
+    AttachedToDraft(Result<String, String>),
+    /// Whether the draft whose changes were discarded lost the files it
+    /// took before, having lost `removed` of its own for good.
+    AddedDiscarded {
+        removed: usize,
+        result: Result<(), String>,
+    },
+    /// The draft `id` as Proton holds it, asked for to go on writing it.
+    DraftOpened {
+        request: u64,
+        id: String,
+        result: Result<DraftContent, String>,
+    },
     /// The file a path named, checked to go with the message being written,
     /// and its size, or what keeps it from going.
     Attached {
@@ -540,6 +579,30 @@ pub(crate) enum Effect {
         addresses: Vec<String>,
     },
     Send(Outgoing),
+    /// Saves the message in Drafts, sending nothing.
+    SaveDraft(Outgoing),
+    /// Takes the file `attachment` off the draft `id`, which Proton holds.
+    RemoveFromDraft {
+        id: String,
+        attachment: String,
+    },
+    /// Adds the file at `file` to the draft `id`, which Proton holds.
+    AttachToDraft {
+        id: String,
+        file: PathBuf,
+    },
+    /// Takes the files `attachments`, added to the draft `id` before its
+    /// changes were discarded, off it again; `removed` of its own are gone.
+    DiscardAdded {
+        id: String,
+        attachments: Vec<String>,
+        removed: usize,
+    },
+    /// Opens the draft `id` to go on writing it.
+    Draft {
+        request: u64,
+        id: String,
+    },
     /// Checks the file the path `typed` names to go with the message, beside
     /// the files `attached` already.
     Attach {
@@ -593,6 +656,9 @@ impl App {
             compose: None,
             sender: String::new(),
             send_request: 0,
+            draft_request: 0,
+            drafting: None,
+            rereading: None,
             file_request: 0,
             command_line: None,
             history: Vec::new(),
@@ -688,8 +754,8 @@ impl App {
             Message::ToggleReadMessages => self.toggle_read_messages(),
             Message::ShowLinks => self.show_links(),
             Message::ShowAttachments => self.show_attachments(),
-            // Nothing on screen waits for a yes.
-            Message::Yes => {}
+            // Nothing on screen waits for an answer.
+            Message::Yes | Message::Save | Message::Discard => {}
             Message::Mark => self.mark(),
             Message::MarkAll => self.mark_all(),
             Message::Command => self.command_line = Some(CommandLine::default()),
@@ -714,6 +780,7 @@ impl App {
             Message::DeleteForever => self.ask_to_delete(),
             Message::Compose => self.compose = Some(Compose::new(self.sender.clone())),
             Message::Answer(how) => self.open_answer(how),
+            Message::EditDraft => return self.edit_draft(self.in_view.get()),
             Message::Edit(key) => return self.edit(&key),
             Message::Pasted(text) => self.paste(&text),
             Message::Refresh => return self.reload(),
@@ -796,8 +863,15 @@ impl App {
                     self.keep_place.set(false);
                     self.toggled.clear();
                     self.reading = Some(reading);
-                    self.notice = None;
-                    return self.mark_read(id);
+                    if self.rereading.take() != Some(self.read_request) {
+                        self.notice = None;
+                    }
+                    let mut effects = self.mark_read(id);
+                    // Opened from Drafts, to go on writing its newest draft.
+                    if self.drafting.take() == Some(self.read_request) {
+                        effects.extend(self.edit_draft(None));
+                    }
+                    return effects;
                 }
                 Err(error) => {
                     self.notice = Some(format!("Cannot open the conversation: {error}"));
@@ -852,6 +926,48 @@ impl App {
             } => self.notice = Some(format!("Cannot empty {name}: {error}")),
             Message::Protected { request, checks } => self.protected(request, checks),
             Message::Sent(result) => return self.sent(result),
+            Message::Saved(result) => return self.saved(result),
+            Message::RemovedFromDraft(Ok(())) => {
+                if let Some(compose) = self.compose.as_mut() {
+                    compose.file_removed();
+                }
+                return self.hand_over();
+            }
+            Message::AttachedToDraft(Ok(id)) => {
+                if let Some(compose) = self.compose.as_mut() {
+                    compose.file_saved(id);
+                }
+                return self.hand_over();
+            }
+            Message::RemovedFromDraft(Err(error)) | Message::AttachedToDraft(Err(error)) => {
+                self.not_handed_over(&error);
+            }
+            Message::AddedDiscarded {
+                removed,
+                result: Ok(()),
+            } => self.notice = Some(left_in_drafts(removed)),
+            Message::AddedDiscarded {
+                result: Err(error), ..
+            } => {
+                self.notice = Some(format!(
+                    "Cannot take the files added off the draft: {error}"
+                ));
+            }
+            // Asked for before another, or while a message is being
+            // written, which it would replace.
+            Message::DraftOpened { request, .. }
+                if request != self.draft_request || self.compose.is_some() => {}
+            Message::DraftOpened {
+                id,
+                result: Ok(content),
+                ..
+            } => {
+                self.notice = None;
+                self.compose = Some(Compose::reopened(self.sender.clone(), id, content));
+            }
+            Message::DraftOpened {
+                result: Err(error), ..
+            } => self.notice = Some(format!("Cannot open the draft: {error}")),
             Message::Attached { request, result } if request == self.file_request => {
                 if let Some(compose) = self.compose.as_mut() {
                     compose.attached(result);
@@ -1114,6 +1230,7 @@ impl App {
             Command::Empty => self.ask_to_empty(),
             Command::Compose => return self.update(Message::Compose),
             Command::Answer(how) => self.open_answer(how),
+            Command::EditDraft => return self.update(Message::EditDraft),
         }
         Vec::new()
     }
@@ -1382,8 +1499,9 @@ impl App {
     }
 
     /// What a key does to the question on screen: `y` does what it asks,
-    /// and any other key puts it away, nothing deleted, discarded or sent;
-    /// a message being written is back as it was.
+    /// or `s` and `d` for a message being closed, and any other key puts it
+    /// away, nothing deleted, discarded, saved or sent; a message being
+    /// written is back as it was.
     fn answer(&mut self, message: &Message) -> Vec<Effect> {
         let Some(question) = self.question.take() else {
             return Vec::new();
@@ -1404,12 +1522,10 @@ impl App {
                 self.notice = Some("Nothing was deleted.".to_owned());
                 Vec::new()
             }
-            Question::Discard if yes => {
-                self.compose = None;
-                Vec::new()
-            }
-            Question::Send { outgoing, .. } if yes => self.send(outgoing),
-            Question::Discard | Question::Send { .. } => Vec::new(),
+            Question::Close { .. } if matches!(message, Message::Save) => self.save(),
+            Question::Close { .. } if matches!(message, Message::Discard) => self.discard(),
+            Question::Send { .. } if yes => self.send(),
+            Question::Close { .. } | Question::Send { .. } => Vec::new(),
         }
     }
 
@@ -1430,8 +1546,8 @@ impl App {
     }
 
     /// What a key does to the message being written: it types in it or
-    /// moves through it, or closes it, asking first when something is
-    /// written, or asks whether to send it.
+    /// moves through it, or closes it, asking first whether to save it when
+    /// something is written, or asks whether to send it.
     fn edit(&mut self, key: &KeyEvent) -> Vec<Effect> {
         let Some(compose) = self.compose.as_mut() else {
             return Vec::new();
@@ -1439,7 +1555,11 @@ impl App {
         match compose.key(key) {
             Asked::Nothing => {}
             Asked::Close if compose.untouched() => self.compose = None,
-            Asked::Close => self.question = Some(Question::Discard),
+            Asked::Close => {
+                self.question = Some(Question::Close {
+                    reopened: compose.draft.is_some(),
+                });
+            }
             Asked::Send => return self.ask_to_send(),
             Asked::Attach(typed) => {
                 let attached = compose
@@ -1534,14 +1654,166 @@ impl App {
         }
     }
 
-    /// Hands `outgoing` over; the message being written waits for the
+    /// Hands the message being written over to be sent; it waits for the
     /// answer, unchangeable meanwhile.
-    fn send(&mut self, outgoing: Outgoing) -> Vec<Effect> {
+    fn send(&mut self) -> Vec<Effect> {
         if let Some(compose) = self.compose.as_mut() {
             compose.sending = Sending::InFlight;
             compose.notice = None;
         }
-        vec![Effect::Send(outgoing)]
+        self.hand_over()
+    }
+
+    /// Hands the message being written over to be saved in Drafts, once its
+    /// addresses read as addresses, or says why it cannot be saved yet.
+    fn save(&mut self) -> Vec<Effect> {
+        let Some(compose) = self.compose.as_mut() else {
+            return Vec::new();
+        };
+        if let Err(why) = compose.written() {
+            compose.notice = Some(why);
+            return Vec::new();
+        }
+        compose.saving = true;
+        compose.notice = None;
+        self.hand_over()
+    }
+
+    /// Closes the message being written, keeping none of it. A draft
+    /// opened from Proton stays there as it was: the files it took since,
+    /// before a save or a send that failed, are taken off it again, and the
+    /// status bar says how it is left once they are, or that they could not
+    /// be.
+    fn discard(&mut self) -> Vec<Effect> {
+        let Some(draft) = self.compose.take().and_then(|compose| compose.draft) else {
+            return Vec::new();
+        };
+        let attachments = draft.added();
+        if attachments.is_empty() {
+            self.notice = Some(left_in_drafts(draft.removed));
+            return Vec::new();
+        }
+        self.notice = Some("Discarding the changes…".to_owned());
+        vec![Effect::DiscardAdded {
+            id: draft.id,
+            attachments,
+            removed: draft.removed,
+        }]
+    }
+
+    /// Asks for the message being written to be saved in Drafts, or else
+    /// sent, as it says. A draft opened from Proton first loses the files
+    /// marked to leave it, then takes those attached since, one at a time
+    /// either way, each listed as the draft has it once Proton answers:
+    /// after a save or a send that failed, trying again removes none of
+    /// them twice and uploads none twice.
+    fn hand_over(&mut self) -> Vec<Effect> {
+        let Some(compose) = self.compose.as_ref() else {
+            return Vec::new();
+        };
+        if let Some((id, attachment)) = compose.file_to_remove() {
+            return vec![Effect::RemoveFromDraft {
+                id: id.to_owned(),
+                attachment: attachment.to_owned(),
+            }];
+        }
+        if let (Some(draft), Some((file, _))) = (&compose.draft, compose.attached.first()) {
+            return vec![Effect::AttachToDraft {
+                id: draft.id.clone(),
+                file: file.clone(),
+            }];
+        }
+        let outgoing = if compose.saving {
+            compose.written()
+        } else {
+            compose.ready()
+        };
+        match outgoing {
+            Ok(outgoing) if compose.saving => vec![Effect::SaveDraft(outgoing)],
+            Ok(outgoing) => vec![Effect::Send(outgoing)],
+            Err(why) => {
+                self.not_handed_over(&why);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The message handed over stays, saying why it was not saved, or not
+    /// sent.
+    fn not_handed_over(&mut self, why: &str) {
+        let Some(compose) = self.compose.as_mut() else {
+            return;
+        };
+        compose.notice = Some(if compose.saving {
+            format!("Not saved: {why}")
+        } else {
+            format!("Not sent: {why}")
+        });
+        if compose.saving {
+            compose.saving = false;
+        } else {
+            compose.sending = Sending::Writing;
+        }
+    }
+
+    /// Once the message is saved, the editor closes, and the folders and the
+    /// list load again, since Drafts holds it, and the conversation the
+    /// reader shows when the draft is, or answers, one of its messages; the
+    /// status bar says it was saved once they have. When it was not saved,
+    /// the message stays, saying so.
+    fn saved(&mut self, result: Result<(), String>) -> Vec<Effect> {
+        if let Err(error) = result {
+            self.not_handed_over(&error);
+            return Vec::new();
+        }
+        let shown = self
+            .compose
+            .take()
+            .is_some_and(|compose| compose.draft.is_some() || compose.answering.is_some());
+        self.reloaded_saying("Saved in Drafts.", shown)
+    }
+
+    /// The folders and the list again, and with `shown` the conversation
+    /// the reader shows, the status bar saying `said` meanwhile and once
+    /// they have loaded.
+    fn reloaded_saying(&mut self, said: &str, shown: bool) -> Vec<Effect> {
+        let mut effects = self.reload();
+        if let Some(reading) = self.reading.as_ref().filter(|_| shown) {
+            self.read_request += 1;
+            self.rereading = Some(self.read_request);
+            effects.push(Effect::Conversation {
+                request: self.read_request,
+                id: reading.id.clone(),
+            });
+        }
+        self.notice = Some(said.to_owned());
+        self.said_once_loaded = Some(said.to_owned());
+        effects
+    }
+
+    /// Asks for the draft of the conversation the reader shows, to go on
+    /// writing it: the message at `at_top` when it is one, or else its
+    /// newest; or says why there is none to open.
+    fn edit_draft(&mut self, at_top: Option<usize>) -> Vec<Effect> {
+        let Some(reading) = &self.reading else {
+            self.notice = Some("Open a conversation to go on writing its draft.".to_owned());
+            return Vec::new();
+        };
+        let drafts = || reading.messages.iter().rev();
+        let Some(id) = at_top
+            .and_then(|index| reading.messages.get(index))
+            .and_then(|message| message.draft.clone())
+            .or_else(|| drafts().find_map(|message| message.draft.clone()))
+        else {
+            self.notice = Some("This conversation has no draft to go on writing.".to_owned());
+            return Vec::new();
+        };
+        self.draft_request += 1;
+        self.notice = Some("Opening the draft…".to_owned());
+        vec![Effect::Draft {
+            request: self.draft_request,
+            id,
+        }]
     }
 
     /// Opens an answer to the conversation the reader shows, as `how` says,
@@ -1564,16 +1836,18 @@ impl App {
 
     /// Once the message went, the editor closes, and the folders and the
     /// list load again, since an answer changes the conversation it answers
-    /// and Sent holds it; the status bar says it was sent once they have.
-    /// When it did not go, or may not have, the message stays, saying so.
+    /// and Sent holds it, and the conversation the reader shows when the
+    /// message was a draft among its messages; the status bar says it was
+    /// sent once they have. When it did not go, or may not have, the message
+    /// stays, saying so.
     fn sent(&mut self, result: Result<(), SendFailure>) -> Vec<Effect> {
         let failure = match result {
             Ok(()) => {
-                self.compose = None;
-                let effects = self.reload();
-                self.notice = Some("Sent.".to_owned());
-                self.said_once_loaded = Some("Sent.".to_owned());
-                return effects;
+                let shown = self
+                    .compose
+                    .take()
+                    .is_some_and(|compose| compose.draft.is_some());
+                return self.reloaded_saying("Sent.", shown);
             }
             Err(failure) => failure,
         };
@@ -1944,6 +2218,8 @@ impl App {
                 };
                 let id = conversation.id.clone();
                 self.read_request += 1;
+                // As Proton opens what Drafts lists: to go on writing it.
+                self.drafting = (self.listed_id == label_ids::DRAFTS).then_some(self.read_request);
                 self.notice = Some("Opening the conversation…".to_owned());
                 self.focus = Pane::Reader;
                 vec![Effect::Conversation {
@@ -2199,16 +2475,31 @@ fn wording(change: &Change, count: usize) -> (String, String) {
     (format!("{doing}…"), format!("Cannot {cannot}"))
 }
 
-/// What `key` answers to a question: yes for `y` alone, and no, as Esc says
-/// it, for any other key, `q` and Ctrl+C included.
+/// What the status bar says of a draft whose changes were discarded: it is
+/// as it was, but for the `removed` files already taken off it.
+fn left_in_drafts(removed: usize) -> String {
+    match removed {
+        0 => "The draft stays in Drafts as it was.".to_owned(),
+        1 => "The draft stays in Drafts, without the file already removed from it.".to_owned(),
+        count => {
+            format!("The draft stays in Drafts, without the {count} files already removed from it.")
+        }
+    }
+}
+
+/// What `key` answers to a question: yes for `y` alone, to save for `s`
+/// and to discard for `d`, which only the question about a message being
+/// closed takes, and no, as Esc says it, for any other key, `q` and Ctrl+C
+/// included.
 fn answer_of(key: &KeyEvent) -> Message {
     let alone = !key
         .modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-    if key.code == KeyCode::Char('y') && alone {
-        Message::Yes
-    } else {
-        Message::Back
+    match key.code {
+        KeyCode::Char('y') if alone => Message::Yes,
+        KeyCode::Char('s') if alone => Message::Save,
+        KeyCode::Char('d') if alone => Message::Discard,
+        _ => Message::Back,
     }
 }
 
@@ -2243,6 +2534,11 @@ fn is_key(message: &Message) -> bool {
             | Message::Emptied { .. }
             | Message::Protected { .. }
             | Message::Sent(_)
+            | Message::Saved(_)
+            | Message::RemovedFromDraft(_)
+            | Message::AttachedToDraft(_)
+            | Message::AddedDiscarded { .. }
+            | Message::DraftOpened { .. }
             | Message::Attached { .. }
             | Message::Completions { .. }
             | Message::Failed(_)
@@ -2300,6 +2596,7 @@ impl Message {
             KeyCode::Char('g') => Some(Self::Go),
             KeyCode::Char('R') => Some(Self::Answer(AnswerKind::ReplyAll)),
             KeyCode::Char('F') => Some(Self::Answer(AnswerKind::Forward)),
+            KeyCode::Char('E') => Some(Self::EditDraft),
             KeyCode::Char('n') => Some(Self::Compose),
             KeyCode::Char('z') => Some(Self::ToggleQuotes),
             KeyCode::Char('e') => Some(Self::ToggleReadMessages),

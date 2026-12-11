@@ -39,6 +39,8 @@ pub(crate) struct ReadingMessage {
     pub(crate) line: String,
     /// Whether it is not read yet.
     pub(crate) unread: bool,
+    /// Its ID, when it is a draft, which opens to go on writing it.
+    pub(crate) draft: Option<String>,
 }
 
 /// An attachment of the conversation, which `v` lists to save.
@@ -222,6 +224,7 @@ impl Reading {
                 lines: start..lines.len(),
                 line: folded_line(meta, verdict, &words),
                 unread: meta.is_unread(),
+                draft: is_draft(meta).then(|| meta.id.clone()),
             });
         }
         Self {
@@ -255,16 +258,18 @@ impl Reading {
     }
 }
 
+/// Whether the message of `meta` is a draft, as Proton labels one.
+fn is_draft(meta: &MessageMetadata) -> bool {
+    meta.label_ids
+        .iter()
+        .any(|label| label == label_ids::DRAFTS || label == label_ids::ALL_DRAFTS)
+}
+
 /// What an answer to a conversation of `messages`, oldest first, answers:
 /// its last message that is not a draft, addressed as core would address a
 /// reply, leaving out the account's `own` addresses, and from the one of
 /// them it reached when mail can go out from it, as core sends it.
 fn answerable(messages: &[ConversationMessage], own: &[AddressInfo]) -> Option<Answerable> {
-    let draft = |meta: &MessageMetadata| {
-        meta.label_ids
-            .iter()
-            .any(|label| label == label_ids::DRAFTS || label == label_ids::ALL_DRAFTS)
-    };
     let (meta, reply_tos, files, opened): (
         &MessageMetadata,
         &[Recipient],
@@ -298,7 +303,7 @@ fn answerable(messages: &[ConversationMessage], own: &[AddressInfo]) -> Option<A
                 false,
             ),
         })
-        .find(|(meta, ..)| !draft(meta))?;
+        .find(|(meta, ..)| !is_draft(meta))?;
     let emails: Vec<String> = own.iter().map(|address| address.email.clone()).collect();
     let recipients = reply_recipients(meta, reply_tos, &emails);
     let from = own
@@ -453,7 +458,8 @@ fn folded_line(meta: &MessageMetadata, verdict: &str, words: &str) -> String {
     screen_line(&line)
 }
 
-/// The headers of a message, as `conversations read` names them.
+/// The headers of a message, as `conversations read` names them, and for a
+/// draft, the key that opens it to go on writing it.
 fn headers(lines: &mut Vec<String>, meta: &MessageMetadata, verdict: &str) {
     lines.push(screen_line(&format!(
         "From:    {}",
@@ -471,6 +477,9 @@ fn headers(lines: &mut Vec<String>, meta: &MessageMetadata, verdict: &str) {
     }
     lines.push(format!("Date:    {}", render::fmt_time(meta.time)));
     lines.push(format!("Verdict: {verdict}"));
+    if is_draft(meta) {
+        lines.push("Draft:   E goes on writing it".to_owned());
+    }
 }
 
 #[cfg(test)]

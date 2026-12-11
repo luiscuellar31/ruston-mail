@@ -161,7 +161,7 @@ ruston-cli --help
 
 Run `ruston-cli` with no command, or `ruston-cli tui`, to open the terminal
 interface, or `ruston-cli --demo tui` to try it with fictional mail. It writes
-plain text and keeps the message you're writing in memory, never as a draft.
+plain text, and saves a message in Proton's Drafts when you ask it to.
 The [user guide](docs/USAGE.md#terminal-interface) lists its keys.
 
 Its optional local search index keeps decrypted message bodies on disk,

@@ -4,6 +4,7 @@
 //! or requiring real user credentials. Activated via `--demo` or `RUSTON_DEMO=1`.
 
 use crate::terminal;
+use std::path::Path;
 use std::sync::Mutex;
 
 use ruston_core::mail::organize::folder_id_among;
@@ -12,8 +13,8 @@ use ruston_core::mail::send::{forward_subject, reply_subject};
 use ruston_core::model::ConversationLabel;
 use ruston_core::model::enums::{label_ids, label_type, message_flag};
 use ruston_core::{
-    Attachment, Conversation, ConversationMessage, Error, FullMessage, LabelCount, MessageMetadata,
-    Quote, Recipient, RecipientProtection, Result, SearchOpts, Verdict,
+    Attachment, Conversation, ConversationMessage, DraftContent, Error, FullMessage, LabelCount,
+    MessageMetadata, Quote, Recipient, RecipientProtection, Result, SearchOpts, Verdict,
 };
 
 use crate::cli::{Command, Ctx, unix_now};
@@ -38,6 +39,9 @@ const NOTICE: &str =
 pub(crate) const DEMO_EMAIL: &str = "demo@example.com";
 const DEMO_NAME: &str = "Demo User";
 const DEMO_ALIAS: &str = "volunteers@example.org";
+
+/// The places that hold a draft, as Proton labels one.
+const DRAFT_PLACES: [&str; 2] = [label_ids::DRAFTS, label_ids::ALL_DRAFTS];
 
 #[derive(Clone)]
 struct DemoMessage {
@@ -179,18 +183,24 @@ impl DemoSession {
         read_conversation(messages, self.snapshot(), id)
     }
 
-    /// Keeps `outgoing` as a message the demo's user sent just now, as
-    /// Proton would: a new one in a conversation of its own, an answer in
-    /// the conversation of the message it answers, with the subject core
-    /// gives it and, unless left out, that message quoted under its text as
-    /// core quotes it in plain text. It carries the files attached, by their
-    /// names and sizes, and a forward the original's but those left out.
-    /// Sent lists either.
-    pub(crate) fn send(&self, outgoing: &Outgoing) {
-        let time = unix_now();
-        let people = |addresses: &[String]| -> Vec<Recipient> {
-            addresses.iter().map(Recipient::new).collect()
+    /// Keeps `outgoing` as a message the demo's user sent just now, or
+    /// unless `sent` saved in Drafts, as Proton would: a new one in a
+    /// conversation of its own, an answer in the conversation of the message
+    /// it answers, with the subject core gives it and, unless left out, that
+    /// message quoted under its text as core quotes it in plain text. It
+    /// carries the files attached, by their names and sizes, and a forward
+    /// the original's but those left out. Sent lists it, or Drafts. A draft
+    /// opened to go on writing it is written over instead.
+    pub(crate) fn keep(&self, outgoing: &Outgoing, sent: bool) -> Result<()> {
+        if let Some(id) = &outgoing.draft {
+            return self.rewrite(id, outgoing, sent);
+        }
+        let (made, places): (_, &[&str]) = if sent {
+            ("sent", &[label_ids::SENT])
+        } else {
+            ("draft", &DRAFT_PLACES)
         };
+        let time = unix_now();
         let sender = data::USER.recipient();
         let mut messages = self.messages.lock().expect("demo mailbox lock poisoned");
         let number = messages.len() + 1;
@@ -209,7 +219,10 @@ impl DemoSession {
                 forward_subject(&original.meta.subject),
                 original.meta.conversation_id.clone(),
             ),
-            _ => (outgoing.subject.clone(), format!("conv-demo-sent-{number}")),
+            _ => (
+                outgoing.subject.clone(),
+                format!("conv-demo-{made}-{number}"),
+            ),
         };
         let body = match &answered {
             Some(original) if outgoing.kind.quote() == Quote::Original => {
@@ -226,25 +239,18 @@ impl DemoSession {
                 .collect(),
             _ => Vec::new(),
         };
-        let attached = outgoing.attachments.iter().map(|path| Attachment {
-            name: path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-            size: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
-            disposition: Some("attachment".to_string()),
-            ..Attachment::default()
-        });
+        let attached = outgoing.attachments.iter().map(|path| attached(path));
         let attachments: Vec<Attachment> = forwarded
             .into_iter()
             .chain(attached)
             .enumerate()
             .map(|(index, attachment)| Attachment {
-                id: format!("att-demo-sent-{number}-{}", index + 1),
+                id: format!("att-demo-{made}-{number}-{}", index + 1),
                 ..attachment
             })
             .collect();
         let meta = MessageMetadata {
-            id: format!("msg-demo-sent-{number}"),
+            id: format!("msg-demo-{made}-{number}"),
             order: i64::try_from(number).unwrap_or(i64::MAX),
             conversation_id: conversation_id.clone(),
             subject: subject.clone(),
@@ -256,10 +262,10 @@ impl DemoSession {
             time,
             size: body.len() as u64,
             address_id: "addr-demo-01".to_string(),
-            label_ids: vec![label_ids::SENT.to_string()],
+            label_ids: places.iter().map(|place| (*place).to_string()).collect(),
             external_id: None,
             num_attachments: i64::try_from(attachments.len()).unwrap_or(i64::MAX),
-            flags: message_flag::SENT,
+            flags: if sent { message_flag::SENT } else { 0 },
             expiration_time: None,
         };
         let carries = meta.num_attachments;
@@ -277,47 +283,198 @@ impl DemoSession {
             attachments,
         });
         drop(messages);
-        let sent = |messages: i64| ConversationLabel {
-            id: label_ids::SENT.to_string(),
-            context_num_messages: Some(messages),
-            context_num_unread: Some(0),
-            context_time: Some(time),
-        };
         let mut conversations = self
             .conversations
             .lock()
             .expect("demo mailbox lock poisoned");
-        match conversations.iter_mut().find(|c| c.id == conversation_id) {
-            Some(conversation) => {
-                conversation.num_messages += 1;
-                conversation.num_attachments += carries;
-                conversation.time = time;
-                match conversation
-                    .labels
-                    .iter_mut()
-                    .find(|l| l.id == label_ids::SENT)
-                {
-                    Some(label) => {
-                        label.context_num_messages =
-                            Some(label.context_num_messages.unwrap_or(0) + 1);
-                        label.context_time = Some(time);
-                    }
-                    None => conversation.labels.push(sent(1)),
-                }
-            }
-            None => conversations.push(Conversation {
-                id: conversation_id,
-                subject,
-                time,
-                num_messages: 1,
-                num_unread: 0,
-                num_attachments: carries,
-                senders: vec![sender],
-                recipients,
-                labels: vec![sent(1)],
-                expiration_time: None,
-            }),
+        let at = conversations
+            .iter()
+            .position(|c| c.id == conversation_id)
+            .unwrap_or_else(|| {
+                conversations.push(Conversation {
+                    id: conversation_id,
+                    subject,
+                    senders: vec![sender],
+                    recipients,
+                    ..Conversation::default()
+                });
+                conversations.len() - 1
+            });
+        let conversation = &mut conversations[at];
+        conversation.num_messages += 1;
+        conversation.num_attachments += carries;
+        conversation.time = time;
+        for place in places {
+            place_one(conversation, place, time);
         }
+        Ok(())
+    }
+
+    /// Writes `outgoing` over the draft `id`, as going on writing it does:
+    /// its recipients, subject and text change and its files stay, with
+    /// those attached since, and with `sent` it leaves Drafts for Sent. Any
+    /// other message is refused.
+    fn rewrite(&self, id: &str, outgoing: &Outgoing, sent: bool) -> Result<()> {
+        for file in &outgoing.attachments {
+            self.attach_to_draft(id, file)?;
+        }
+        let time = unix_now();
+        let mut messages = self.messages.lock().expect("demo mailbox lock poisoned");
+        let at = draft_at(&messages, id)?;
+        let draft = &mut messages[at];
+        draft.meta.to_list = people(&outgoing.to);
+        draft.meta.cc_list = people(&outgoing.cc);
+        draft.meta.bcc_list = people(&outgoing.bcc);
+        draft.meta.subject = outgoing.subject.clone();
+        draft.meta.time = time;
+        draft.meta.size = outgoing.body.len() as u64;
+        draft.body = outgoing.body.clone();
+        draft.mime_type = if outgoing.html {
+            "text/html"
+        } else {
+            "text/plain"
+        }
+        .to_string();
+        if sent {
+            draft
+                .meta
+                .label_ids
+                .retain(|label| !DRAFT_PLACES.contains(&label.as_str()));
+            draft.meta.label_ids.push(label_ids::SENT.to_string());
+            draft.meta.flags = message_flag::SENT;
+        }
+        let conversation_id = draft.meta.conversation_id.clone();
+        let recipients: Vec<Recipient> = draft
+            .meta
+            .to_list
+            .iter()
+            .chain(&draft.meta.cc_list)
+            .chain(&draft.meta.bcc_list)
+            .cloned()
+            .collect();
+        drop(messages);
+        let mut conversations = self
+            .conversations
+            .lock()
+            .expect("demo mailbox lock poisoned");
+        let Some(conversation) = conversations.iter_mut().find(|c| c.id == conversation_id) else {
+            return Ok(());
+        };
+        conversation.time = time;
+        // A conversation that is the draft alone is named and addressed as it.
+        if conversation.num_messages == 1 {
+            conversation.subject = outgoing.subject.clone();
+            conversation.recipients = recipients;
+        }
+        if sent {
+            // Drafts holds one message fewer of it, and lets go of it with
+            // its last.
+            conversation.labels.retain_mut(|label| {
+                if !DRAFT_PLACES.contains(&label.id.as_str()) {
+                    return true;
+                }
+                let left = label.context_num_messages.unwrap_or(0) - 1;
+                label.context_num_messages = Some(left);
+                left > 0
+            });
+            place_one(conversation, label_ids::SENT, time);
+        }
+        Ok(())
+    }
+
+    /// The draft `id`, opened to go on writing it as core opens one: one
+    /// written as HTML reads as the reader shows it. Any other message is
+    /// refused.
+    pub(crate) fn draft(&self, id: &str) -> Result<DraftContent> {
+        let messages = self.messages.lock().expect("demo mailbox lock poisoned");
+        let draft = &messages[draft_at(&messages, id)?];
+        let addresses = |people: &[Recipient]| -> Vec<String> {
+            people.iter().map(|person| person.address.clone()).collect()
+        };
+        let html = ruston_core::html::is_html_mime(&draft.mime_type);
+        Ok(DraftContent {
+            from: demo_addresses()
+                .into_iter()
+                .find(|address| address.id == draft.meta.address_id)
+                .map(|address| address.email),
+            to: addresses(&draft.meta.to_list),
+            cc: addresses(&draft.meta.cc_list),
+            bcc: addresses(&draft.meta.bcc_list),
+            subject: draft.meta.subject.clone(),
+            text: if html {
+                render::thread_body(&draft.to_full()).into_owned()
+            } else {
+                draft.body.clone()
+            },
+            html: html.then(|| draft.body.clone()),
+            attachments: draft.attachments.clone(),
+        })
+    }
+
+    /// Adds the file at `file` to the draft `id`, by its name and size,
+    /// leaving what the draft says as it is, and returns the attachment ID
+    /// it gives it. Any other message is refused.
+    pub(crate) fn attach_to_draft(&self, id: &str, file: &Path) -> Result<String> {
+        let mut messages = self.messages.lock().expect("demo mailbox lock poisoned");
+        let at = draft_at(&messages, id)?;
+        let draft = &mut messages[at];
+        // The first number free: a file taken off leaves one behind it.
+        let mut number = draft.attachments.len() + 1;
+        let attachment_id = loop {
+            let id = format!("att-demo-{}-{number}", demo_number(draft));
+            if draft.attachments.iter().all(|file| file.id != id) {
+                break id;
+            }
+            number += 1;
+        };
+        let attachment = Attachment {
+            id: attachment_id.clone(),
+            ..attached(file)
+        };
+        draft.attachments.push(attachment);
+        draft.meta.num_attachments += 1;
+        let conversation_id = draft.meta.conversation_id.clone();
+        drop(messages);
+        let mut conversations = self
+            .conversations
+            .lock()
+            .expect("demo mailbox lock poisoned");
+        if let Some(conversation) = conversations.iter_mut().find(|c| c.id == conversation_id) {
+            conversation.num_attachments += 1;
+        }
+        Ok(attachment_id)
+    }
+
+    /// Takes the files `attachments` names by ID off the draft `id`,
+    /// leaving what the draft says as it is. Any other message is refused,
+    /// and so is a file the draft does not hold, as core refuses them:
+    /// nothing is removed then.
+    pub(crate) fn remove_from_draft(&self, id: &str, attachments: &[String]) -> Result<()> {
+        let mut messages = self.messages.lock().expect("demo mailbox lock poisoned");
+        let at = draft_at(&messages, id)?;
+        let draft = &mut messages[at];
+        let held = |attachment: &String| draft.attachments.iter().any(|f| f.id == *attachment);
+        if !attachments.iter().all(held) {
+            return Err(Error::Other(format!(
+                "{id} does not hold that attachment; nothing was removed"
+            )));
+        }
+        let before = draft.attachments.len();
+        draft
+            .attachments
+            .retain(|file| !attachments.contains(&file.id));
+        let removed = i64::try_from(before - draft.attachments.len()).unwrap_or(i64::MAX);
+        draft.meta.num_attachments -= removed;
+        let conversation_id = draft.meta.conversation_id.clone();
+        drop(messages);
+        let mut conversations = self
+            .conversations
+            .lock()
+            .expect("demo mailbox lock poisoned");
+        if let Some(conversation) = conversations.iter_mut().find(|c| c.id == conversation_id) {
+            conversation.num_attachments -= removed;
+        }
+        Ok(())
     }
 
     /// The attachment `attachment_id` of the message `message_id`: its name
@@ -499,6 +656,57 @@ impl DemoSession {
         for conversation in listed {
             self.change(&conversation.id, place, &Change::Delete);
         }
+    }
+}
+
+/// The recipients at `addresses`, as a message names them.
+fn people(addresses: &[String]) -> Vec<Recipient> {
+    addresses.iter().map(Recipient::new).collect()
+}
+
+/// The file at `path` as a message carries it, by its name and size, before
+/// it has an ID.
+fn attached(path: &Path) -> Attachment {
+    Attachment {
+        name: path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        size: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
+        disposition: Some("attachment".to_string()),
+        ..Attachment::default()
+    }
+}
+
+/// Where the draft `id` is among `messages`; any other message is refused,
+/// as core refuses it.
+fn draft_at(messages: &[DemoMessage], id: &str) -> Result<usize> {
+    messages
+        .iter()
+        .position(|message| {
+            message.meta.id == id
+                && message
+                    .meta
+                    .label_ids
+                    .iter()
+                    .any(|label| label == label_ids::DRAFTS)
+        })
+        .ok_or_else(|| Error::Other(format!("{id} is not a draft; nothing was changed")))
+}
+
+/// Counts one more message of `conversation` in the place `place`, come at
+/// `time`.
+fn place_one(conversation: &mut Conversation, place: &str, time: i64) {
+    match conversation.labels.iter_mut().find(|l| l.id == place) {
+        Some(label) => {
+            label.context_num_messages = Some(label.context_num_messages.unwrap_or(0) + 1);
+            label.context_time = Some(time);
+        }
+        None => conversation.labels.push(ConversationLabel {
+            id: place.to_string(),
+            context_num_messages: Some(1),
+            context_num_unread: Some(0),
+            context_time: Some(time),
+        }),
     }
 }
 

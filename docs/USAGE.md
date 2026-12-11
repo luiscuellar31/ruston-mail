@@ -982,17 +982,51 @@ Proton, or Ctrl+S, for terminals that send Ctrl+Enter as Enter, such as WSL in
 Windows Terminal. First a question names who gets it and how Proton will
 protect it for each of them, and only `y` sends it. When Proton may have
 taken it without confirming so, the message stays open and says to check Sent
-before sending it again. Esc or Ctrl+C closes it, first asking when something
-is written. On Linux and macOS, what you paste comes whole: its lines stay
-lines in the text, and in To, Cc, Bcc or Subject they are joined, addresses
-by commas. A message being written is kept only in memory, never on disk,
-and goes as plain text; the demo puts what it sends in its Sent.
+before sending it again. On Linux and macOS, what you paste comes whole: its
+lines stay lines in the text, and in To, Cc, Bcc or Subject they are joined,
+addresses by commas. A message goes as plain text.
+
+Esc or Ctrl+C closes the message, at once when nothing was written. Otherwise
+a question offers to keep it: `s` saves it in Proton's Drafts folder and
+closes it, so you can finish it later, here or in any Proton app; `d` discards
+it; any other key goes back to it. Nothing is saved on its own, and nothing
+you write is kept on disk: a message is in Drafts only once you save it. A
+draft needs nobody to go to yet, only addresses that read as addresses. A
+reply or a forward is saved as it would be sent, with Proton's subject, the
+original quoted under your text unless left out, and a forward's files. When
+it cannot be saved, the message stays open and says why; when Proton did not
+answer in time, check Drafts before saving it again, since it may be there.
+
+To go on writing a draft, press Enter on it in Drafts (`g` then `d`), or, with
+a conversation that holds one open in the reader, `E` (Shift+E) or `:edit`:
+the draft at the reader's top, or else the conversation's newest, which the
+reader marks with a *Draft* line under its headers. It opens with its
+recipients, its subject, its text and the address it was written from, as a
+message of its own: what it answers and the original it quotes are already in
+it, so Ctrl+Q does nothing there, and Proton still threads it when it goes.
+Ctrl+Enter or Ctrl+S sends that same draft, which leaves Drafts, or stays
+there when it does not go. Esc or Ctrl+C closes it at once when you changed
+nothing, and else asks: `s` writes your changes over it, `d` discards them and
+leaves the draft in Drafts as it was. The files saved with a draft are listed
+with their sizes: Delete on one marks it to be removed, and Delete again keeps
+it. Nothing is removed until you save or send: then the files marked leave the
+draft for good, one at a time, and those you attach now join it one at a time,
+so after a failure none is removed or uploaded twice. Discarding the changes
+leaves the files marked on the draft, and takes off it again the files it took
+before a save or a send that failed; a file already removed stays removed, and
+the status bar says so.
+A draft written with formatting, as Proton's own apps write them, shows
+as plain text under a line that says so: left as it is, it is saved and sent
+with its formatting; once you change its text, what you see is what goes,
+without the formatting. After a message is saved or sent, the folders and the
+list load again. The demo keeps what it sends in its Sent and what it saves in
+its Drafts until the interface closes.
 
 | Key | Action |
 | --- | --- |
 | Tab, Shift+Tab | Next or previous pane |
 | `j`, `k`, Up, Down | Move, or scroll the reader |
-| Enter, Right | Open the folder or conversation |
+| Enter, Right | Open the folder or conversation; in Drafts, open the draft to go on writing it |
 | Enter, in the reader | Fold the message at its top, or open it |
 | Left | Go back a pane |
 | Click | Select a folder or conversation, open the one selected, or open a folded message |
@@ -1014,6 +1048,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | `l`, `L`, `m` | Label it, remove a label, or move it to a folder |
 | `n`, Ctrl+N | Write a new message |
 | `r`, `R`, `F` | In the reader: reply, reply to all, or forward |
+| `E` | Go on writing the draft of the open conversation |
 | Space, `x` | Mark it, for an action on all marked |
 | Ctrl+A | Mark them all, or none |
 | `/`, Ctrl+F | Search all mail |
@@ -1032,7 +1067,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | Ctrl+Enter, Ctrl+S | Send it, once you answer `y` |
 | Ctrl+Q | In an answer, leave the original out, or put it back |
 | Ctrl+A | List the files it carries, to attach one or take one away |
-| Esc, Ctrl+C | Close it, asking first when something is written |
+| Esc, Ctrl+C | Close it; when something is written, `s` then saves it in Drafts, `d` discards it, and any other key goes back to it |
 
 | Command | Action |
 | --- | --- |
@@ -1046,6 +1081,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | `:label LABEL`, `:unlabel LABEL` | Put one of your labels on it, or take it off |
 | `:compose` | Write a new message |
 | `:reply`, `:replyall`, `:forward` | Reply to the open conversation, reply to all, or forward it |
+| `:edit` | Go on writing the draft of the open conversation |
 | `:delete` | Delete it forever, in Trash or Spam, once you answer `y` |
 | `:empty` | Delete everything in Trash or Spam forever, once you answer `y` |
 | `:search WORDS` | Search all mail for the words, narrowed by `from:`, `to:`, `after:`, `before:` or `in:` beside them |

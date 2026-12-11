@@ -49,7 +49,7 @@ const LABEL_WIDTH: u16 = 9;
 
 /// Each key and what it does, as the list of keys shows them: Proton Mail's
 /// where it has one, and keys it leaves free for what only a terminal needs.
-const KEYS: [(&str, &str); 23] = [
+const KEYS: [(&str, &str); 24] = [
     ("Tab, Shift+Tab", "next or previous pane"),
     ("j, k, Up, Down", "move, or scroll the reader"),
     ("Enter, Right, Left", "open it, or go back a pane"),
@@ -71,6 +71,10 @@ const KEYS: [(&str, &str); 23] = [
     ("b, v", "list its links, or its attachments"),
     ("n, Ctrl+N", "write a new message"),
     ("r, R, F", "in the reader: reply, reply to all, forward"),
+    (
+        "E, Enter in Drafts",
+        "go on writing the conversation's draft",
+    ),
     ("*, r, u", "star or unstar it, mark it read or unread"),
     (
         "a, s, i, t, Delete",
@@ -217,8 +221,9 @@ pub(crate) fn draw(frame: &mut Frame, app: &App, theme: &Theme) {
 
 /// The question on screen, over everything else: what it would delete
 /// forever, naming the first few conversations by their subjects; whether
-/// to throw away the message being written; or whether to send it, to whom
-/// and how Proton would protect it. Each says what a yes does.
+/// to save the message being closed in Drafts, or discard it; or whether to
+/// send it, to whom and how Proton would protect it. Each says what its keys
+/// do.
 fn draw_question(frame: &mut Frame, question: &Question, theme: &Theme) {
     let (title, lines) = match question {
         Question::Delete { subjects, name, .. } => {
@@ -249,10 +254,25 @@ fn draw_question(frame: &mut Frame, question: &Question, theme: &Theme) {
             lines.extend(undone("y empties it; any other key keeps what it holds."));
             (format!(" Empty {} ", screen_line(name)), lines)
         }
-        Question::Discard => {
-            let mut lines = vec![Line::raw("Discard the message you are writing?")];
-            lines.extend(undone("y discards it; any other key goes back to it."));
-            (" Discard ".to_owned(), lines)
+        Question::Close { reopened } => {
+            let (asks, keys) = if *reopened {
+                (
+                    "Save the changes to this draft before closing it?",
+                    "s saves them; d discards them, and the draft stays as it was;",
+                )
+            } else {
+                (
+                    "Save this message in Drafts before closing it?",
+                    "s saves it; d discards it, which cannot be undone;",
+                )
+            };
+            let lines = vec![
+                Line::raw(asks),
+                Line::default(),
+                Line::raw(keys),
+                Line::raw("any other key goes back to it."),
+            ];
+            (" Close ".to_owned(), lines)
         }
         Question::Send {
             outgoing,
@@ -369,6 +389,7 @@ fn draw_compose(frame: &mut Frame, compose: &Compose, theme: &Theme, cursor: boo
     let [main, foot] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
     let title = match &compose.kind {
+        _ if compose.draft.is_some() => " Draft ",
         OutgoingKind::New => " New message ",
         OutgoingKind::Reply {
             everyone: false, ..
@@ -454,7 +475,7 @@ fn draw_compose(frame: &mut Frame, compose: &Compose, theme: &Theme, cursor: boo
             Span::styled("Ctrl+A", theme.accent),
             Span::raw(" attach  "),
             Span::styled("Esc", theme.accent),
-            Span::raw(" close"),
+            Span::raw(" save or close"),
         ]),
     };
     frame.render_widget(Paragraph::new(said), foot);
@@ -467,9 +488,10 @@ fn draw_compose(frame: &mut Frame, compose: &Compose, theme: &Theme, cursor: boo
 }
 
 /// The files the message carries, listed over it while Ctrl+A has them
-/// open: each with its size, the chosen one inverted, the original's said
-/// so, then the path being typed to attach one, the names it may go on as
-/// and what went wrong. Returns where the cursor stands in the path.
+/// open: each with its size, the chosen one inverted, the original's and
+/// those saved with a draft said so, with which of them it is to lose, then
+/// the path being typed to attach one, the names it may go on as and what
+/// went wrong. Returns where the cursor stands in the path.
 fn draw_files(
     frame: &mut Frame,
     compose: &Compose,
@@ -482,10 +504,12 @@ fn draw_files(
         .iter()
         .enumerate()
         .map(|(index, file)| {
-            let from = match (file.original, file.left_out) {
-                (true, false) => " · from the original",
-                (true, true) => " · from the original, left out",
-                (false, _) => "",
+            let from = match (file.saved, file.original, file.left_out) {
+                (true, _, false) => " · saved with the draft",
+                (true, _, true) => " · saved with the draft, to be removed",
+                (false, true, false) => " · from the original",
+                (false, true, true) => " · from the original, left out",
+                (false, false, _) => "",
             };
             let style = if files.chosen == Some(index) {
                 Style::new().add_modifier(Modifier::REVERSED)
@@ -571,19 +595,35 @@ fn draw_files(
 /// What the editor says under the fields: for an answer, what it answers,
 /// that the message asked for replies to go elsewhere, whether the
 /// original goes under the text and which of its files a forward carries;
-/// and which files of this computer go with the message.
+/// for a draft opened from Proton, that changing its text loses the
+/// formatting it has, and which files it keeps there; and which files of
+/// this computer go with the message.
 fn notes(compose: &Compose, theme: &Theme, dim: Style) -> Vec<Line<'static>> {
-    let attached = (!compose.attached.is_empty()).then(|| {
-        let names: Vec<String> = compose
+    let named = |saved: bool| -> Vec<String> {
+        compose
             .listed()
             .into_iter()
-            .filter(|file| !file.original)
+            .filter(|file| !file.original && !file.left_out && file.saved == saved)
             .map(|file| format!("{} ({})", file.name, size_label(file.size)))
-            .collect();
-        Line::styled(format!("Attached: {}", names.join(", ")), dim)
-    });
+            .collect()
+    };
+    let attached = (!compose.attached.is_empty())
+        .then(|| Line::styled(format!("Attached: {}", named(false).join(", ")), dim));
     let Some(answering) = &compose.answering else {
-        return attached.into_iter().collect();
+        let mut notes = Vec::new();
+        if compose.draft.as_ref().is_some_and(|draft| draft.html) {
+            notes.push(Line::styled(
+                "This draft has formatting, which changing its text here does not keep.",
+                theme.accent,
+            ));
+        }
+        let saved = named(true);
+        if !saved.is_empty() {
+            let saved = format!("Saved with the draft: {}", saved.join(", "));
+            notes.push(Line::styled(saved, dim));
+        }
+        notes.extend(attached);
+        return notes;
     };
     let mut notes = vec![Line::styled(
         format!(

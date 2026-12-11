@@ -334,6 +334,17 @@ fn refused(error: &Error) -> String {
     }
 }
 
+/// Why a message was not saved in Drafts. An answer that never came leaves
+/// it unknown whether Proton saved it, and saving again could leave two.
+fn unsaved(error: &Error) -> String {
+    match error {
+        Error::Http(http) if http.is_timeout() => {
+            "Proton did not answer in time. Check Drafts before saving it again.".to_owned()
+        }
+        other => other.to_string(),
+    }
+}
+
 /// The paths `typed`, a path being typed, may go on as: each name in its
 /// folder that begins as its last part does, whatever its case where the
 /// file system ignores case, a folder's ending in a separator. Names that
@@ -438,6 +449,8 @@ struct Tasks {
     places: Option<AbortHandle>,
     list: Option<AbortHandle>,
     conversation: Option<AbortHandle>,
+    /// A draft being opened to go on writing it.
+    draft: Option<AbortHandle>,
     protection: Option<AbortHandle>,
     /// A file being checked or a path being completed for the editor.
     files: Option<AbortHandle>,
@@ -449,10 +462,11 @@ impl Tasks {
     /// Runs `effect` as [`spawn`] does. A read aborts the task still running
     /// one of its kind, whose answer would come too late or be overtaken;
     /// that is safe, and a token refresh that one of them starts finishes on
-    /// a task of its own. A change to a conversation, emptying a folder or
-    /// sending a message changes the account, and opening a link starts a
-    /// browser, so each always runs to its end: stopped halfway, nobody
-    /// would know whether it happened.
+    /// a task of its own. A change to a conversation, emptying a folder,
+    /// sending a message, saving a draft, or adding a file to one or taking
+    /// one off it changes the account, and opening a link starts a browser,
+    /// so each always runs to its end: stopped halfway, nobody would know
+    /// whether it happened.
     fn run(&mut self, effect: Effect, mailbox: &Mailbox, answers: &UnboundedSender<Message>) {
         let running = match effect {
             Effect::Places => &mut self.places,
@@ -460,12 +474,17 @@ impl Tasks {
                 &mut self.list
             }
             Effect::Conversation { .. } => &mut self.conversation,
+            Effect::Draft { .. } => &mut self.draft,
             Effect::Protection { .. } => &mut self.protection,
             Effect::Attach { .. } | Effect::Complete { .. } => &mut self.files,
             Effect::MarkRead { .. }
             | Effect::Change { .. }
             | Effect::Empty { .. }
             | Effect::Send(_)
+            | Effect::SaveDraft(_)
+            | Effect::RemoveFromDraft { .. }
+            | Effect::AttachToDraft { .. }
+            | Effect::DiscardAdded { .. }
             | Effect::OpenLink { .. }
             | Effect::SaveAttachment { .. } => {
                 self.writes.retain(|write| !write.is_finished());
@@ -583,6 +602,43 @@ async fn answer(effect: Effect, mailbox: &Mailbox) -> Message {
             checks: mailbox.protection(&addresses).await,
         },
         Effect::Send(outgoing) => Message::Sent(mailbox.send(&outgoing).await),
+        Effect::SaveDraft(outgoing) => Message::Saved(
+            mailbox
+                .save(&outgoing)
+                .await
+                .map_err(|error| unsaved(&error)),
+        ),
+        Effect::RemoveFromDraft { id, attachment } => Message::RemovedFromDraft(
+            mailbox
+                .remove_from_draft(&id, &[attachment])
+                .await
+                .map_err(|error| error.to_string()),
+        ),
+        Effect::AttachToDraft { id, file } => Message::AttachedToDraft(
+            mailbox
+                .attach_to_draft(&id, &file)
+                .await
+                .map_err(|error| refused(&error)),
+        ),
+        Effect::DiscardAdded {
+            id,
+            attachments,
+            removed,
+        } => Message::AddedDiscarded {
+            removed,
+            result: mailbox
+                .remove_from_draft(&id, &attachments)
+                .await
+                .map_err(|error| error.to_string()),
+        },
+        Effect::Draft { request, id } => {
+            let result = mailbox.draft(&id).await;
+            Message::DraftOpened {
+                request,
+                id,
+                result: result.map_err(|error| error.to_string()),
+            }
+        }
         Effect::Attach {
             request,
             typed,
@@ -881,11 +937,81 @@ mod tests {
             subject: "Plans".into(),
             body: "See you there.".into(),
             attachments: Vec::new(),
+            draft: None,
+            html: false,
         };
-        tasks.run(Effect::Send(outgoing), &mailbox, &sender);
+        tasks.run(Effect::Send(outgoing.clone()), &mailbox, &sender);
         assert!(tasks.busy());
         tasks.finish(&mailbox, Duration::from_secs(5)).await;
         assert!(matches!(answers.try_recv(), Ok(Message::Sent(Ok(())))));
+        // And for one being saved in Drafts.
+        let mut tasks = Tasks::default();
+        tasks.run(Effect::SaveDraft(outgoing), &mailbox, &sender);
+        assert!(tasks.busy());
+        tasks.finish(&mailbox, Duration::from_secs(5)).await;
+        assert!(matches!(answers.try_recv(), Ok(Message::Saved(Ok(())))));
+    }
+
+    #[tokio::test]
+    async fn quitting_waits_for_files_being_taken_off_a_draft() {
+        let (sender, mut answers) = mpsc::unbounded_channel();
+        let mailbox = Mailbox::demo();
+        // Runs `effect` as the interface would, then quits.
+        let run = async |effect: Effect| {
+            let mut tasks = Tasks::default();
+            tasks.run(effect, &mailbox, &sender);
+            assert!(tasks.busy());
+            tasks.finish(&mailbox, Duration::from_secs(5)).await;
+        };
+        // The draft among the demo's fixtures, with two files added.
+        let id = "msg-demo-08";
+        let file =
+            std::env::temp_dir().join(format!("ruston-tui-take-off-{}.txt", std::process::id()));
+        std::fs::write(&file, b"twelve bytes").unwrap();
+        let mut added = Vec::new();
+        for _ in 0..2 {
+            run(Effect::AttachToDraft {
+                id: id.into(),
+                file: file.clone(),
+            })
+            .await;
+            let Ok(Message::AttachedToDraft(Ok(attachment))) = answers.try_recv() else {
+                panic!("the draft did not take the file");
+            };
+            added.push(attachment);
+        }
+        std::fs::remove_file(file).unwrap();
+        // One marked to leave it, before the draft is saved or sent.
+        let remove = Effect::RemoveFromDraft {
+            id: id.into(),
+            attachment: added[0].clone(),
+        };
+        run(remove.clone()).await;
+        assert!(matches!(
+            answers.try_recv(),
+            Ok(Message::RemovedFromDraft(Ok(())))
+        ));
+        // Asked for again, it is refused: the draft holds it no more.
+        run(remove).await;
+        assert!(matches!(
+            answers.try_recv(),
+            Ok(Message::RemovedFromDraft(Err(_)))
+        ));
+        // The other, as when the changes to the draft are discarded.
+        run(Effect::DiscardAdded {
+            id: id.into(),
+            attachments: vec![added[1].clone()],
+            removed: 1,
+        })
+        .await;
+        assert!(matches!(
+            answers.try_recv(),
+            Ok(Message::AddedDiscarded {
+                removed: 1,
+                result: Ok(())
+            })
+        ));
+        assert!(mailbox.draft(id).await.unwrap().attachments.is_empty());
     }
 
     #[tokio::test]

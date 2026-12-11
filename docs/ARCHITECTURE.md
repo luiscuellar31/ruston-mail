@@ -1290,7 +1290,11 @@ instead of an unknown outcome.
   naming what it deletes, which takes every key until one answers it: `y`
   alone says yes.
   [`tui/compose.rs`](../crates/ruston-cli/src/tui/compose.rs) holds a message
-  being written, in memory only, and
+  being written, in memory until it is sent or saved in Proton's Drafts,
+  and, for a draft opened from Proton (`Compose::reopened`), its ID, the
+  files it holds there, each with its attachment ID, whether it joined the
+  draft in this sitting and whether it is marked to leave it, and its body
+  as Proton holds it; and
   [`tui/editor.rs`](../crates/ruston-cli/src/tui/editor.rs) the text of each
   of its fields: lines, a cursor kept between grapheme clusters with
   `unicode-segmentation`, and the rows the lines wrap to in the columns
@@ -1321,7 +1325,43 @@ instead of an unknown outcome.
   read on the blocking pool, and Tab reads the path's folder there too, so a
   share that stopped answering never holds up the interface; both are
   reads, numbered and aborted by a newer one. A forward lists the
-  original's files too, and those left out go to core as `leave_out`. On
+  original's files too, and those left out go to core as `leave_out`.
+  Closing a written message asks `Question::Close`: `s` saves it, `d`
+  discards it and any other key goes back to it. `Compose::written` reads
+  the message without asking for a recipient, which `ready` adds for
+  sending. `Mailbox::save` calls core's `save_draft`, `save_reply_draft` or
+  `save_forward_draft` by the message's kind, or `update_draft` when
+  `Outgoing::draft` names a draft, which `Mailbox::send` then sends with
+  `send_draft`; all are writes, never aborted. A reopened draft is a plain
+  message whatever it answered: while its text stays as it opened,
+  `written` gives back the body Proton holds, HTML included, and once
+  changed, the text typed, which the view warns about under the fields.
+  Delete on a file a reopened draft holds marks it to leave the draft and
+  asks nothing of Proton. `App::hand_over` first asks
+  `Effect::RemoveFromDraft` for each file marked, one at a time, which
+  `Mailbox::remove_from_draft` answers with core's
+  `remove_draft_attachments`, and `Compose::file_removed` drops each as it
+  goes; then it asks `Effect::AttachToDraft` for each new file, one at a
+  time, and `Compose::file_saved` moves each to the draft's own under the ID
+  Proton gave it, so a retry removes none twice and uploads none twice; the
+  save or the send follows with no files. Discarding the changes
+  (`App::discard`) leaves the marked files on the draft and asks
+  `Effect::DiscardAdded` to take off it the files it took in this sitting,
+  before a save or a send that failed; the status bar says the draft is as
+  it was only once that write succeeds, names the failure otherwise, and
+  says so when a file had already been removed for good. All three are
+  writes, never aborted. `ReadingMessage::draft` carries a draft
+  message's ID: `E` and `:edit` (`Message::EditDraft`) ask `Effect::Draft`,
+  a numbered read with its own abort slot that `Mailbox::draft` answers
+  with core's `draft_content`, dropped when another was asked for since or
+  a message is being written; Enter in Drafts loads the conversation and
+  then asks for its newest draft. After a save or a send the folders and
+  the list load again, and so does the open conversation when the message
+  was a reopened draft or a saved answer. The demo's `DemoSession::keep`
+  puts a message in Sent or in Drafts and rewrites a continued draft. Its
+  `attach_to_draft` returns the attachment ID it gives a file, and its
+  `remove_from_draft` takes files off a draft by ID, refusing a message
+  that is no draft or a file the draft does not hold, as core does. On
   Unix the interface asks the terminal to mark pastes, and stops asking
   whenever it gives the terminal back, on Ctrl+Z and on a panic too:
   crossterm's reader there stops after the first kilobyte of keys that come

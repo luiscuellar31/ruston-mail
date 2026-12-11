@@ -10,8 +10,9 @@ use ruston_core::mail::read::search_window;
 use ruston_core::model::conversations_of;
 use ruston_core::model::enums::{label_ids, label_type};
 use ruston_core::{
-    AddressInfo, Client, Conversation, ConversationMessage, Error, Label, LabelCount, ListOptions,
-    MessageMetadata, Quote, Recipient, RecipientProtection, Result, SearchOpts, SendOptions,
+    AddressInfo, Client, Conversation, ConversationMessage, DraftContent, Error, Label, LabelCount,
+    ListOptions, MessageMetadata, Quote, Recipient, RecipientProtection, Result, SearchOpts,
+    SendOptions,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -94,8 +95,9 @@ impl OutgoingKind {
     }
 }
 
-/// A message ready to leave, as plain text: from the account's primary
-/// address, or for an answer, from the address the original reached.
+/// A message ready to leave, or to be saved in Drafts, as plain text: from
+/// the account's primary address, or for an answer, from the address the
+/// original reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outgoing {
     pub(crate) kind: OutgoingKind,
@@ -106,6 +108,13 @@ pub(crate) struct Outgoing {
     pub(crate) body: String,
     /// Files of this computer it carries.
     pub(crate) attachments: Vec<PathBuf>,
+    /// The ID of the draft in Proton it was opened from, which it is written
+    /// over, from that draft's own address; what the draft answers stays
+    /// with it there.
+    pub(crate) draft: Option<String>,
+    /// Whether `body` is HTML: that of a draft written as HTML, whose text
+    /// was left as it opened.
+    pub(crate) html: bool,
 }
 
 impl Outgoing {
@@ -357,33 +366,25 @@ impl Mailbox {
     }
 
     /// Sends `outgoing` as plain text: a new message from the account's
-    /// primary address, an answer through core's `reply` or `forward`. The
-    /// demo keeps it until the interface closes.
+    /// primary address, an answer through core's `reply` or `forward`, and a
+    /// draft opened from Proton as that same draft, which stays in Drafts
+    /// when it does not go. The demo keeps it until the interface closes.
     pub(crate) async fn send(&self, outgoing: &Outgoing) -> std::result::Result<(), SendFailure> {
         match self {
             Self::Proton(client) => {
-                let options = SendOptions {
-                    to: outgoing.to.clone(),
-                    cc: outgoing.cc.clone(),
-                    bcc: outgoing.bcc.clone(),
-                    subject: outgoing.subject.clone(),
-                    body: outgoing.body.clone(),
-                    attachments: outgoing.attachments.clone(),
-                    quote: outgoing.kind.quote(),
-                    leave_out: match &outgoing.kind {
-                        OutgoingKind::Forward { leave_out, .. } => leave_out.clone(),
-                        OutgoingKind::New | OutgoingKind::Reply { .. } => Vec::new(),
-                    },
-                    ..SendOptions::default()
-                };
-                let sent = match &outgoing.kind {
-                    OutgoingKind::New => client.send(&options).await,
-                    OutgoingKind::Reply {
-                        message_id,
-                        everyone,
-                        ..
-                    } => client.reply(message_id, *everyone, &options).await,
-                    OutgoingKind::Forward { message_id, .. } => {
+                let options = send_options(outgoing);
+                let sent = match (&outgoing.draft, &outgoing.kind) {
+                    (Some(id), _) => client.send_draft(id, &options).await,
+                    (None, OutgoingKind::New) => client.send(&options).await,
+                    (
+                        None,
+                        OutgoingKind::Reply {
+                            message_id,
+                            everyone,
+                            ..
+                        },
+                    ) => client.reply(message_id, *everyone, &options).await,
+                    (None, OutgoingKind::Forward { message_id, .. }) => {
                         client.forward(message_id, &options).await
                     }
                 };
@@ -393,10 +394,74 @@ impl Mailbox {
                     Err(error) => Err(SendFailure::Failed(error.to_string())),
                 }
             }
-            Self::Demo(session) => {
-                session.send(outgoing);
-                Ok(())
+            Self::Demo(session) => session
+                .keep(outgoing, true)
+                .map_err(|error| SendFailure::Failed(error.to_string())),
+        }
+    }
+
+    /// Saves `outgoing` in Drafts and sends nothing: a new message, or an
+    /// answer as core's `reply` or `forward` would send it, as a new draft,
+    /// and a draft opened from Proton over that same draft. The demo keeps
+    /// it until the interface closes.
+    pub(crate) async fn save(&self, outgoing: &Outgoing) -> Result<()> {
+        match self {
+            Self::Proton(client) => {
+                let options = send_options(outgoing);
+                let saved = match (&outgoing.draft, &outgoing.kind) {
+                    (Some(id), _) => return client.update_draft(id, &options).await,
+                    (None, OutgoingKind::New) => client.save_draft(&options).await,
+                    (
+                        None,
+                        OutgoingKind::Reply {
+                            message_id,
+                            everyone,
+                            ..
+                        },
+                    ) => {
+                        client
+                            .save_reply_draft(message_id, *everyone, &options)
+                            .await
+                    }
+                    (None, OutgoingKind::Forward { message_id, .. }) => {
+                        client.save_forward_draft(message_id, &options).await
+                    }
+                };
+                saved.map(drop)
             }
+            Self::Demo(session) => session.keep(outgoing, false),
+        }
+    }
+
+    /// Opens the draft `id` to go on writing it; any other message is
+    /// refused.
+    pub(crate) async fn draft(&self, id: &str) -> Result<DraftContent> {
+        match self {
+            Self::Proton(client) => client.draft_content(id).await,
+            Self::Demo(session) => session.draft(id),
+        }
+    }
+
+    /// Adds the file at `file` to the draft `id`, whose content stays as it
+    /// is, and returns the attachment ID the draft gives it.
+    pub(crate) async fn attach_to_draft(&self, id: &str, file: &Path) -> Result<String> {
+        match self {
+            Self::Proton(client) => client
+                .attach_to_draft(id, &[file.to_owned()])
+                .await?
+                .pop()
+                .ok_or_else(|| Error::Other("Proton named no attachment".to_owned())),
+            Self::Demo(session) => session.attach_to_draft(id, file),
+        }
+    }
+
+    /// Takes the files `attachments` names by ID off the draft `id`, for
+    /// good, leaving its content as it is. Any other message is refused,
+    /// and so is a file the draft does not hold.
+    pub(crate) async fn remove_from_draft(&self, id: &str, attachments: &[String]) -> Result<()> {
+        match self {
+            Self::Proton(client) => client.remove_draft_attachments(id, attachments).await,
+            Self::Demo(session) => session.remove_from_draft(id, attachments),
         }
     }
 
@@ -444,6 +509,25 @@ impl Mailbox {
                 Ok(())
             }
         }
+    }
+}
+
+/// What core takes to send `outgoing`, or to save it.
+fn send_options(outgoing: &Outgoing) -> SendOptions {
+    SendOptions {
+        to: outgoing.to.clone(),
+        cc: outgoing.cc.clone(),
+        bcc: outgoing.bcc.clone(),
+        subject: outgoing.subject.clone(),
+        body: outgoing.body.clone(),
+        html: outgoing.html,
+        attachments: outgoing.attachments.clone(),
+        quote: outgoing.kind.quote(),
+        leave_out: match &outgoing.kind {
+            OutgoingKind::Forward { leave_out, .. } => leave_out.clone(),
+            OutgoingKind::New | OutgoingKind::Reply { .. } => Vec::new(),
+        },
+        ..SendOptions::default()
     }
 }
 

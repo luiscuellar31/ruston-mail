@@ -12,11 +12,12 @@ use ruston_core::mail::read::search_window;
 const FILTERS: [&str; 5] = ["from:", "to:", "after:", "before:", "in:"];
 
 /// The commands, in the order Tab offers them.
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 27] = [
     "archive",
     "attachments",
     "compose",
     "delete",
+    "edit",
     "empty",
     "folder",
     "forward",
@@ -81,6 +82,8 @@ pub(crate) enum Command {
     Compose,
     /// Answer the conversation the reader shows.
     Answer(AnswerKind),
+    /// Go on writing the draft of the conversation the reader shows.
+    EditDraft,
 }
 
 impl Command {
@@ -125,6 +128,7 @@ impl Command {
             "reply" => Self::Answer(AnswerKind::Reply),
             "replyall" => Self::Answer(AnswerKind::ReplyAll),
             "forward" => Self::Answer(AnswerKind::Forward),
+            "edit" => Self::EditDraft,
             other => return Err(format!("Not a command: :{other}")),
         };
         let takes_words = matches!(
