@@ -518,7 +518,7 @@ fn measured<'a>(ui: &egui::Ui, value: &'a mut String, unseen: &'a mut String) ->
 
 /// Sign-in fields keep no undo history: it would hold what was typed,
 /// passwords included, for anyone at the window after signing out.
-fn keep_no_history(context: &egui::Context, field: egui::Id) {
+pub(super) fn keep_no_history(context: &egui::Context, field: egui::Id) {
     if let Some(mut state) = egui::TextEdit::load_state(context, field) {
         state.clear_undoer();
         egui::TextEdit::store_state(context, field, state);
@@ -526,7 +526,7 @@ fn keep_no_history(context: &egui::Context, field: egui::Id) {
 }
 
 /// The button that shows or hides a password, as tall as the field it ends.
-fn password_toggle(
+pub(super) fn password_toggle(
     ui: &mut egui::Ui,
     show_password: &mut bool,
     busy: bool,

@@ -63,7 +63,7 @@ rough edges.
 
 ## Limitations
 
-The desktop app can't save drafts or sign in with a security key yet. It
+The desktop app can't sign in with a security key yet. It
 makes, renames and deletes folders and labels, but can't move a folder into
 another. The
 [user guide](docs/USAGE.md) has the details, and the [roadmap](#roadmap) says
@@ -195,7 +195,6 @@ covers PowerShell, Linux launchers, Windows builds, packaging, and releases.
 
 ## Roadmap
 
-- Save drafts in the desktop app.
 - Move a folder into another.
 - Sign in with a security key.
 

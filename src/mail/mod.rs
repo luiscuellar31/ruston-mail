@@ -21,8 +21,8 @@ pub use model::{
     UNREADABLE_NOTICE,
 };
 pub use outgoing::{
-    BodyFormat, Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError,
-    validate_attachments,
+    BodyFormat, OpenDraft, Outgoing, OutgoingKind, Protection, ProtectionCheck, SavedFile,
+    SendError, reads_as, validate_attachments,
 };
 #[cfg(test)]
 pub use proton::PromptAnswer;
@@ -182,6 +182,65 @@ impl MailBackend {
                 validate_attachments(&outgoing.attachments).await?;
                 service.send(outgoing, demo::now())
             }
+        }
+    }
+
+    /// Keeps what the message says in Drafts, or writes it over the draft it
+    /// continues, and sends nothing: the draft's ID. Its new files join it
+    /// through [`Self::attach_to_draft`]. The demo's drafts stay in memory.
+    pub async fn save_draft(&self, outgoing: &Outgoing) -> Result<String, SendError> {
+        match self {
+            Self::Proton(service) => service.save_draft(outgoing).await,
+            Self::Demo(service) => service.save_draft(outgoing, demo::now()),
+        }
+    }
+
+    /// Adds the files at `paths` to the draft `id`, one after another: the
+    /// ID of each that joined it, in their order, and what stopped the
+    /// rest. The demo keeps no file, and makes the IDs up.
+    pub async fn attach_to_draft(
+        &self,
+        id: &str,
+        paths: &[std::path::PathBuf],
+    ) -> (Vec<String>, Result<(), SendError>) {
+        match self {
+            Self::Proton(service) => service.attach_to_draft(id, paths).await,
+            Self::Demo(service) => match validate_attachments(paths).await {
+                Ok(()) => (service.file_ids(paths.len()), Ok(())),
+                Err(error) => (Vec::new(), Err(error)),
+            },
+        }
+    }
+
+    /// Takes the files `attachments` names off the draft `id`, one after
+    /// another: how many are gone, and what stopped the rest.
+    pub async fn remove_from_draft(
+        &self,
+        id: &str,
+        attachments: &[String],
+    ) -> (usize, Result<(), SendError>) {
+        match self {
+            Self::Proton(service) => service.remove_from_draft(id, attachments).await,
+            Self::Demo(_) => (attachments.len(), Ok(())),
+        }
+    }
+
+    /// Deletes the draft `id` for good.
+    pub async fn delete_draft(&self, id: &str) -> Result<(), MailboxError> {
+        match self {
+            Self::Proton(service) => service.delete_draft(id).await,
+            Self::Demo(service) => service
+                .delete_draft(id)
+                .then_some(())
+                .ok_or(MailboxError::Unavailable),
+        }
+    }
+
+    /// Opens the draft `id` to go on writing it.
+    pub async fn open_draft(&self, id: &str) -> Result<OpenDraft, MailboxError> {
+        match self {
+            Self::Proton(service) => service.open_draft(id).await,
+            Self::Demo(service) => service.open_draft(id).ok_or(MailboxError::Unavailable),
         }
     }
 

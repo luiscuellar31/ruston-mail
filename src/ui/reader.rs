@@ -550,10 +550,7 @@ fn reading_column(
     let summary = mailbox
         .selected_summary()
         .filter(|_| view.actions_available);
-    let newest = detail_data
-        .messages
-        .last()
-        .map(|message| message.id.as_str());
+    let newest = detail_data.messages.last().map(Answered::of);
     if let Some(summary) = summary {
         // Besides the labels Proton says it carries, those of this device.
         let local = mailbox
@@ -660,7 +657,7 @@ fn action_toolbar(
     mailbox: &Mailbox,
     buttons: Vec<ActionButton<'_>>,
     enabled: bool,
-    newest: Option<&str>,
+    newest: Option<Answered<'_>>,
     messages: &mut Vec<Message>,
 ) {
     let deletes = mailbox.deletes_for_good();
@@ -687,11 +684,15 @@ fn toolbar_row(
     ui: &mut egui::Ui,
     left_width: f32,
     left: impl FnOnce(&mut egui::Ui, &mut Vec<Message>),
-    newest: Option<&str>,
+    newest: Option<Answered<'_>>,
     messages: &mut Vec<Message>,
 ) {
     let height = widgets::icon_button_size(ui).y;
-    let replies = widgets::segmented_width(ui, ANSWERS.len());
+    let replies = if newest.is_some_and(|message| message.draft) {
+        button_width(ui, EDIT_DRAFT)
+    } else {
+        widgets::segmented_width(ui, ANSWERS.len())
+    };
     let both = left_width + 2.0 * ui.spacing().item_spacing.x + replies <= ui.available_width();
     if both {
         ui.allocate_ui_with_layout(
@@ -708,14 +709,34 @@ fn toolbar_row(
     }
 }
 
-/// The replies to `message_id` at the end of what is left of the row.
-fn replies_at_end(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+/// The message the reader's row answers: by its ID, and whether it is a
+/// draft, which is gone on with rather than answered.
+#[derive(Clone, Copy)]
+struct Answered<'a> {
+    message_id: &'a str,
+    draft: bool,
+}
+
+impl<'a> Answered<'a> {
+    fn of(message: &'a MailMessage) -> Self {
+        Self {
+            message_id: &message.id,
+            draft: message.is_draft,
+        }
+    }
+}
+
+/// The replies to `message` at the end of what is left of the row.
+fn replies_at_end(ui: &mut egui::Ui, message: Option<Answered<'_>>, messages: &mut Vec<Message>) {
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
         Layout::right_to_left(Align::Center),
-        |ui| reply_group(ui, message_id, messages),
+        |ui| reply_group(ui, message, messages),
     );
 }
+
+/// What the button that opens a draft in the composer says.
+const EDIT_DRAFT: &str = "Edit draft";
 
 /// The ways to answer a message, as core addresses each from the message
 /// answered.
@@ -725,14 +746,26 @@ const ANSWERS: [(theme::Icon, &str, AnswerKind); 3] = [
     (theme::Icon::Forward, "Forward", AnswerKind::Forward),
 ];
 
-/// Reply, Reply all and Forward as one group, answering `message_id`; held
-/// off while it is not known yet.
-fn reply_group(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+/// Reply, Reply all and Forward as one group, answering `message`; held
+/// off while it is not known yet. A draft has the way to go on writing it
+/// instead.
+fn reply_group(ui: &mut egui::Ui, message: Option<Answered<'_>>, messages: &mut Vec<Message>) {
+    if let Some(Answered {
+        message_id,
+        draft: true,
+    }) = message
+    {
+        let button = egui::Button::new(EDIT_DRAFT).wrap_mode(egui::TextWrapMode::Extend);
+        if ui.add(button).clicked() {
+            messages.push(Message::EditDraft(message_id.to_owned()));
+        }
+        return;
+    }
     let segments = ANSWERS.map(|(icon, label, _)| widgets::Segment::new(icon, label));
     let responses = ui
-        .add_enabled_ui(message_id.is_some(), |ui| widgets::segmented(ui, &segments))
+        .add_enabled_ui(message.is_some(), |ui| widgets::segmented(ui, &segments))
         .inner;
-    let Some(message_id) = message_id else {
+    let Some(Answered { message_id, .. }) = message else {
         return;
     };
     for ((_, _, kind), response) in ANSWERS.iter().zip(responses) {
@@ -1328,7 +1361,7 @@ fn message_card(
                 // A message alone is answered from the row over it; in a
                 // thread each open one is answered here too, where it is read.
                 if reader.detail().messages.len() > 1 {
-                    replies_at_end(ui, Some(&message.id), messages);
+                    replies_at_end(ui, Some(Answered::of(message)), messages);
                 }
                 ui.separator();
                 theme::selectable_text(ui, |ui| {

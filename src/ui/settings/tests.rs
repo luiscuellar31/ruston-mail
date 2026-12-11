@@ -179,6 +179,24 @@ fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
 }
 
 #[test]
+fn saving_drafts_when_closing_is_offered_under_writing_and_off_by_default() {
+    let shapes = drawn(SettingsSection::Writing);
+    let writing = text_rect(&shapes, "Writing");
+    assert!(text_rect(&shapes, "Always save drafts when closing").top() > writing.bottom());
+    assert!(!Settings::default().save_drafts_on_close);
+    // Settings saved before the choice existed keep it off.
+    let saved = serde_json::to_value(Settings::default()).map(|mut saved| {
+        saved
+            .as_object_mut()
+            .unwrap()
+            .remove("save_drafts_on_close");
+        saved
+    });
+    let read: Settings = serde_json::from_value(saved.unwrap()).unwrap();
+    assert!(!read.save_drafts_on_close);
+}
+
+#[test]
 fn the_signature_is_chosen_under_writing_and_none_by_default() {
     let shapes = drawn(SettingsSection::Writing);
     let writing = text_rect(&shapes, "Writing");
@@ -603,6 +621,7 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.appearance = Appearance::Light;
     draft.system_font = true;
     draft.check_recipient_protection = false;
+    draft.save_drafts_on_close = true;
     draft.accept_international_domains = true;
     draft.search_device_offline = true;
     draft.show_hidden_text = true;
@@ -613,7 +632,12 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.notice_seconds = 8;
     draft.single_key_shortcuts = false;
     let changes = preference_changes(&current, &draft);
-    assert_eq!(changes.len(), 17);
+    assert_eq!(changes.len(), 18);
+    assert!(
+        changes
+            .iter()
+            .any(|message| matches!(message, Message::SetSaveDraftsOnClose(true)))
+    );
     assert!(
         changes
             .iter()

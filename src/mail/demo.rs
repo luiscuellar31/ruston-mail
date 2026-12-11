@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use ruston_core::model::enums::message_flag;
 use ruston_core::{AddressInfo, Quote};
 
-use super::outgoing::{Outgoing, OutgoingKind, SendError};
+use super::outgoing::{OpenDraft, Outgoing, OutgoingKind, SendError};
 use super::{
     ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, FolderError,
     IncomingMail, ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts,
@@ -99,6 +99,8 @@ pub struct DemoMailbox {
     /// The folders and labels of the demo account as they are now, and how
     /// many were made since the demo opened.
     places: Arc<Mutex<(OwnPlaces, usize)>>,
+    /// How many files its drafts were given, to tell them apart by ID.
+    files: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Default for DemoMailbox {
@@ -112,6 +114,7 @@ impl DemoMailbox {
         Self {
             fixtures: Arc::new(Mutex::new(fixtures())),
             places: Arc::new(Mutex::new((own_places(), 0))),
+            files: Arc::default(),
         }
     }
 
@@ -395,16 +398,110 @@ impl DemoMailbox {
 
     /// Stores a sent message locally, subject to the demo cap.
     pub fn send(&self, outgoing: &Outgoing, now: i64) -> Result<(), SendError> {
+        self.write(outgoing, now, MailFolder::Sent).map(drop)
+    }
+
+    /// Keeps a message in the fictional Drafts, or writes the draft it
+    /// continues, under the same cap: the draft's ID.
+    pub fn save_draft(&self, outgoing: &Outgoing, now: i64) -> Result<String, SendError> {
+        self.write(outgoing, now, MailFolder::Drafts)
+    }
+
+    /// Deletes the draft `id` for good; says whether it was one.
+    pub fn delete_draft(&self, id: &str) -> bool {
         let mut fixtures = self.lock();
+        let index = draft_at(&fixtures, id)
+            .and_then(|_| message_place(id))
+            .map(|(index, _)| index);
+        if let Some(index) = index {
+            fixtures[index].deleted = true;
+        }
+        index.is_some()
+    }
+
+    /// Made-up IDs for `count` files a draft takes; the demo keeps none.
+    pub fn file_ids(&self, count: usize) -> Vec<String> {
+        let first = self
+            .files
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        (first..first + count)
+            .map(|file| format!("demo-file-{file}"))
+            .collect()
+    }
+
+    /// The draft `id` names, the newest message of a conversation in
+    /// Drafts, to go on writing it.
+    pub fn open_draft(&self, id: &str) -> Option<OpenDraft> {
+        let fixtures = self.lock();
+        let fixture = draft_at(&fixtures, id)?;
+        let text = fixture.bodies.last()?;
+        Some(OpenDraft {
+            id: id.to_owned(),
+            from: Some(DEMO_ADDRESSES[fixture.address].1.to_owned()),
+            to: correspondent_addresses(fixture)
+                .map(|person| person.address)
+                .collect(),
+            subject: fixture.subject.clone(),
+            text: if fixture.html {
+                ruston_core::html::rich::parse(text).plain_text()
+            } else {
+                text.clone()
+            },
+            html: fixture.html.then(|| text.clone()),
+            ..OpenDraft::default()
+        })
+    }
+
+    /// Stores what `outgoing` writes in `folder`: in the draft it continues,
+    /// which moves there, or as a new conversation. The ID of the message
+    /// written.
+    fn write(
+        &self,
+        outgoing: &Outgoing,
+        now: i64,
+        folder: MailFolder,
+    ) -> Result<String, SendError> {
+        let mut fixtures = self.lock();
+        // An answer quotes the original under its text, as core writes it.
+        let answered = answered_message(&fixtures, &outgoing.kind, now);
+        let body = match (&answered, outgoing.kind.quote()) {
+            (Some(parent), Quote::Original) => {
+                format!("{}\n\n{}", outgoing.wire_body(), parent.quoted)
+            }
+            _ => outgoing.wire_body(),
+        };
+        if let Some(id) = &outgoing.draft {
+            let index = draft_at(&fixtures, id)
+                .and_then(|_| message_place(id))
+                .map(|(index, _)| index)
+                .ok_or(SendError::Mailbox(MailboxError::Unavailable))?;
+            let fixture = &mut fixtures[index];
+            let everyone = everyone(Vec::new(), outgoing);
+            fixture.folder = folder.into();
+            fixture.correspondents = everyone.join(CORRESPONDENT_SEPARATOR);
+            fixture.to = everyone;
+            // Core wrote an answer's subject when it was first saved.
+            if matches!(outgoing.kind, OutgoingKind::New) {
+                fixture.subject = outgoing.subject.clone();
+            }
+            fixture.html = outgoing.is_html();
+            fixture.age = 0;
+            if let Some(held) = fixture.bodies.last_mut() {
+                *held = body;
+            }
+            return Ok(id.clone());
+        }
         if fixtures.iter().filter(|fixture| fixture.composed).count() >= SEND_LIMIT {
             return Err(SendError::DemoLimitReached);
         }
 
-        // Mirror core's subject, quote and reply-recipient behavior: a reply
-        // goes to the recipients typed, or to whom it asks when none were.
-        let answered = answered_message(&fixtures, &outgoing.kind, now);
-        let named_nobody =
-            outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty();
+        // Mirror core's subject and reply-recipient behavior: a reply goes to
+        // the recipients typed, or to whom it asks when none were; kept as
+        // a draft, to those typed alone.
+        let named_nobody = folder != MailFolder::Drafts
+            && outgoing.to.is_empty()
+            && outgoing.cc.is_empty()
+            && outgoing.bcc.is_empty();
         let (prefix, back_to) = match (&outgoing.kind, &answered) {
             (OutgoingKind::Reply { .. }, Some(parent)) if named_nobody => {
                 ("Re: ", parent.reply_to.clone())
@@ -414,22 +511,9 @@ impl DemoMailbox {
             (OutgoingKind::New, _) => ("", Vec::new()),
         };
 
-        let mut everyone: Vec<String> = Vec::new();
-        for address in back_to
-            .into_iter()
-            .chain(outgoing.to.iter().cloned())
-            .chain(outgoing.cc.iter().cloned())
-            .chain(outgoing.bcc.iter().cloned())
-        {
-            if !everyone
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(&address))
-            {
-                everyone.push(address);
-            }
-        }
+        let everyone = everyone(back_to, outgoing);
         fixtures.push(Fixture {
-            folder: MailFolder::Sent.into(),
+            folder: folder.into(),
             labels: Vec::new(),
             outgoing: true,
             correspondents: everyone.join(CORRESPONDENT_SEPARATOR),
@@ -442,12 +526,7 @@ impl DemoMailbox {
             starred: false,
             // What would have gone on the wire, so choosing HTML shows in the
             // demo what choosing HTML does.
-            bodies: vec![match (&answered, outgoing.kind.quote()) {
-                (Some(parent), Quote::Original) => {
-                    format!("{}\n\n{}", outgoing.wire_body(), parent.quoted)
-                }
-                _ => outgoing.wire_body(),
-            }],
+            bodies: vec![body],
             html: outgoing.is_html(),
             to: everyone,
             composed: true,
@@ -459,7 +538,7 @@ impl DemoMailbox {
             deleted: false,
         });
 
-        Ok(())
+        Ok(message_id(fixtures.len() - 1, 0))
     }
 
     /// [`Self::send`] at the fictional mailbox's own clock.
@@ -745,6 +824,35 @@ fn detail_from(fixtures: &[Fixture], id: &str, now: i64) -> Option<ConversationD
     detail_at(fixtures, fixture_index(id)?, now)
 }
 
+/// Everyone a message reaches, each once: `first`, then whom it names.
+fn everyone(first: Vec<String>, outgoing: &Outgoing) -> Vec<String> {
+    let mut everyone: Vec<String> = Vec::new();
+    for address in first
+        .into_iter()
+        .chain(outgoing.to.iter().cloned())
+        .chain(outgoing.cc.iter().cloned())
+        .chain(outgoing.bcc.iter().cloned())
+    {
+        if !everyone
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&address))
+        {
+            everyone.push(address);
+        }
+    }
+    everyone
+}
+
+/// The conversation in Drafts whose newest message `id` names: a draft.
+fn draft_at<'a>(fixtures: &'a [Fixture], id: &str) -> Option<&'a Fixture> {
+    let (index, position) = message_place(id)?;
+    fixtures.get(index).filter(|fixture| {
+        !fixture.deleted
+            && fixture.folder.system() == Some(MailFolder::Drafts)
+            && position + 1 == fixture.message_count()
+    })
+}
+
 /// The conversation at `index` in the mailbox, with its messages.
 fn detail_at(fixtures: &[Fixture], index: usize, now: i64) -> Option<ConversationDetail> {
     let fixture = fixtures.get(index).filter(|fixture| !fixture.deleted)?;
@@ -989,6 +1097,7 @@ fn message(
         time: Some(now - fixture.age - newer as i64 * THREAD_GAP),
         // An unread conversation's newest message is the one not read yet.
         unread: fixture.unread && newer == 0 && !from_demo_user,
+        is_draft: fixture.folder.system() == Some(MailFolder::Drafts) && newer == 0,
         body: if fixture.html {
             MessageBody::Rich(ruston_core::html::rich::parse(&fixture.bodies[position]))
         } else {

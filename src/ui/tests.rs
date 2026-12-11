@@ -439,6 +439,127 @@ fn signing_out_asks_before_discarding_a_written_message() {
     assert!(matches!(desktop.app.auth_state(), AuthState::SignedOut));
 }
 
+/// A demo window with a message written in it.
+fn window_with_a_written_message(context: &egui::Context, settings: Settings) -> DesktopApp {
+    let mut desktop = DesktopApp::with_context(context, true, settings);
+    desktop.dispatch(Message::OpenCompose, context);
+    desktop.dispatch(
+        Message::ComposeChanged(crate::app::ComposeField::Body, "Keep this draft".into()),
+        context,
+    );
+    desktop
+}
+
+/// Runs the window's close checks, taking in the runtime's answers first,
+/// until `left` says the window went ahead; the main window's commands of
+/// the pass that did.
+fn passes_until(
+    desktop: &mut DesktopApp,
+    context: &egui::Context,
+    left: impl Fn(&DesktopApp) -> bool,
+) -> Vec<egui::ViewportCommand> {
+    for _ in 0..200 {
+        desktop.drain_runtime(context);
+        let mut output = context.run_logic(&egui::RawInput::default(), |context| {
+            desktop.check_window_close(context);
+        });
+        if left(desktop) {
+            return output
+                .viewport_commands
+                .remove(&egui::ViewportId::ROOT)
+                .unwrap_or_default();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the written message was never saved, or the window never went ahead");
+}
+
+#[test]
+fn closing_the_window_saves_a_written_message_first_when_settings_say_so() {
+    let context = egui::Context::default();
+    let mut settings = Settings::default();
+    settings.save_drafts_on_close = true;
+    let mut desktop = window_with_a_written_message(&context, settings);
+
+    // Nothing is asked: the window stays open only while Proton takes it.
+    assert!(native_close(&mut desktop, &context).contains(&egui::ViewportCommand::CancelClose));
+    assert_eq!(desktop.pending_discard, None);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Window));
+    assert!(!desktop.window_close_approved);
+
+    let commands = passes_until(&mut desktop, &context, |desktop| {
+        desktop.window_close_approved
+    });
+    assert!(commands.contains(&egui::ViewportCommand::Close));
+    assert!(desktop.app.compose().is_none());
+    assert_eq!(desktop.saving_to_leave, None);
+}
+
+#[test]
+fn saving_from_the_question_signs_out_once_the_draft_is_kept() {
+    let context = egui::Context::default();
+    let mut desktop = window_with_a_written_message(&context, Settings::default());
+
+    desktop.dispatch(Message::Logout, &context);
+    assert_eq!(desktop.pending_discard, Some(close::Leaving::Demo));
+    desktop.resolve_discard(Message::SaveDraft, &context);
+    assert_eq!(desktop.pending_discard, None);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Demo));
+    assert!(desktop.app.auth_state().is_authenticated());
+
+    passes_until(&mut desktop, &context, |desktop| {
+        matches!(desktop.app.auth_state(), AuthState::SignedOut)
+    });
+    assert!(desktop.app.compose().is_none());
+    assert_eq!(desktop.saving_to_leave, None);
+}
+
+#[test]
+fn a_message_that_could_not_be_saved_calls_off_leaving() {
+    let context = egui::Context::default();
+    let mut desktop = window_with_a_written_message(&context, Settings::default());
+    // The save is on its way, answered here by hand as Proton would.
+    let _ = desktop.app.update(Message::SaveDraft);
+    desktop.saving_to_leave = Some(close::Leaving::Demo);
+    let (epoch, compose) = (
+        desktop.app.session_epoch(),
+        desktop.app.compose().unwrap().id(),
+    );
+    let pass = |desktop: &mut DesktopApp| {
+        let _ = context.run_logic(&egui::RawInput::default(), |context| {
+            desktop.check_window_close(context);
+        });
+    };
+
+    pass(&mut desktop);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Demo));
+
+    let failed = crate::mail::SendError::Mailbox(crate::mail::MailboxError::Connection);
+    let _ = desktop
+        .app
+        .update(Message::DraftWritten(epoch, compose, true, Err(failed)));
+    pass(&mut desktop);
+    assert_eq!(desktop.saving_to_leave, None);
+    assert!(desktop.app.auth_state().is_authenticated());
+    assert!(matches!(
+        desktop.app.compose().map(crate::app::Compose::sending),
+        Some(crate::app::Sending::SaveFailed(_))
+    ));
+
+    // Once called off, a save that goes through later leaves nothing.
+    desktop.dispatch(Message::SaveDraft, &context);
+    for _ in 0..200 {
+        desktop.drain_runtime(&context);
+        pass(&mut desktop);
+        if desktop.app.compose().is_none() {
+            assert!(desktop.app.auth_state().is_authenticated());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the message was never saved");
+}
+
 #[test]
 fn a_message_being_sent_keeps_the_session_open() {
     let context = egui::Context::default();

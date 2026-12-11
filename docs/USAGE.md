@@ -537,6 +537,22 @@ one of their fields, since the link comes from outside. Turn off **Check
 recipient encryption while writing** under Settings → Advanced to ask Proton
 nothing until you send; the notice is not shown then.
 
+**More options**, under the recipients, also holds two choices for how the
+message goes; folded again, the composer says in a line each which are set.
+**Message password** protects the copy of every recipient without end-to-end
+encryption: instead of the message, they get a link that opens it with the
+password, which you tell them some other way. The recipients' notice then names
+who opens it with the password, and nobody gets a copy Proton could read.
+**Password hint**, shown once a password is typed, is shown to whoever opens
+that link and is not encrypted, so write nothing in it that gives the password
+away. The
+password is typed hidden, with a button to show it, and keeps no undo history.
+**Expiration** makes the message delete itself an hour, a day, three days or
+seven days after it is sent. Proton removes it from Proton mailboxes and from
+copies opened with the message password; a copy that reaches another provider
+stays there, and the composer names in red the recipients it will not expire
+for. A new message, a reply and a forward all take both.
+
 The composer opens in the reading pane by default, so folders and conversations
 stay visible. Settings can open it in a separate window instead. The same choice
 applies to new messages, replies, and forwards. One message is written at a
@@ -550,15 +566,59 @@ list meanwhile shows in the reader, with the draft folded into a strip above it;
 the draft is folded, the list keys and `Esc` act on the conversation shown.
 The composer scrolls vertically when its fields or attachments exceed the
 available height, in either placement. Closing it with something written asks
-first, in a dialog over its window: **Keep writing** or **Discard**. Once a
-message is sent, the composer closes and the foot of the list says so; when a
-send fails, the reason shows right under **Send**.
+first, in a dialog over its window: **Keep writing**, **Save draft** or
+**Discard**. Once a message is sent, the composer closes and the foot of the
+list says so; when a send fails, the reason shows right under **Send**.
+
+**Save draft** keeps what you wrote in Proton's Drafts folder and closes the
+composer, so the message can be finished later, here or in any Proton app.
+Nothing is saved while you write: a message is in Drafts only once you save
+it. A
+draft needs no recipient, only something written and no half-typed address. A
+reply or a forward is saved with the original quoted under it and, for a
+forward, the original's files. A draft keeps no message password or
+expiration: saving says so when either was set, and you set them again when
+you send it. If Proton cannot be reached the reason shows under the buttons
+and the message stays open; when the answer never came, check Drafts before
+saving again.
+
+With **Always save drafts when closing** turned on under Settings › Writing,
+which it is not by default, closing a message you wrote without sending it
+saves it in Drafts and closes, without the question. It still asks when a
+half-typed address would be dropped, and when the message cannot be saved it
+stays open and says why. **Discard** asks first, as before, and never saves.
+
+To go on with a draft, open it in Drafts and choose **Edit draft**, which
+stands where other mail has **Reply**, **Reply all** and **Forward**. The
+composer opens with its recipients, subject, text and the address it was
+written from, and lists its files under **Saved with the draft**. **Send**
+sends that same draft, which leaves Drafts; **Save draft** writes your changes
+over it; **Close** leaves it in Drafts, asking first when you changed
+something: **Keep writing**, **Save changes** or **Discard changes**. Files
+you attach now join the draft one at a time before it is saved or sent, so a
+file that fails leaves the ones before it on the draft. **Remove** beside a
+file under **Saved with the draft** takes it off the draft the next time the
+draft is saved or sent, for good; until then Proton still holds it, and
+**Discard changes** keeps it. **Discard changes** leaves the draft as it was
+last saved: files that joined it since, before a save or a send that failed,
+are taken off it again, and the foot of the list says so if they could not
+be. A draft that has files cannot change the address it is sent from, since
+they are encrypted to that one. Pictures set in the text of a draft written
+elsewhere are listed among its files. A draft written with formatting in
+another app shows as plain text:
+left as it is, it is saved and sent with its formatting; once you change its
+text, what you see is what goes, and the composer says so.
 
 Closing the main window asks before discarding a written message, whether the
 composer is in the reading pane or a separate window. Choose **Keep writing**
-to cancel or **Discard and close** to exit. Repeating the close request does not
-discard the draft. Closing is blocked while a message is being sent or a native
-file dialog is open.
+to cancel, **Save draft and close** to keep the message in Drafts and then
+exit, or **Discard and close** to exit without it. Signing out and changing
+account ask the same. If the message cannot be saved, the window stays open
+and the composer says why. With **Always save drafts when closing** on, the
+message is saved and the window closes without the question. Repeating the close
+request does not
+discard the draft. Closing is blocked while a message is being sent or saved,
+or a native file dialog is open.
 If changes you just made, such as moves or stars, are still on their way to
 Proton, the window says so and closes once they arrive. **Close now** closes at
 once and loses them, as closing again does; **Keep open** stays. Signing out
@@ -566,7 +626,8 @@ waits for them the same way, with **Sign out now** and **Stay signed in**. And
 closing while signing out waits until this device has forgotten the session.
 On macOS, **Quit Ruston Mail** in the application menu and `Cmd+Q` use the same
 confirmation. Direct termination, including **Quit** from the Dock or system
-shutdown, can bypass it; drafts are not saved to disk.
+shutdown, can bypass it; a message you did not save as a draft is lost, and
+nothing you write is saved to disk.
 
 On macOS, **File > New Message** (`Cmd+N`) uses the same composer and preserves
 an existing draft. **Ruston Mail > Settings…** (`Cmd+,`) opens preferences;
@@ -607,8 +668,8 @@ markup. Recipients outside Proton who receive PGP-encrypted mail through a
 published key get an HTML message as plain text, since that kind of PGP mail
 carries text only; links keep their address in angle brackets.
 
-Ruston Mail does not save drafts, schedule messages, or offer self-destructing
-messages yet.
+The desktop app does not schedule messages, ask for read receipts, or write
+formatted text yet.
 
 ## Settings
 
@@ -651,6 +712,8 @@ Settings control:
 - Which signature ends what you write, none by default: your own text, or
   each address's signature from Proton, for the account open (Writing).
 - Plain-text or HTML sending.
+- Whether closing a message you wrote saves it in Drafts without asking, which
+  it does not by default (Writing).
 - Whether the composer checks recipient encryption while you write (Advanced).
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached

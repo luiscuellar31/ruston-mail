@@ -102,6 +102,7 @@ fn an_unencrypted_recipient_is_named() {
     assert_eq!(
         notice(&app),
         Some(ProtectionNotice::Warning {
+            with_password: Vec::new(),
             unencrypted: vec!["plain@example.com".into()],
             unknown: Vec::new(),
             unchecked: 0,
@@ -135,6 +136,7 @@ fn past_the_lookup_limit_recipients_are_counted_not_looked_up() {
     assert_eq!(
         notice,
         ProtectionNotice::Warning {
+            with_password: Vec::new(),
             unencrypted: Vec::new(),
             unknown: Vec::new(),
             unchecked: 20,
@@ -158,6 +160,7 @@ fn a_failed_lookup_claims_nothing() {
     assert_eq!(
         notice(&app),
         Some(ProtectionNotice::Warning {
+            with_password: Vec::new(),
             unencrypted: Vec::new(),
             unknown: vec!["ada@proton.me".into()],
             unchecked: 0,
@@ -181,6 +184,7 @@ fn an_unchecked_recipient_is_named_beside_an_unencrypted_one() {
     assert_eq!(
         notice,
         ProtectionNotice::Warning {
+            with_password: Vec::new(),
             unencrypted: vec!["plain@example.com".into()],
             unknown: vec!["ada@proton.me".into()],
             unchecked: 0,
@@ -292,6 +296,7 @@ fn every_change_to_a_recipient_field_is_read_again() {
 
 fn answered_message(reply_to: &str) -> MailMessage {
     MailMessage {
+        is_draft: false,
         sender: crate::mail::MailAddress {
             name: Some("Alex Rivera".into()),
             address: "alex@corp.example".into(),
@@ -489,6 +494,7 @@ fn protection_is_looked_up_for_the_address_that_is_sent() {
     assert_eq!(
         notice(&app),
         Some(ProtectionNotice::Warning {
+            with_password: Vec::new(),
             unencrypted: vec!["ana@xn--mnchen-3ya.de".into()],
             unknown: Vec::new(),
             unchecked: 0,
@@ -625,7 +631,7 @@ fn closing_an_untouched_message_discards_immediately() {
     let _ = app.open_compose();
     assert!(app.compose().is_some());
 
-    app.close_compose();
+    let _ = app.close_compose();
     assert!(app.compose().is_none());
 }
 
@@ -635,7 +641,7 @@ fn closing_a_written_message_asks_for_confirmation() {
     let _ = app.open_compose();
     app.change_compose(ComposeField::Body, "Draft content".to_owned());
 
-    app.close_compose();
+    let _ = app.close_compose();
     assert!(app.compose().is_some());
     assert!(app.compose().unwrap().confirming_discard());
 
@@ -645,7 +651,7 @@ fn closing_a_written_message_asks_for_confirmation() {
     assert!(app.compose().is_some());
 
     // Discarding clears the draft
-    app.discard_compose();
+    let _ = app.discard_compose();
     assert!(app.compose().is_none());
 }
 
@@ -776,4 +782,168 @@ fn an_answer_goes_from_the_address_its_original_reached() {
     let (mut app, _) = App::boot(true, crate::settings::Settings::default());
     reply_to_mail_that_reached(&mut app, "an-address-since-removed");
     assert_eq!(senders(&app), (Some("demo@example.com"), None));
+}
+
+fn with_password(app: &mut App, password: &str) {
+    let _ = app.update(Message::ComposePassword(Zeroizing::new(
+        password.to_owned(),
+    )));
+}
+
+#[test]
+fn a_message_goes_with_the_password_and_the_expiration_it_was_given() {
+    let mut app = composing("ana@example.org");
+    assert_eq!(
+        app.compose()
+            .unwrap()
+            .ready(BodyFormat::PlainText)
+            .unwrap()
+            .expires_in,
+        None
+    );
+
+    with_password(&mut app, "correct horse");
+    let _ = app.update(Message::ComposePasswordHint(" our film ".into()));
+    let _ = app.update(Message::ComposeExpiration(Some(86_400)));
+
+    let compose = app.compose().unwrap();
+    let outgoing = compose.ready(BodyFormat::PlainText).unwrap();
+    assert_eq!(outgoing.expires_in, Some(86_400));
+    assert_eq!(
+        outgoing.password,
+        Some(MessagePassword::new("correct horse", "our film"))
+    );
+    // Neither the draft nor the message says the password when printed.
+    for printed in [format!("{compose:?}"), format!("{outgoing:?}")] {
+        assert!(!printed.contains("correct horse"), "{printed}");
+    }
+
+    // Emptied, the message goes without one.
+    with_password(&mut app, "");
+    let outgoing = app.compose().unwrap().ready(BodyFormat::PlainText).unwrap();
+    assert_eq!(outgoing.password, None);
+}
+
+#[test]
+fn a_password_covers_the_recipients_without_a_key() {
+    let mut app = composing("ana@example.org, ada@proton.me");
+    let _ = app.update(Message::ComposeRecipientsLeft);
+    checked(
+        &mut app,
+        vec![
+            ("ana@example.org".into(), Ok(Protection::Unencrypted)),
+            ("ada@proton.me".into(), Ok(Protection::EndToEnd)),
+        ],
+    );
+    assert!(notice(&app).unwrap().is_warning());
+
+    with_password(&mut app, "correct horse");
+
+    let covered = notice(&app).unwrap();
+    assert_eq!(
+        covered,
+        ProtectionNotice::Password(vec!["ana@example.org".into()])
+    );
+    assert!(!covered.is_warning());
+    assert!(covered.message().contains("ana@example.org"));
+}
+
+#[test]
+fn an_expiring_message_names_whom_it_will_not_expire_for() {
+    let mut app = composing("ana@example.org, pgp@example.net, ada@proton.me");
+    let _ = app.update(Message::ComposeRecipientsLeft);
+    checked(
+        &mut app,
+        vec![
+            ("ana@example.org".into(), Ok(Protection::Unencrypted)),
+            ("pgp@example.net".into(), Ok(Protection::Pgp)),
+            ("ada@proton.me".into(), Ok(Protection::EndToEnd)),
+        ],
+    );
+    assert_eq!(app.compose().unwrap().expiration_notice(), None);
+
+    let _ = app.update(Message::ComposeExpiration(Some(3_600)));
+    let warned = app.compose().unwrap().expiration_notice().unwrap();
+    assert!(warned.contains("ana@example.org") && warned.contains("pgp@example.net"));
+    assert!(!warned.contains("ada@proton.me"));
+
+    // Behind a password, the copy without a key expires too.
+    with_password(&mut app, "correct horse");
+    let warned = app.compose().unwrap().expiration_notice().unwrap();
+    assert!(!warned.contains("ana@example.org") && warned.contains("pgp@example.net"));
+}
+
+fn opened(app: &mut App, draft: OpenDraft) {
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::DraftOpened(epoch, Ok(draft)));
+}
+
+#[test]
+fn a_formatted_draft_goes_as_it_was_written_until_its_text_changes() {
+    let (mut app, _) = App::boot(true, crate::settings::Settings::default());
+    let html = "<p>See you <b>Monday</b>.</p>";
+    opened(
+        &mut app,
+        OpenDraft {
+            id: "draft-1".into(),
+            to: vec!["ana@example.org".into()],
+            text: "See you Monday.".into(),
+            html: Some(html.into()),
+            ..OpenDraft::default()
+        },
+    );
+    let compose = app.compose().unwrap();
+    assert!(compose.has_formatting());
+    assert!(compose.is_untouched());
+
+    // Left as it is, the HTML Proton holds goes, whatever the format chosen.
+    let outgoing = compose.ready(BodyFormat::PlainText).unwrap();
+    assert_eq!(outgoing.draft.as_deref(), Some("draft-1"));
+    assert_eq!(outgoing.wire_body(), html);
+    assert!(outgoing.is_html());
+
+    // Changed here, what is seen is what goes.
+    let _ = app.update(Message::ComposeChanged(
+        ComposeField::Body,
+        "See you Tuesday.".into(),
+    ));
+    let outgoing = app.compose().unwrap().ready(BodyFormat::PlainText).unwrap();
+    assert_eq!(outgoing.wire_body(), "See you Tuesday.");
+    assert!(!outgoing.is_html());
+}
+
+#[test]
+fn a_draft_typed_here_as_html_is_not_said_to_have_formatting() {
+    let (mut app, _) = App::boot(true, crate::settings::Settings::default());
+    opened(
+        &mut app,
+        OpenDraft {
+            id: "draft-1".into(),
+            text: "Hi Ana,\n\nSee you Monday.".into(),
+            html: Some("<p>Hi Ana,</p>\n<p>See you Monday.</p>".into()),
+            ..OpenDraft::default()
+        },
+    );
+
+    assert!(!app.compose().unwrap().has_formatting());
+}
+
+#[test]
+fn a_draft_emptied_of_its_text_is_a_changed_draft() {
+    let (mut app, _) = App::boot(true, crate::settings::Settings::default());
+    opened(
+        &mut app,
+        OpenDraft {
+            id: "draft-1".into(),
+            subject: "Monday".into(),
+            text: "See you Monday.".into(),
+            ..OpenDraft::default()
+        },
+    );
+    assert!(app.compose().unwrap().is_untouched());
+
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, String::new()));
+
+    assert!(!app.compose().unwrap().is_untouched());
+    assert!(app.compose().unwrap().can_save());
 }

@@ -890,7 +890,14 @@ fn sidebar_account(ui: &mut egui::Ui, app: &App, messages: &mut Vec<Message>) {
             )),
         );
         if sending {
-            logout = logout.on_disabled_hover_text("Available once the message is sent");
+            let saving = app
+                .compose()
+                .is_some_and(|draft| draft.sending() == crate::app::Sending::Saving);
+            logout = logout.on_disabled_hover_text(if saving {
+                "Available once the draft is saved"
+            } else {
+                "Available once the message is sent"
+            });
         }
         if logout.clicked() {
             messages.push(Message::Logout);
@@ -1952,6 +1959,31 @@ fn notice_content(
         }
         BottomNotice::Confirmation(Notice::Sent) => {
             notice_words(ui, "Message sent.");
+        }
+        BottomNotice::Confirmation(Notice::DraftSaved {
+            send_options_dropped,
+        }) => {
+            notice_words(
+                ui,
+                if *send_options_dropped {
+                    "Saved in Drafts, without its password or expiration: set them again when you send it."
+                } else {
+                    "Saved in Drafts."
+                },
+            );
+        }
+        BottomNotice::Confirmation(Notice::DraftNotOpened) => {
+            notice_words(ui, "Could not open the draft. Try again.");
+        }
+        BottomNotice::Confirmation(Notice::DraftLeftBehind { whole }) => {
+            notice_words(
+                ui,
+                if *whole {
+                    "The discarded message could not be deleted from Drafts. Delete it there."
+                } else {
+                    "Files added to the draft could not be taken off it. Open it from Drafts to remove them."
+                },
+            );
         }
         BottomNotice::Confirmation(Notice::AutoDeleted(1)) => {
             notice_words(ui, "Automatically deleted 1 message from Trash and Spam.");

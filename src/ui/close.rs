@@ -20,23 +20,52 @@ pub(super) enum Leaving {
     Account,
 }
 
-/// Asks whether to discard the written message in order to leave this way.
-pub(super) fn confirm_discard(context: &egui::Context, leaving: Leaving) -> Option<Message> {
-    let (heading, discard) = match leaving {
-        Leaving::Window => ("Close Ruston Mail?", "Discard and close"),
-        Leaving::SignOut => ("Sign out?", "Discard and sign out"),
-        Leaving::Demo => ("Exit demo?", "Discard and exit"),
-        Leaving::Account => ("Change account?", "Discard and change"),
+/// Asks what becomes of the written message in order to leave this way:
+/// kept in Drafts first, when it `can_save`, or discarded, which deletes
+/// the draft it was saved as from here when it has one (`own_draft`).
+pub(super) fn confirm_discard(
+    context: &egui::Context,
+    leaving: Leaving,
+    can_save: bool,
+    own_draft: bool,
+) -> Option<Message> {
+    let (heading, save, discard) = match leaving {
+        Leaving::Window => (
+            "Close Ruston Mail?",
+            "Save draft and close",
+            "Discard and close",
+        ),
+        Leaving::SignOut => (
+            "Sign out?",
+            "Save draft and sign out",
+            "Discard and sign out",
+        ),
+        Leaving::Demo => ("Exit demo?", "Save draft and exit", "Discard and exit"),
+        Leaving::Account => (
+            "Change account?",
+            "Save draft and change",
+            "Discard and change",
+        ),
     };
+    let mut choices = vec![("Keep writing", Emphasis::Secondary, Message::CancelDiscard)];
+    if can_save {
+        choices.push((save, Emphasis::Secondary, Message::SaveDraft));
+    }
+    let detail = match (can_save, own_draft) {
+        (true, false) => "Save your message in Drafts to go on later, or discard it.",
+        (true, true) => {
+            "Save your message in Drafts to go on later, or discard it, which deletes its draft from Drafts too."
+        }
+        (false, false) => "Your unsaved message will be discarded.",
+        (false, true) => "Your message will be discarded, and its draft deleted from Drafts.",
+    };
+    choices.push((discard, Emphasis::Danger, Message::DiscardCompose));
     widgets::confirmation(
         context,
         "close-with-unsaved-message",
         heading,
-        "Your unsaved message will be discarded.",
-        &[
-            ("Keep writing", Emphasis::Secondary, Message::CancelDiscard),
-            (discard, Emphasis::Danger, Message::DiscardCompose),
-        ],
+        detail,
+        &choices,
         Message::CancelDiscard,
     )
 }
@@ -194,7 +223,7 @@ mod tests {
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |_| {
-                assert!(confirm_discard(&context, Leaving::Window).is_none());
+                assert!(confirm_discard(&context, Leaving::Window, true, false).is_none());
             })
             .drop_without_applying_deltas();
         let raw = egui::RawInput {
@@ -210,7 +239,7 @@ mod tests {
         context
             .run_ui(raw, |_| {
                 assert!(matches!(
-                    confirm_discard(&context, Leaving::Window),
+                    confirm_discard(&context, Leaving::Window, true, false),
                     Some(Message::CancelDiscard)
                 ));
             })

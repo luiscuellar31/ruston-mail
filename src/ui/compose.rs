@@ -4,11 +4,14 @@ use eframe::egui::{self, Align, Layout};
 
 use super::settings::ZoomStep;
 use super::widgets::{self, Emphasis, detail};
-use super::{identity, reader, theme};
-use crate::app::{AnswerKind, Answering, Compose, ComposeField, ComposeId, Message, Sending};
+use super::{identity, login, reader, theme};
+use crate::app::{
+    AnswerKind, Answering, Compose, ComposeField, ComposeId, EXPIRATIONS, Message, Sending,
+};
 use crate::mail::SendError;
 use crate::settings::MIN_WINDOW_SIZE;
 use ruston_core::Quote;
+use zeroize::Zeroizing;
 
 const WINDOW_SIZE: [f32; 2] = [640.0, 600.0];
 
@@ -120,13 +123,14 @@ pub(super) fn show_window(
 /// What a request to close the window does to the draft, as
 /// `App::close_compose` decides for one in the pane: a message on its way
 /// keeps the window open; an untouched one, or one whose discard was already
-/// asked, goes; a written one keeps the window open and asks.
+/// asked, goes; a written one keeps the window open, and is asked about or
+/// saved. One that Drafts holds as it is closes and stays there.
 fn window_close(context: &egui::Context, compose: &Compose) -> Option<Message> {
     if compose.in_flight() {
         context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         return None;
     }
-    if compose.is_untouched() || compose.confirming_discard() {
+    if compose.confirming_discard() || (compose.is_untouched() && !compose.has_own_draft()) {
         return Some(Message::DiscardCompose);
     }
     context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -160,24 +164,33 @@ fn show(root: &mut egui::Ui, compose: &Compose, messages: &mut Vec<Message>) {
 
 fn page(ui: &mut egui::Ui, compose: &Compose, messages: &mut Vec<Message>) {
     let sending = compose.sending();
-    let leaving = sending == Sending::InFlight;
+    let leaving = compose.in_flight();
     focus_new_draft(ui, compose);
 
-    title_and_actions(ui, compose, leaving, send_label(&sending), messages);
-    // Why the last send failed, right under Send, where the person looks once
-    // they have pressed it.
-    if let Sending::Failed(error) = &sending {
-        ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
+    title_and_actions(ui, compose, leaving, &sending, messages);
+    // Why the last send or save failed, right under the buttons, where the
+    // person looks once they have pressed one.
+    let failure = match &sending {
+        Sending::Failed(error) => Some(error.message()),
+        Sending::SaveFailed(error) => Some(error.save_message()),
+        _ => None,
+    };
+    if let Some(failure) = &failure {
+        ui.label(egui::RichText::new(failure.as_ref()).color(theme::colors(ui).danger));
     }
     ui.add_space(10.0);
     if compose.asked_again() {
-        ui.label("You are already writing a message. Send or discard it to start another.");
+        ui.label("You are already writing a message. Send, save or discard it to start another.");
         ui.add_space(10.0);
     }
     if compose.confirming_discard()
-        && let Some(answer) = discard_prompt(ui.ctx())
+        && let Some(answer) = discard_prompt(ui.ctx(), compose)
     {
         messages.push(answer);
+    }
+    if compose.has_formatting() {
+        detail(ui, FORMATTING_NOTE);
+        ui.add_space(8.0);
     }
     if let Some(answer) = compose.answering() {
         answered(ui, answer);
@@ -199,6 +212,10 @@ fn page(ui: &mut egui::Ui, compose: &Compose, messages: &mut Vec<Message>) {
         );
     }
     ui.add_space(6.0);
+    if !compose.saved_files().is_empty() {
+        saved_file_list(ui, compose, leaving, messages);
+        ui.add_space(4.0);
+    }
     if !compose.attachments().is_empty() {
         attachment_list(ui, compose, leaving, messages);
         ui.add_space(4.0);
@@ -208,19 +225,22 @@ fn page(ui: &mut egui::Ui, compose: &Compose, messages: &mut Vec<Message>) {
         ui.add_space(4.0);
     }
     ui.add_space(6.0);
-    if !matches!(sending, Sending::Failed(_)) {
+    if failure.is_none() {
         not_ready(ui, compose);
     }
     ui.add_space(6.0);
     body_editor(ui, compose, leaving, messages);
 }
 
-/// The title, with Send, Discard and Attach… beside it.
+/// What a draft opened from Drafts says when it holds more than its text.
+const FORMATTING_NOTE: &str = "This draft was written with formatting, which is not shown here. Left as it is, its text goes as it was written; changed here, it is saved and sent as the text you see.";
+
+/// The title, with Send, Save draft, Discard and Attach… beside it.
 fn title_and_actions(
     ui: &mut egui::Ui,
     compose: &Compose,
     leaving: bool,
-    send_label: &str,
+    sending: &Sending,
     messages: &mut Vec<Message>,
 ) {
     ui.horizontal_wrapped(|ui| {
@@ -240,17 +260,32 @@ fn title_and_actions(
                 if ui
                     .add_enabled(
                         compose.can_send(),
-                        widgets::primary(egui::Button::new(send_label)),
+                        widgets::primary(egui::Button::new(send_label(sending))),
                     )
                     .clicked()
                 {
                     messages.push(Message::Send);
                 }
+                let save = if *sending == Sending::Saving {
+                    "Saving…"
+                } else {
+                    "Save draft"
+                };
                 if ui
-                    .add_enabled(!leaving, egui::Button::new("Discard"))
+                    .add_enabled(compose.can_save(), egui::Button::new(save))
                     .clicked()
                 {
-                    messages.push(Message::CloseCompose);
+                    messages.push(Message::SaveDraft);
+                }
+                // A draft from Drafts stays there: closing it throws away
+                // only what was changed here.
+                let (close, asked) = if compose.continues_draft() {
+                    ("Close", Message::CloseCompose)
+                } else {
+                    ("Discard", Message::AskToDiscard)
+                };
+                if ui.add_enabled(!leaving, egui::Button::new(close)).clicked() {
+                    messages.push(asked);
                 }
                 if ui
                     .add_enabled(!leaving, egui::Button::new("Attach…"))
@@ -272,18 +307,47 @@ fn send_label(sending: &Sending) -> &'static str {
     }
 }
 
-/// Asks whether to throw the written message away, over the window the
-/// draft is in, so the form under the question stays where it is.
-fn discard_prompt(context: &egui::Context) -> Option<Message> {
+/// Asks what becomes of the written message being closed, over the window
+/// the draft is in, so the form under the question stays where it is: kept
+/// in Drafts, when it can be saved, or thrown away.
+fn discard_prompt(context: &egui::Context, compose: &Compose) -> Option<Message> {
+    let (question, detail, save, discard) = if compose.continues_draft() {
+        (
+            "Close this draft?",
+            "Save your changes, or leave the draft in Drafts as it was last saved.",
+            "Save changes",
+            "Discard changes",
+        )
+    } else if compose.has_own_draft() {
+        (
+            "Discard this message?",
+            "Its draft is deleted from Drafts too.",
+            "Save draft",
+            "Discard",
+        )
+    } else {
+        (
+            "Discard unsaved message?",
+            "Save it in Drafts to go on later, or lose what you wrote.",
+            "Save draft",
+            "Discard",
+        )
+    };
+    let mut detail = detail.to_owned();
+    if compose.has_password() || compose.expires_in().is_some() {
+        detail.push_str(" A draft keeps no password or expiration.");
+    }
+    let mut choices = vec![("Keep writing", Emphasis::Secondary, Message::CancelDiscard)];
+    if compose.can_save() {
+        choices.push((save, Emphasis::Secondary, Message::SaveDraft));
+    }
+    choices.push((discard, Emphasis::Danger, Message::DiscardCompose));
     widgets::confirmation(
         context,
         "discard-draft",
-        "Discard unsaved message?",
-        "What you wrote will be lost.",
-        &[
-            ("Keep writing", Emphasis::Secondary, Message::CancelDiscard),
-            ("Discard", Emphasis::Danger, Message::DiscardCompose),
-        ],
+        question,
+        &detail,
+        &choices,
         Message::CancelDiscard,
     )
 }
@@ -351,6 +415,23 @@ fn recipient_fields(
             detail(ui, &notice.message());
         }
     }
+    if compose.showing_copies() {
+        send_options(ui, compose, leaving, messages);
+    } else {
+        // Folded away, what is set still shows.
+        if let Some(lasts) = expiration_name(compose.expires_in()) {
+            detail(ui, &format!("Deletes itself {lasts} after it is sent."));
+        }
+        if compose.has_password() {
+            detail(
+                ui,
+                "Has a password for recipients without end-to-end encryption.",
+            );
+        }
+    }
+    if let Some(notice) = compose.expiration_notice() {
+        ui.label(egui::RichText::new(notice).color(theme::colors(ui).danger));
+    }
     let more = if compose.showing_copies() {
         "Fewer options"
     } else {
@@ -361,6 +442,107 @@ fn recipient_fields(
         .clicked()
     {
         messages.push(Message::ToggleComposeCopies);
+    }
+}
+
+/// What a choice of [`EXPIRATIONS`] is called; `None` for a message that
+/// stays.
+fn expiration_name(seconds: Option<i64>) -> Option<&'static str> {
+    let seconds = seconds?;
+    EXPIRATIONS
+        .iter()
+        .find(|(lasts, _)| *lasts == seconds)
+        .map(|(_, name)| *name)
+}
+
+/// How the message goes: how long it lasts once sent, and the password
+/// that opens it for recipients Proton cannot encrypt it for, with a hint
+/// for them once there is one.
+fn send_options(ui: &mut egui::Ui, compose: &Compose, leaving: bool, messages: &mut Vec<Message>) {
+    let muted = theme::colors(ui).muted;
+    let name = ui.label(egui::RichText::new("Expiration").color(muted));
+    let mut chosen = compose.expires_in();
+    ui.add_enabled_ui(!leaving, |ui| {
+        let rows = std::mem::replace(
+            &mut ui.spacing_mut().button_padding,
+            widgets::field_padding(),
+        );
+        egui::ComboBox::from_id_salt(("compose-expiration", compose.id()))
+            .selected_text(expiration_name(chosen).unwrap_or("None"))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                ui.spacing_mut().button_padding = rows;
+                ui.selectable_value(&mut chosen, None, "None");
+                for (seconds, name) in EXPIRATIONS {
+                    ui.selectable_value(&mut chosen, Some(seconds), name);
+                }
+            })
+            .response
+            .labelled_by(name.id);
+    });
+    if chosen != compose.expires_in() {
+        messages.push(Message::ComposeExpiration(chosen));
+    }
+
+    let name = ui.label(egui::RichText::new("Message password").color(muted));
+    let shown_id = egui::Id::unique(("compose-password-shown", compose.id()));
+    let mut shown = ui.data(|data| data.get_temp::<bool>(shown_id)) == Some(true);
+    let width =
+        (ui.available_width() - widgets::icon_button_width(ui) - ui.spacing().item_spacing.x)
+            .max(1.0);
+    ui.horizontal(|ui| {
+        let mut password = Zeroizing::new(compose.password().to_owned());
+        let response = ui
+            .add_enabled(
+                !leaving,
+                widgets::text_field(ui, &mut password)
+                    .id(password_id(compose.id()))
+                    .hint_text("For recipients without end-to-end encryption")
+                    .password(!shown)
+                    .desired_width(width),
+            )
+            .labelled_by(name.id);
+        // Its undo history would hold the password as it was typed.
+        login::keep_no_history(ui.ctx(), response.id);
+        if response.changed() {
+            messages.push(Message::ComposePassword(password));
+        }
+        login::password_toggle(ui, &mut shown, leaving, response.rect.height());
+    });
+    ui.data_mut(|data| data.insert_temp(shown_id, shown));
+
+    if compose.has_password() {
+        let name = ui.label(egui::RichText::new("Password hint").color(muted));
+        let mut hint = compose.password_hint().to_owned();
+        let response = ui
+            .add_enabled(
+                !leaving,
+                widgets::text_field(ui, &mut hint)
+                    .id(hint_id(compose.id()))
+                    .hint_text("Optional, shown to those recipients")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(name.id);
+        if response.changed() {
+            messages.push(Message::ComposePasswordHint(hint));
+        }
+    }
+}
+
+/// The files the draft in Proton carries already, each with a Remove
+/// button: it leaves the draft the next time that is saved or sent.
+fn saved_file_list(
+    ui: &mut egui::Ui,
+    compose: &Compose,
+    leaving: bool,
+    messages: &mut Vec<Message>,
+) {
+    detail(ui, "Saved with the draft");
+    for (index, file) in compose.saved_files().iter().enumerate() {
+        let line = format!("{} ({})", file.name, reader::size_label(file.size));
+        if file_row(ui, line, leaving) {
+            messages.push(Message::RemoveSavedFile(index));
+        }
     }
 }
 
@@ -513,6 +695,7 @@ pub(super) fn folded_strip(ui: &mut egui::Ui, compose: &Compose, messages: &mut 
 
 fn heading(compose: &Compose) -> &'static str {
     match compose.answering() {
+        None if compose.continues_draft() => "Draft",
         None => "New message",
         Some(answer) => match answer.kind {
             AnswerKind::Reply => "Reply",
@@ -607,6 +790,14 @@ fn body_id(draft: ComposeId) -> egui::Id {
     field_id(ComposeField::Body, draft)
 }
 
+fn password_id(draft: ComposeId) -> egui::Id {
+    egui::Id::unique(("compose-password", draft))
+}
+
+fn hint_id(draft: ComposeId) -> egui::Id {
+    egui::Id::unique(("compose-password-hint", draft))
+}
+
 /// Drops the editor memory of a draft that is gone, with the text its undo
 /// history kept.
 pub(super) fn forget_draft(context: &egui::Context, draft: ComposeId) {
@@ -618,7 +809,10 @@ pub(super) fn forget_draft(context: &egui::Context, draft: ComposeId) {
 }
 
 fn draft_editors(draft: ComposeId) -> impl Iterator<Item = egui::Id> {
-    FIELDS.into_iter().map(move |field| field_id(field, draft))
+    FIELDS
+        .into_iter()
+        .map(move |field| field_id(field, draft))
+        .chain([password_id(draft), hint_id(draft)])
 }
 
 /// Gives every editor of `draft` some memory, as typing would.

@@ -149,6 +149,9 @@ struct DesktopApp {
     /// Set while the root window asks whether to discard a written message,
     /// and what discarding it makes way for.
     pending_discard: Option<close::Leaving>,
+    /// What waits for the written message to reach Drafts: leaving this way
+    /// goes ahead once it is saved, and is called off if it cannot be.
+    saving_to_leave: Option<close::Leaving>,
     /// The change of account asked for while a confirmation or a wait holds
     /// it: switching to another, or adding one.
     pending_account: Option<Message>,
@@ -253,6 +256,7 @@ impl DesktopApp {
             auto_refresh: AutoRefresh::default(),
             update_schedule: crate::releases::Schedule::default(),
             pending_discard: None,
+            saving_to_leave: None,
             pending_account: None,
             window_close_approved: false,
             deferred_leave: close::DeferredLeave::default(),
@@ -322,10 +326,10 @@ impl DesktopApp {
                 .compose()
                 .is_some_and(|draft| !draft.in_flight() && !draft.is_untouched())
             {
-                self.pending_discard = Some(leaving);
                 if changing_account {
                     self.pending_account = Some(message);
                 }
+                self.ask_or_save(leaving, context);
                 context.request_repaint();
                 return;
             }
@@ -426,7 +430,7 @@ impl DesktopApp {
             || self.app.has_parked_draft()
         {
             Self::cancel_root_close(context);
-            self.pending_discard = Some(close::Leaving::Window);
+            self.ask_or_save(close::Leaving::Window, context);
             Self::bring_main_window_forward(context);
             return;
         }
@@ -443,6 +447,48 @@ impl DesktopApp {
         }
         self.window_close_approved = true;
         context.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+    }
+
+    /// A written message stands in the way of `leaving`: it is saved in
+    /// Drafts first when Settings ask for that, and asked about otherwise.
+    fn ask_or_save(&mut self, leaving: close::Leaving, context: &egui::Context) {
+        let saves = self.app.saves_on_close()
+            && self
+                .app
+                .compose()
+                .is_some_and(crate::app::Compose::can_save);
+        if saves {
+            self.save_to_leave(leaving, context);
+        } else {
+            self.pending_discard = Some(leaving);
+        }
+    }
+
+    /// Saves the written message in Drafts, for `leaving` to go ahead once
+    /// Proton has it.
+    fn save_to_leave(&mut self, leaving: close::Leaving, context: &egui::Context) {
+        self.saving_to_leave = Some(leaving);
+        self.dispatch(Message::SaveDraft, context);
+    }
+
+    /// Goes ahead with what waited for the written message to be saved,
+    /// once it is in Drafts; a message that could not be saved stays open,
+    /// saying why, and nothing is left.
+    fn leave_once_saved(&mut self, context: &egui::Context) {
+        let Some(leaving) = self.saving_to_leave else {
+            return;
+        };
+        match self.app.compose() {
+            Some(draft) if draft.in_flight() => {}
+            Some(_) => {
+                self.saving_to_leave = None;
+                self.pending_account = None;
+            }
+            None => {
+                self.saving_to_leave = None;
+                self.leave(leaving, context);
+            }
+        }
     }
 
     /// Keeps the main window open after a close was asked for.
@@ -483,6 +529,7 @@ impl DesktopApp {
         if context.input(|input| input.viewport().close_requested()) {
             self.request_window_close(context);
         }
+        self.leave_once_saved(context);
         // A close or a sign-out that waited goes ahead once nothing holds it.
         if let Some(leaving) = self.deferred_leave.waiting()
             && self.holding(leaving).is_none()
@@ -524,6 +571,11 @@ impl DesktopApp {
     fn resolve_discard(&mut self, decision: Message, context: &egui::Context) {
         let leaving = self.pending_discard.take();
         let discard = matches!(decision, Message::DiscardCompose);
+        if let (Message::SaveDraft, Some(leaving)) = (&decision, leaving) {
+            self.save_to_leave(leaving, context);
+            context.request_repaint();
+            return;
+        }
         if !discard {
             self.pending_account = None;
         }
@@ -1130,9 +1182,15 @@ impl DesktopApp {
     /// Draws the prompts open now and reads their answers.
     fn ask_prompts(&self, context: &egui::Context) -> PromptAnswers {
         PromptAnswers {
-            discard: self
-                .pending_discard
-                .and_then(|leaving| close::confirm_discard(context, leaving)),
+            discard: self.pending_discard.and_then(|leaving| {
+                let written = self.app.compose();
+                close::confirm_discard(
+                    context,
+                    leaving,
+                    written.is_some_and(crate::app::Compose::can_save),
+                    written.is_some_and(crate::app::Compose::has_own_draft),
+                )
+            }),
             wait: self.deferred_leave.waiting().and_then(|leaving| {
                 let holding = self.holding(leaving)?;
                 close::confirm_wait(context, leaving, holding)

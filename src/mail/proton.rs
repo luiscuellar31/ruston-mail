@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -14,7 +15,9 @@ use ruston_core::{
     SendOptions, UnreadableMessage, Verdict,
 };
 
-use super::outgoing::{Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError};
+use super::outgoing::{
+    OpenDraft, Outgoing, OutgoingKind, Protection, ProtectionCheck, SavedFile, SendError,
+};
 use super::threading::{self, MessageFacts, OwnAddresses};
 use super::{
     AuthError, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
@@ -359,6 +362,12 @@ impl ProtonMailService {
         // for the draft, and Proton threads them; a reply goes to the
         // recipients typed, which opened with whom core would answer.
         let call = async {
+            // A draft in Proton already says what it answers, and goes
+            // itself: no other is made.
+            if let Some(draft) = &outgoing.draft {
+                let options = self.draft_options(outgoing).await?;
+                return self.client.send_draft(draft, &options).await;
+            }
             match &outgoing.kind {
                 OutgoingKind::New => self.client.send(&options).await,
                 OutgoingKind::Reply {
@@ -376,14 +385,156 @@ impl ProtonMailService {
             call,
             send_deadline(outgoing.attachments.len()),
             SendError::Unconfirmed,
-            |error| match error {
-                Error::SendUnconfirmed { .. } => SendError::Unconfirmed,
-                other => SendError::from_attachment(&other)
-                    .unwrap_or_else(|| SendError::Mailbox(map_mailbox_error(other))),
-            },
+            send_error,
         )
         .await
         .map(|_| ())
+    }
+
+    /// What core writes over the draft `outgoing` continues: what it says,
+    /// and for an answer first saved from here, the original quoted under
+    /// it again, as when it was saved.
+    async fn draft_options(&self, outgoing: &Outgoing) -> ruston_core::Result<SendOptions> {
+        let options = send_options(outgoing);
+        match &outgoing.kind {
+            OutgoingKind::New => Ok(options),
+            OutgoingKind::Reply {
+                message_id,
+                everyone,
+                ..
+            } => {
+                self.client
+                    .reply_content(message_id, *everyone, &options)
+                    .await
+            }
+            OutgoingKind::Forward { message_id, .. } => {
+                self.client.forward_content(message_id, &options).await
+            }
+        }
+    }
+
+    /// Keeps what a message says in Drafts as core would send it, or writes
+    /// it over the draft it continues, and sends nothing: the draft's ID.
+    /// What belongs to sending, a password and an expiration, is not kept,
+    /// and its new files join the draft apart, through
+    /// [`Self::attach_to_draft`].
+    pub async fn save_draft(&self, outgoing: &Outgoing) -> Result<String, SendError> {
+        let kept = |options: SendOptions| SendOptions {
+            expires_in: None,
+            password: None,
+            attachments: Vec::new(),
+            ..options
+        };
+        let call = async {
+            if let Some(draft) = &outgoing.draft {
+                let options = kept(self.draft_options(outgoing).await?);
+                self.client.update_draft(draft, &options).await?;
+                return Ok(draft.clone());
+            }
+            let options = kept(send_options(outgoing));
+            match &outgoing.kind {
+                OutgoingKind::New => self.client.save_draft(&options).await,
+                OutgoingKind::Reply {
+                    message_id,
+                    everyone,
+                    ..
+                } => {
+                    self.client
+                        .save_reply_draft(message_id, *everyone, &options)
+                        .await
+                }
+                OutgoingKind::Forward { message_id, .. } => {
+                    self.client.save_forward_draft(message_id, &options).await
+                }
+            }
+        };
+
+        // Cut off, the draft may or may not be in Drafts.
+        timed_with(call, SEND_TIMEOUT, SendError::Unconfirmed, send_error).await
+    }
+
+    /// Adds files to a draft one at a time, so that what stopped one leaves
+    /// it known which are on the draft already: the ID Proton gave each of
+    /// those, in the order of `paths`.
+    pub async fn attach_to_draft(
+        &self,
+        id: &str,
+        paths: &[PathBuf],
+    ) -> (Vec<String>, Result<(), SendError>) {
+        let mut attached = Vec::with_capacity(paths.len());
+        if let Err(error) = super::validate_attachments(paths).await {
+            return (attached, Err(error));
+        }
+        for file in paths {
+            let call = self.client.attach_to_draft(id, std::slice::from_ref(file));
+            let added = timed_with(
+                call,
+                send_deadline(1),
+                SendError::Mailbox(MailboxError::Connection),
+                send_error,
+            )
+            .await;
+            match added {
+                Ok(ids) => attached.extend(ids),
+                Err(error) => return (attached, Err(error)),
+            }
+        }
+        (attached, Ok(()))
+    }
+
+    /// Takes the files `attachments` names off the draft `id`, one at a
+    /// time: how many of them are gone when this returns, and what stopped
+    /// the rest.
+    pub async fn remove_from_draft(
+        &self,
+        id: &str,
+        attachments: &[String],
+    ) -> (usize, Result<(), SendError>) {
+        for (removed, attachment) in attachments.iter().enumerate() {
+            let call = self
+                .client
+                .remove_draft_attachments(id, std::slice::from_ref(attachment));
+            let gone = timed_with(
+                call,
+                REQUEST_TIMEOUT,
+                SendError::Mailbox(MailboxError::Connection),
+                send_error,
+            )
+            .await;
+            if let Err(error) = gone {
+                return (removed, Err(error));
+            }
+        }
+        (attachments.len(), Ok(()))
+    }
+
+    /// Deletes the draft `id` for good; any other message is refused.
+    pub async fn delete_draft(&self, id: &str) -> Result<(), MailboxError> {
+        timed(self.client.delete_draft(&[id.to_owned()])).await
+    }
+
+    /// Opens the draft `id` as its writer left it.
+    pub async fn open_draft(&self, id: &str) -> Result<OpenDraft, MailboxError> {
+        let draft = timed(self.client.draft_content(id)).await?;
+        Ok(OpenDraft {
+            id: id.to_owned(),
+            from: draft.from,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            text: draft.text,
+            html: draft.html,
+            files: draft
+                .attachments
+                .into_iter()
+                .map(|file| SavedFile {
+                    id: file.id,
+                    name: file.name,
+                    size: file.size,
+                })
+                .collect(),
+        })
     }
 
     /// Asks Proton for each address's keys, a few at a time and all within
@@ -1020,8 +1171,19 @@ fn send_options(outgoing: &Outgoing) -> SendOptions {
         // Without a chosen sender, ruston-core picks one: the primary
         // address, or for an answer the address the original reached.
         from: outgoing.from.clone(),
-        // Scheduling and self-destruct are not offered yet.
+        expires_in: outgoing.expires_in,
+        password: outgoing.password.clone(),
+        // Scheduling is not offered yet.
         ..SendOptions::default()
+    }
+}
+
+/// Why core could not send or save a message.
+fn send_error(error: Error) -> SendError {
+    match error {
+        Error::SendUnconfirmed { .. } => SendError::Unconfirmed,
+        other => SendError::from_attachment(&other)
+            .unwrap_or_else(|| SendError::Mailbox(map_mailbox_error(other))),
     }
 }
 
@@ -1114,6 +1276,10 @@ fn message_without_body(
         reply_redirected,
         time: known_time(meta.time),
         unread: meta.is_unread(),
+        is_draft: meta
+            .label_ids
+            .iter()
+            .any(|label| label == label_ids::ALL_DRAFTS || label == label_ids::DRAFTS),
         body: MessageBody::Unreadable,
         verdict: Verdict::Unverified,
         address_id: meta.address_id,

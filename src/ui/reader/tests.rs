@@ -73,7 +73,10 @@ fn conversation_actions_share_one_compact_toolbar() {
                 &mailbox,
                 buttons,
                 true,
-                Some("message"),
+                Some(Answered {
+                    message_id: "message",
+                    draft: false,
+                }),
                 &mut Vec::new(),
             );
             height = ui.min_rect().height();
@@ -81,6 +84,53 @@ fn conversation_actions_share_one_compact_toolbar() {
         .drop_without_applying_deltas();
 
     assert!(height <= 32.0, "toolbar wrapped to {height} points");
+}
+
+#[test]
+fn a_draft_is_gone_on_with_where_other_mail_is_answered() {
+    let context = egui::Context::default();
+    let draw = |draft: bool, events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(680.0);
+                let message = Answered {
+                    message_id: "message",
+                    draft,
+                };
+                replies_at_end(ui, Some(message), &mut messages);
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+
+    let (shapes, _) = draw(true, Vec::new());
+    let button = crate::ui::test_support::text_rect(&shapes, EDIT_DRAFT);
+    let click =
+        crate::ui::test_support::click_events(button.center(), egui::PointerButton::Primary);
+    let (_, messages) = draw(true, click);
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::EditDraft(id) if id == "message")),
+        "the button did not open the draft"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, Message::Answer { .. })),
+        "a draft was answered"
+    );
+
+    // Any other message keeps its replies, and has no such button.
+    let (shapes, _) = draw(false, Vec::new());
+    assert!(crate::ui::test_support::visible_text_rect(&shapes, EDIT_DRAFT).is_none());
 }
 
 #[test]
@@ -1481,6 +1531,7 @@ fn loading_reader(
         labels: Vec::new(),
         messages: (0..count)
             .map(|index| MailMessage {
+                is_draft: false,
                 address_id: String::new(),
                 id: format!("message-{index}"),
                 verdict: Verdict::Unverified,
@@ -1962,6 +2013,7 @@ fn an_unreadable_message_shows_a_notice_and_can_still_be_answered() {
 #[test]
 fn a_collapsed_card_shows_the_real_address_beside_the_lock() {
     let message = MailMessage {
+        is_draft: false,
         verdict: Verdict::Verified,
         sender: address(Some("PayPal <service@paypal.com>"), "phish@proton.me"),
         body: MessageBody::PlainText("Preview".into()),
@@ -2034,6 +2086,7 @@ fn header_shapes_at(
 
 fn header_message(name: Option<&str>) -> MailMessage {
     MailMessage {
+        is_draft: false,
         sender: address(name, "alex@example.com"),
         to: vec![address(None, "team@example.org")],
         time: Some(1_791_327_600),
@@ -2312,6 +2365,7 @@ fn each_sender_line_has_its_height_spoken_label_and_tooltips() {
         ),
     ] {
         let message = MailMessage {
+            is_draft: false,
             sender: sender.clone(),
             body: MessageBody::PlainText("Preview".into()),
             ..message("message")
@@ -2380,6 +2434,7 @@ fn the_reader_actions_say_which_move_is_risky_and_which_flags_are_on() {
 #[test]
 fn message_header_is_one_full_width_click_target() {
     let message = MailMessage {
+        is_draft: false,
         sender: address(Some("Alex Rivera"), "alex@example.com"),
         body: MessageBody::PlainText("Preview".into()),
         ..message("message")
@@ -2463,6 +2518,7 @@ fn an_expanded_message_card_only_uses_its_content_height() {
         subject: Some("Short message".into()),
         labels: Vec::new(),
         messages: vec![MailMessage {
+            is_draft: false,
             sender: address(Some("Alex Rivera"), "alex@example.com"),
             to: vec![address(None, "team@example.org")],
             body: MessageBody::PlainText("Hello.".into()),
@@ -2706,6 +2762,7 @@ fn body_verdict_is_visible_in_expanded_and_collapsed_message_cards() {
                         "sender@proton.me"
                     };
                     let message = MailMessage {
+                        is_draft: false,
                         sender: address(name, sender),
                         body: MessageBody::PlainText("Body".into()),
                         verdict,

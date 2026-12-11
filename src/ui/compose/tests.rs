@@ -263,8 +263,9 @@ fn forgetting_a_draft_drops_what_every_field_it_showed_kept() {
         })
         .drop_without_applying_deltas();
     let kept = || context.data(|data| data.count::<egui::text_edit::TextEditState>());
-    // To, Cc, Bcc, Subject and the body each keep their own memory.
-    assert_eq!(kept(), 5);
+    // To, Cc, Bcc, Subject, the body and the message password each keep
+    // their own memory.
+    assert_eq!(kept(), 6);
 
     forget_draft(&context, draft);
     assert_eq!(kept(), 0, "a field of the draft kept what was typed");
@@ -674,7 +675,7 @@ fn a_draft_says_why_asking_for_another_message_opened_none() {
     });
     crate::ui::test_support::text_rect(
         &output.shapes,
-        "You are already writing a message. Send or discard it to start another.",
+        "You are already writing a message. Send, save or discard it to start another.",
     );
     output.drop_without_applying_deltas();
 }
@@ -910,4 +911,158 @@ fn a_files_line_is_centered_on_the_button_that_removes_it() {
             "at {scale}: the file's name at {name:?}, Remove at {remove:?}"
         );
     }
+}
+
+/// What the composer draws for `app`'s draft, once laid out.
+fn drawn(context: &egui::Context, app: &crate::app::App) -> Vec<egui::epaint::ClippedShape> {
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, app.compose().unwrap(), &mut Vec::new());
+        });
+        shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+    }
+    shapes
+}
+
+#[test]
+fn more_options_hold_the_expiration_and_the_password_and_what_is_set_shows_folded() {
+    use crate::ui::test_support::{text_rect, visible_text_rect};
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::OpenCompose);
+    let folded = drawn(&context, &app);
+    for label in ["Expiration", "Message password"] {
+        assert!(
+            visible_text_rect(&folded, label).is_none(),
+            "{label} shows folded"
+        );
+    }
+
+    let _ = app.update(Message::ToggleComposeCopies);
+    let open = drawn(&context, &app);
+    text_rect(&open, "Expiration");
+    text_rect(&open, "Message password");
+    // The hint is asked for once there is a password to recall.
+    assert!(visible_text_rect(&open, "Password hint").is_none());
+
+    let _ = app.update(Message::ComposePassword(zeroize::Zeroizing::new(
+        "correct horse".to_owned(),
+    )));
+    let _ = app.update(Message::ComposeExpiration(Some(86_400)));
+    let open = drawn(&context, &app);
+    text_rect(&open, "Password hint");
+    assert!(
+        visible_text_rect(&open, "correct horse").is_none(),
+        "the password is drawn as typed"
+    );
+
+    // Folded again, the message still says how it goes.
+    let _ = app.update(Message::ToggleComposeCopies);
+    let folded = drawn(&context, &app);
+    text_rect(&folded, "Deletes itself 1 day after it is sent.");
+    text_rect(
+        &folded,
+        "Has a password for recipients without end-to-end encryption.",
+    );
+}
+
+#[test]
+fn closing_a_written_message_offers_to_keep_it_in_drafts() {
+    use crate::ui::test_support::text_rect;
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let _ = app.update(Message::OpenCompose);
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, "Notes".into()));
+    let _ = app.update(Message::CloseCompose);
+
+    let asking = drawn(&context, &app);
+
+    text_rect(&asking, "Discard unsaved message?");
+    text_rect(
+        &asking,
+        "Save it in Drafts to go on later, or lose what you wrote.",
+    );
+    text_rect(&asking, "Keep writing");
+}
+
+#[test]
+fn a_draft_from_drafts_shows_its_files_and_says_when_it_has_formatting() {
+    use crate::ui::test_support::{text_rect, visible_text_rect};
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    app.open_draft(crate::mail::OpenDraft {
+        id: "draft-1".into(),
+        subject: "Monday".into(),
+        text: "See you Monday.".into(),
+        html: Some("<p>See you <b>Monday</b>.</p>".into()),
+        files: vec![crate::mail::SavedFile {
+            id: "file-1".into(),
+            name: "agenda.pdf".into(),
+            size: 2048,
+        }],
+        ..Default::default()
+    });
+
+    let shapes = drawn(&context, &app);
+
+    text_rect(&shapes, "Draft");
+    text_rect(&shapes, "Saved with the draft");
+    text_rect(&shapes, "agenda.pdf (2.0 KB)");
+    text_rect(&shapes, FORMATTING_NOTE);
+    // It stays in Drafts: the button closes it, and throws nothing away.
+    text_rect(&shapes, "Close");
+    assert!(visible_text_rect(&shapes, "Discard").is_none());
+}
+
+#[test]
+fn a_file_a_draft_holds_can_be_taken_off_it() {
+    use crate::ui::test_support::{click_events, text_rect};
+    let context = egui::Context::default();
+    theme::install(&context);
+    let (mut app, _) = crate::app::App::boot(true, crate::settings::Settings::default());
+    let file = |id: &str, name: &str| crate::mail::SavedFile {
+        id: id.into(),
+        name: name.into(),
+        size: 2048,
+    };
+    app.open_draft(crate::mail::OpenDraft {
+        id: "draft-1".into(),
+        files: vec![file("file-1", "agenda.pdf"), file("file-2", "budget.pdf")],
+        ..Default::default()
+    });
+    let frame = |app: &crate::app::App, events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| show(ui, app.compose().unwrap(), &mut messages),
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+
+    let (shapes, _) = frame(&app, Vec::new());
+    // The first Remove is the agenda's.
+    let remove = text_rect(&shapes, "Remove").center();
+    let (_, asked) = frame(&app, click_events(remove, egui::PointerButton::Primary));
+    assert!(
+        asked
+            .iter()
+            .any(|message| matches!(message, Message::RemoveSavedFile(0))),
+        "asked for {} messages",
+        asked.len()
+    );
+
+    let _ = app.update(Message::RemoveSavedFile(0));
+    let (shapes, _) = frame(&app, Vec::new());
+    assert!(crate::ui::test_support::visible_text_rect(&shapes, "agenda.pdf (2.0 KB)").is_none());
+    text_rect(&shapes, "budget.pdf (2.0 KB)");
 }

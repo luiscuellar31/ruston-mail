@@ -278,6 +278,16 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings, proton_signatures: &[(Str
         );
         ui.add_space(10.0);
 
+        ui.add(widgets::Checkbox::new(
+            &mut settings.save_drafts_on_close,
+            "Always save drafts when closing",
+        ));
+        description(
+            ui,
+            "Closing a message you wrote without sending it saves it in Proton's Drafts, without asking. With this off, closing asks whether to save or discard it.",
+        );
+        ui.add_space(10.0);
+
         let label = ui.label("Signature");
         let mut sign_with = settings.accounts.sign_with();
         ui.horizontal_wrapped(|ui| {
@@ -738,6 +748,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.compose_format != current.compose_format {
         messages.push(Message::SetComposeFormat(draft.compose_format));
+    }
+    if draft.save_drafts_on_close != current.save_drafts_on_close {
+        messages.push(Message::SetSaveDraftsOnClose(draft.save_drafts_on_close));
     }
     if draft.check_recipient_protection != current.check_recipient_protection {
         messages.push(Message::SetCheckRecipientProtection(

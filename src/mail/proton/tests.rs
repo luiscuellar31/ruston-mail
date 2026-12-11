@@ -1283,6 +1283,7 @@ fn the_address_chosen_to_send_from_reaches_core() {
         body: "See you then.".into(),
         format: super::super::BodyFormat::PlainText,
         attachments: Vec::new(),
+        ..Outgoing::default()
     };
     assert_eq!(
         send_options(&outgoing).from.as_deref(),
@@ -1294,6 +1295,40 @@ fn the_address_chosen_to_send_from_reaches_core() {
         ..outgoing
     };
     assert_eq!(send_options(&unchosen).from, None);
+}
+
+#[test]
+fn a_password_and_an_expiration_reach_core_with_the_message() {
+    let outgoing = Outgoing {
+        to: vec!["ana@example.org".into()],
+        expires_in: Some(3_600),
+        password: Some(ruston_core::MessagePassword::new(
+            "correct horse",
+            "our film",
+        )),
+        ..Outgoing::default()
+    };
+
+    let options = send_options(&outgoing);
+
+    assert_eq!(options.expires_in, Some(3_600));
+    assert_eq!(options.password, outgoing.password);
+}
+
+#[test]
+fn a_draft_that_was_not_saved_never_says_a_message_was_not_sent() {
+    for error in [
+        SendError::Unconfirmed,
+        SendError::Mailbox(MailboxError::Connection),
+        SendError::Mailbox(MailboxError::SessionExpired),
+        SendError::Mailbox(MailboxError::SessionUnavailable),
+        SendError::Mailbox(MailboxError::Service),
+        SendError::AttachmentTooLarge { limit: 1024 * 1024 },
+        SendError::AttachmentTotalTooLarge { limit: 1024 * 1024 },
+    ] {
+        let said = error.save_message();
+        assert!(!said.contains("sent") && !said.contains("Sent"), "{said}");
+    }
 }
 
 #[test]

@@ -356,10 +356,9 @@ impl App {
         {
             if compose.confirming_discard() {
                 self.cancel_discard();
-            } else {
-                self.close_compose();
+                return Effects::none();
             }
-            return Effects::none();
+            return self.close_compose();
         }
         if let Some(mailbox) = self.active_mailbox() {
             if mailbox.clear_selection() {

@@ -7,6 +7,7 @@ mod attachments;
 mod auto_delete;
 mod composer;
 mod deletion;
+mod drafts;
 mod folders;
 mod inspections;
 mod keyboard;

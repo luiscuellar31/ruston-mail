@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use ruston_core::Quote;
 use ruston_core::html::escape_text;
+use ruston_core::{MessagePassword, Quote};
 
 use super::MailboxError;
 
@@ -73,8 +73,38 @@ pub enum Protection {
 /// One recipient's protection, or why it could not be looked up.
 pub type ProtectionCheck = (String, Result<Protection, MailboxError>);
 
-/// A message ready to leave.
+/// A file a draft in Proton already carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    /// Proton's ID for it, which taking it off the draft names it by.
+    pub id: String,
+    pub name: String,
+    /// Size in bytes, as the server reports it.
+    pub size: u64,
+}
+
+/// A draft opened from Proton to go on writing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenDraft {
+    /// Proton's ID for it.
+    pub id: String,
+    /// The account's address it is written from, when the account still has
+    /// it.
+    pub from: Option<String>,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub subject: String,
+    /// What it says, as text: what the composer shows.
+    pub text: String,
+    /// The HTML it was written as, when it was, which `text` cannot say all
+    /// of.
+    pub html: Option<String>,
+    pub files: Vec<SavedFile>,
+}
+
+/// A message ready to leave, or to be kept as a draft.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outgoing {
     pub kind: OutgoingKind,
     /// The account's address it goes out from; `None` leaves the choice to
@@ -87,20 +117,37 @@ pub struct Outgoing {
     pub body: String,
     pub format: BodyFormat,
     pub attachments: Vec<PathBuf>,
+    /// How many seconds it lasts once sent, before it deletes itself.
+    pub expires_in: Option<i64>,
+    /// What opens it for recipients without a key.
+    pub password: Option<MessagePassword>,
+    /// The draft in Proton this continues, by ID: that one is written or
+    /// sent, and no other is made.
+    pub draft: Option<String>,
+    /// The HTML that draft was written as, which goes as it is, in place of
+    /// `body`, while its text was not changed.
+    pub saved_html: Option<String>,
 }
 
 impl Outgoing {
     /// The body as it goes on the wire.
     pub fn wire_body(&self) -> String {
-        match self.format {
-            BodyFormat::PlainText => self.body.clone(),
-            BodyFormat::Html => as_html(&self.body),
+        match (&self.saved_html, self.format) {
+            (Some(html), _) => html.clone(),
+            (None, BodyFormat::PlainText) => self.body.clone(),
+            (None, BodyFormat::Html) => as_html(&self.body),
         }
     }
 
     pub fn is_html(&self) -> bool {
-        self.format == BodyFormat::Html
+        self.saved_html.is_some() || self.format == BodyFormat::Html
     }
+}
+
+/// Whether `html` says no more than `text` typed here and sent as HTML
+/// would: then writing it again from its text loses nothing.
+pub fn reads_as(html: &str, text: &str) -> bool {
+    as_html(text) == html.trim()
 }
 
 /// Escapes typed text, then preserves paragraphs and line breaks as HTML.
@@ -157,6 +204,24 @@ impl SendError {
                 Some(Self::AttachmentTotalTooLarge { limit: *limit })
             }
             _ => None,
+        }
+    }
+
+    /// Why a draft was not saved in Drafts, for a failure of saving one.
+    pub fn save_message(&self) -> Cow<'static, str> {
+        match self {
+            Self::Unconfirmed => Cow::Borrowed(
+                "Could not confirm whether Proton saved this draft. Check Drafts before trying again.",
+            ),
+            Self::Mailbox(MailboxError::Service | MailboxError::Unavailable) => {
+                Cow::Borrowed("Proton would not save the draft.")
+            }
+            // The rest say why in the same words, of a draft.
+            other => Cow::Owned(
+                other
+                    .message()
+                    .replace("message was not sent", "draft was not saved"),
+            ),
         }
     }
 
@@ -236,6 +301,7 @@ mod tests {
             body: body.to_owned(),
             format,
             attachments: Vec::new(),
+            ..Outgoing::default()
         }
     }
 

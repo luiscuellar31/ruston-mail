@@ -39,8 +39,9 @@ const RESIZE_STEP: f32 = 8.0;
 use crate::mail::{
     AuthError, BodyFormat, ConversationDetail, ConversationPage, ConversationSummary, CustomKind,
     Folder, FolderError, IncomingMail, ListFilter, ListOrder, MailAction, MailBackend,
-    MailboxCounts, MailboxError, OwnPlaces, PlaceLook, ProtectionCheck, ProtonMailService,
-    ResumeOutcome, SendError, SignInOutcome, SignInPrompt, SummaryKind, demo::DemoMailbox,
+    MailboxCounts, MailboxError, OpenDraft, OwnPlaces, PlaceLook, ProtectionCheck,
+    ProtonMailService, ResumeOutcome, SavedFile, SendError, SignInOutcome, SignInPrompt,
+    SummaryKind, demo::DemoMailbox,
 };
 
 use attachments::AttachmentSave;
@@ -48,7 +49,7 @@ pub use attachments::AttachmentSaveRequest;
 use auth::LoginForm;
 pub use auth::{AuthState, SignInStep};
 use compose::ParkedDraft;
-pub use compose::{AnswerKind, Answering, Compose, ComposeField, ComposeId, Sending};
+pub use compose::{AnswerKind, Answering, Compose, ComposeField, ComposeId, EXPIRATIONS, Sending};
 pub use deletion::{Deletion, Emptying};
 pub use effect::{Effect, Effects, UiEffect};
 pub use folders::{NewFolderFor, PlaceDialog, PlaceTask};
@@ -351,6 +352,8 @@ pub enum Message {
     SetComposePlacement(ComposePlacement),
     /// Looks up recipients' encryption while writing, or leaves it to sending.
     SetCheckRecipientProtection(bool),
+    /// Saves a written message in Drafts when it is closed, or asks first.
+    SetSaveDraftsOnClose(bool),
     /// Takes recipient domains written in another script, sent in their
     /// ASCII form, or refuses them.
     SetAcceptInternationalDomains(bool),
@@ -374,8 +377,11 @@ pub enum Message {
         message_id: String,
         kind: AnswerKind,
     },
-    /// Puts an unsent message away. Untouched messages close; written ones ask first.
+    /// Puts an unsent message away. Untouched messages close; written ones
+    /// ask first, or are saved in Drafts when Settings ask for that.
     CloseCompose,
+    /// Asks whether to discard the message being written.
+    AskToDiscard,
     /// Brings a draft folded over the reader back into the reading pane.
     ContinueWriting,
     /// Discards an unsent message after confirmation.
@@ -406,6 +412,43 @@ pub enum Message {
     /// Hands the message over to be sent.
     Send,
     Sent(SessionEpoch, Result<(), SendError>),
+    /// Keeps the message being written in Drafts, and closes it.
+    SaveDraft,
+    /// What a message says was written to the draft with this ID, which
+    /// Proton made for it when the flag says so.
+    DraftWritten(SessionEpoch, ComposeId, bool, Result<String, SendError>),
+    /// The files Proton copied to the draft of a forward saved from here.
+    DraftFilesRead(
+        SessionEpoch,
+        ComposeId,
+        Result<Vec<SavedFile>, MailboxError>,
+    ),
+    /// Which of a draft's new files joined it in Proton, each with the ID
+    /// it got there, and what stopped the rest.
+    DraftFilesAttached(
+        SessionEpoch,
+        ComposeId,
+        Vec<(PathBuf, String)>,
+        Result<(), SendError>,
+    ),
+    /// Which files, by ID, were taken off a draft in Proton, and what
+    /// stopped the rest.
+    DraftFilesRemoved(SessionEpoch, ComposeId, Vec<String>, Result<(), SendError>),
+    /// Takes one of the files a draft carries, by its place among them, off
+    /// the message being written.
+    RemoveSavedFile(usize),
+    /// Whether Proton let go of what a discarded message left in Drafts:
+    /// the whole draft it was saved as, when the first flag says so, or the
+    /// files added to a draft opened from there.
+    DraftDiscarded(SessionEpoch, bool, bool),
+    /// Opens the draft a message is in the composer, by the message's ID.
+    EditDraft(String),
+    DraftOpened(SessionEpoch, Result<OpenDraft, MailboxError>),
+    /// How many seconds the message being written lasts once sent.
+    ComposeExpiration(Option<i64>),
+    /// The password that opens it for recipients without a key.
+    ComposePassword(zeroize::Zeroizing<String>),
+    ComposePasswordHint(String),
 }
 
 /// A short confirmation shown at the foot of the mailbox until it times out
@@ -414,6 +457,14 @@ pub enum Message {
 pub enum Notice {
     /// The message being written went to Proton.
     Sent,
+    /// The message being written is in Drafts; without the password or the
+    /// expiration it was to go with, when it had either.
+    DraftSaved { send_options_dropped: bool },
+    /// A draft could not be opened to go on writing it.
+    DraftNotOpened,
+    /// A message was discarded, but Proton still holds the draft it was
+    /// saved as, when `whole`, or the files it added to a draft from Drafts.
+    DraftLeftBehind { whole: bool },
     /// An attachment was saved at this path.
     Saved(PathBuf),
     /// A newer release is out, with this number.
@@ -539,6 +590,9 @@ pub struct App {
     /// The message being written when Proton ended the session, kept in
     /// memory only until its own account signs in again.
     parked_draft: Option<ParkedDraft>,
+    /// How many discarded messages Proton has yet to let go of what they
+    /// left in Drafts, which leaving now could leave there.
+    draft_discards: usize,
     /// Changes for each opened draft so asynchronous attachment pickers from a
     /// closed or discarded draft cannot inject files into a subsequent draft.
     last_compose_id: ComposeId,
@@ -607,6 +661,7 @@ impl App {
             third_party_notices: None,
             compose: None,
             parked_draft: None,
+            draft_discards: 0,
             last_compose_id: 0,
             inline_images: HashMap::new(),
             picture_turns: pictures::Turns::default(),
@@ -633,6 +688,7 @@ impl App {
     fn advance_session_epoch(&mut self) {
         self.inspections.cancel();
         self.abandon_reader_load();
+        self.draft_discards = 0;
         self.session_epoch = self
             .session_epoch
             .checked_add(1)
@@ -1188,6 +1244,9 @@ impl App {
                 self.remember(|settings| settings.compose_placement = placement);
             }
             Message::SetCheckRecipientProtection(on) => self.set_check_recipient_protection(on),
+            Message::SetSaveDraftsOnClose(on) => {
+                self.remember(|settings| settings.save_drafts_on_close = on);
+            }
             Message::SetAcceptInternationalDomains(on) => {
                 self.set_accept_international_domains(on);
             }
@@ -1203,9 +1262,10 @@ impl App {
                 return self.open_compose();
             }
             Message::Answer { message_id, kind } => return self.answer(&message_id, kind),
-            Message::CloseCompose => self.close_compose(),
+            Message::CloseCompose => return self.close_compose(),
+            Message::AskToDiscard => self.ask_to_discard(),
             Message::ContinueWriting => self.continue_writing(),
-            Message::DiscardCompose => self.discard_compose(),
+            Message::DiscardCompose => return self.discard_compose(),
             Message::CancelDiscard => self.cancel_discard(),
             Message::ToggleComposeCopies => self.toggle_compose_copies(),
             Message::ToggleComposeQuote => self.toggle_compose_quote(),
@@ -1222,8 +1282,30 @@ impl App {
             }
             Message::AttachmentSizesRead(id, sizes) => self.finish_attachment_sizes(id, sizes),
             Message::RemoveComposeAttachment(index) => self.remove_compose_attachment(index),
+            Message::RemoveSavedFile(index) => self.remove_saved_file(index),
             Message::Send => return self.send_compose(),
             Message::Sent(epoch, result) => return self.finish_send(epoch, result),
+            Message::SaveDraft => return self.save_compose(),
+            Message::DraftWritten(epoch, id, created, result) => {
+                return self.finish_draft_write(epoch, id, created, result);
+            }
+            Message::DraftFilesRead(epoch, id, result) => {
+                return self.finish_draft_files_read(epoch, id, result);
+            }
+            Message::DraftFilesAttached(epoch, id, joined, result) => {
+                return self.finish_draft_files(epoch, id, joined, result);
+            }
+            Message::DraftFilesRemoved(epoch, id, gone, result) => {
+                return self.finish_draft_files_removed(epoch, id, gone, result);
+            }
+            Message::DraftDiscarded(epoch, whole, done) => {
+                return self.finish_discard(epoch, whole, done);
+            }
+            Message::EditDraft(message_id) => return self.edit_draft(message_id),
+            Message::DraftOpened(epoch, result) => return self.finish_open_draft(epoch, result),
+            Message::ComposeExpiration(seconds) => self.set_compose_expiration(seconds),
+            Message::ComposePassword(password) => self.set_compose_password(password),
+            Message::ComposePasswordHint(hint) => self.set_compose_password_hint(hint),
         }
 
         Effects::none()
@@ -1263,7 +1345,13 @@ impl App {
 
     /// Changes Proton has not confirmed yet, which quitting now would lose.
     pub fn unsent_changes(&self) -> usize {
-        self.mailbox.as_ref().map_or(0, Mailbox::unsent_changes)
+        self.mailbox.as_ref().map_or(0, Mailbox::unsent_changes) + self.draft_discards
+    }
+
+    /// Whether a written message is saved in Drafts when it is closed, as
+    /// Settings ask, which takes a mailbox to save it in.
+    pub fn saves_on_close(&self) -> bool {
+        self.settings.save_drafts_on_close && self.backend.is_some()
     }
 
     /// The mailbox, for tests outside this module that put actions on their
@@ -1271,6 +1359,13 @@ impl App {
     #[cfg(test)]
     pub(crate) fn mailbox_mut(&mut self) -> Option<&mut Mailbox> {
         self.mailbox.as_mut()
+    }
+
+    /// The session's epoch, for tests outside this module that answer a
+    /// request by hand, as Proton would.
+    #[cfg(test)]
+    pub(crate) fn session_epoch(&self) -> SessionEpoch {
+        self.session_epoch
     }
 
     /// Puts the app in `state`, for tests outside this module that need one,

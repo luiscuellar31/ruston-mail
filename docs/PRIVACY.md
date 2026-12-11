@@ -40,6 +40,16 @@ discarded, or left behind by signing out, so undo cannot bring back another
 draft or a typed password. A message being written when Proton ends the
 session stays in memory, never on disk, for the same account's next sign-in:
 another account's sign-in, discarding it or closing Ruston drops it.
+A message leaves the device before it is sent only when you choose **Save
+draft**: it then goes to Proton's Drafts folder, encrypted to your own address
+like any draft, and the desktop keeps no copy of its own. **Always save
+drafts when closing**, under Settings › Writing and off by default, makes
+that choice for you when you close a written message; nothing goes to Proton
+while you write either way. A message password is
+held in memory while the message is written, wiped when the message is sent or
+closed, never saved with a draft and never shown unless you ask; its field
+keeps no undo history. The password hint is not encrypted: Proton and whoever
+opens the message's link can read it.
 
 Passwords and codes typed at sign-in are kept in buffers with room reserved
 for them, so typing does not move them and leave earlier copies behind, and

@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use ruston_core::Quote;
 use ruston_core::mail::send::PROTECTION_LOOKUP_LIMIT;
+use ruston_core::{MessagePassword, Quote};
+use zeroize::Zeroizing;
 
 use crate::mail::{
     BodyFormat, Domains, InternationalDomain, MailAttachment, MailBackend, MailMessage,
-    MailboxError, MessageBody, Outgoing, OutgoingKind, Protection, ProtectionCheck, Recipients,
-    SendError, recipients,
+    MailboxError, MessageBody, OpenDraft, Outgoing, OutgoingKind, Protection, ProtectionCheck,
+    Recipients, SavedFile, SendError, reads_as, recipients,
 };
 
 use super::{App, Effects, Message, ReaderState, UiEffect};
@@ -70,11 +71,16 @@ pub enum ProtectionNotice {
     Checking,
     /// Every recipient has a key the message will be encrypted to.
     Encrypted,
+    /// Every recipient has a key, or opens the message with its password:
+    /// these do.
+    Password(Vec<String>),
     /// Some recipients will not get an end-to-end encrypted copy, or could
     /// not be checked. Both are named, so an unchecked address never reads
     /// as encrypted.
     Warning {
         unencrypted: Vec<String>,
+        /// Those without a key who open the message with its password.
+        with_password: Vec<String>,
         unknown: Vec<String>,
         /// How many recipients past [`PROTECTION_LOOKUP_LIMIT`] were not
         /// looked up, counted rather than named.
@@ -93,12 +99,17 @@ impl ProtectionNotice {
             Self::Encrypted => {
                 "Proton will end-to-end encrypt this message for every recipient.".to_owned()
             }
+            Self::Password(with_password) => password_line(with_password),
             Self::Warning {
                 unencrypted,
+                with_password,
                 unknown,
                 unchecked,
             } => {
                 let mut lines = Vec::new();
+                if !with_password.is_empty() {
+                    lines.push(password_line(with_password));
+                }
                 if !unencrypted.is_empty() {
                     lines.push(format!(
                         "Proton will not end-to-end encrypt this message for: {}",
@@ -118,6 +129,14 @@ impl ProtectionNotice {
             }
         }
     }
+}
+
+/// Who opens the message with its password, having no key.
+fn password_line(with_password: &[String]) -> String {
+    format!(
+        "Encrypted for every recipient checked. These open it with the password: {}",
+        with_password.join(", ")
+    )
 }
 
 /// The warning's line for the `count` recipients past
@@ -141,6 +160,52 @@ pub enum Sending {
     InFlight,
     /// The send failed or its outcome could not be confirmed.
     Failed(SendError),
+    /// On its way to Drafts, waiting to hear back.
+    Saving,
+    /// It could not be saved in Drafts, or whether it was is not known.
+    SaveFailed(SendError),
+}
+
+/// Typed text that is never printed: a message's password.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Hidden(Zeroizing<String>);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hidden(..)")
+    }
+}
+
+/// How long a message can be set to last once sent, in seconds, with what
+/// each choice is called.
+pub const EXPIRATIONS: [(i64, &str); 4] = [
+    (3_600, "1 hour"),
+    (86_400, "1 day"),
+    (3 * 86_400, "3 days"),
+    (7 * 86_400, "7 days"),
+];
+
+/// A draft in Proton that the composer goes on writing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SavedDraft {
+    /// Proton's ID for it.
+    id: String,
+    /// The files it carries already, less those to take off it.
+    files: Vec<SavedFile>,
+    /// The HTML it was written as, when it was: it goes as it is while its
+    /// text is not changed.
+    html: Option<String>,
+    /// Whether it was first saved from this composer, rather than opened
+    /// from Drafts: discarding the message then deletes it.
+    made_here: bool,
+    /// Its files to take off it the next time it is written or sent.
+    removing: Vec<SavedFile>,
+    /// The files added to it in this sitting, by ID: discarding the changes
+    /// to a draft opened from Drafts takes them off again.
+    added: Vec<String>,
+    /// For a forward first saved from here, whether the files it carries
+    /// from the original, which Proton copied to it, are still to be read.
+    files_unread: bool,
 }
 
 /// How a message is answered.
@@ -230,6 +295,24 @@ pub struct Compose {
     /// The size of each attached file once read on the blocking pool; `None`
     /// for a file that could not be read.
     sizes: HashMap<PathBuf, Option<u64>>,
+    /// The draft in Proton this continues: one opened from Drafts, or the
+    /// one this message was saved as.
+    draft: Option<SavedDraft>,
+    /// How many times it was changed, to tell what Proton holds of it from
+    /// what was written since.
+    edits: u64,
+    /// The count of changes the draft in Proton was last written at.
+    saved_edits: Option<u64>,
+    /// Whether a request about its draft is waiting for Proton's answer.
+    /// One goes at a time, and the next follows from its answer.
+    working: bool,
+    /// How many seconds the message lasts once sent; `None` keeps it.
+    expires_in: Option<i64>,
+    /// The password that opens it for recipients without a key; empty for
+    /// none.
+    password: Hidden,
+    /// What helps those recipients recall the password.
+    password_hint: String,
     /// Which domains the recipient fields take, from Settings.
     domains: Domains,
     /// The recipient fields as last read under `domains`.
@@ -351,9 +434,13 @@ impl Compose {
     /// failed send, but not a send whose outcome is unconfirmed. That warning
     /// stays until the user knows whether the message went.
     fn edited(&mut self) {
+        self.edits += 1;
         self.confirming_discard = false;
         self.asked_again = false;
-        if matches!(&self.state, Sending::Failed(error) if *error != SendError::Unconfirmed) {
+        if matches!(
+            &self.state,
+            Sending::Failed(error) | Sending::SaveFailed(error) if *error != SendError::Unconfirmed
+        ) {
             self.state = Sending::Writing;
         }
     }
@@ -388,7 +475,12 @@ impl Compose {
     /// The addresses the message can go out from, when there is a choice:
     /// with a single address there is nothing to choose.
     pub fn sender_choices(&self) -> &[String] {
-        if self.senders.len() > 1 {
+        // A draft's files are keyed to the address it was written from.
+        let keyed = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| !draft.files.is_empty() || !draft.removing.is_empty());
+        if self.senders.len() > 1 && !keyed {
             &self.senders
         } else {
             &[]
@@ -452,20 +544,143 @@ impl Compose {
                 .map(|(address, _)| (*address).clone())
                 .collect()
         };
-        let unencrypted = with(|state| state == Checked::Known(Protection::Unencrypted));
+        let keyless = with(|state| state == Checked::Known(Protection::Unencrypted));
+        // With a password, those without a key open their copy with it.
+        let (unencrypted, with_password) = if self.has_password() {
+            (Vec::new(), keyless)
+        } else {
+            (keyless, Vec::new())
+        };
         let unknown = with(|state| state == Checked::Unknown);
         if checked.is_empty() {
             None
         } else if !unencrypted.is_empty() || !unknown.is_empty() || unchecked > 0 {
             Some(ProtectionNotice::Warning {
                 unencrypted,
+                with_password,
                 unknown,
                 unchecked,
             })
         } else if checked.iter().any(|(_, state)| *state == Checked::Checking) {
             Some(ProtectionNotice::Checking)
-        } else {
+        } else if with_password.is_empty() {
             Some(ProtectionNotice::Encrypted)
+        } else {
+            Some(ProtectionNotice::Password(with_password))
+        }
+    }
+
+    /// How many seconds the message lasts once sent, when it is set to go.
+    pub fn expires_in(&self) -> Option<i64> {
+        self.expires_in
+    }
+
+    /// The password that opens the message for recipients without a key;
+    /// empty for none.
+    pub fn password(&self) -> &str {
+        &self.password.0
+    }
+
+    pub fn has_password(&self) -> bool {
+        !self.password.0.is_empty()
+    }
+
+    pub fn password_hint(&self) -> &str {
+        &self.password_hint
+    }
+
+    /// What a message set to expire must say first: the recipients checked
+    /// for whom it will not, since only Proton addresses and copies opened
+    /// with the password delete themselves.
+    pub fn expiration_notice(&self) -> Option<String> {
+        self.expires_in?;
+        let lasts_for: Vec<&str> = self
+            .typed
+            .addresses
+            .iter()
+            .filter(|address| match self.protection.get(address.as_str()) {
+                Some(Checked::Known(Protection::Pgp)) => true,
+                Some(Checked::Known(Protection::Unencrypted)) => !self.has_password(),
+                _ => false,
+            })
+            .map(String::as_str)
+            .collect();
+        (!lasts_for.is_empty()).then(|| {
+            format!(
+                "It will not delete itself for: {}. Only Proton addresses and copies opened with a password do.",
+                lasts_for.join(", ")
+            )
+        })
+    }
+
+    /// Whether this continues a draft opened from Drafts, which stays there
+    /// when it is closed.
+    pub fn continues_draft(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| !draft.made_here)
+    }
+
+    /// The ID of its draft in Proton, for tests outside this module.
+    #[cfg(test)]
+    pub(crate) fn draft_id(&self) -> Option<&str> {
+        self.draft.as_ref().map(|draft| draft.id.as_str())
+    }
+
+    /// Whether Proton holds a draft of this message that was first saved
+    /// from here: discarding the message deletes it.
+    pub fn has_own_draft(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.made_here)
+    }
+
+    /// The files its draft in Proton carries, less those to take off it.
+    pub fn saved_files(&self) -> &[SavedFile] {
+        self.draft.as_ref().map_or(&[], |draft| &draft.files)
+    }
+
+    /// Whether the draft it continues was written with formatting its text
+    /// here does not hold, which changing that text gives up.
+    pub fn has_formatting(&self) -> bool {
+        self.draft
+            .as_ref()
+            .and_then(|draft| draft.html.as_deref())
+            .is_some_and(|html| !reads_as(html, &self.opened_body))
+    }
+
+    /// These files joined the draft in Proton, each under the ID Proton
+    /// gave it: they are its own from now on, and are not uploaded again.
+    fn files_joined(&mut self, joined: Vec<(PathBuf, String)>) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        for (file, id) in joined {
+            self.attachments.retain(|attached| *attached != file);
+            draft.added.push(id.clone());
+            draft.files.push(SavedFile {
+                id,
+                name: file
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Attachment")
+                    .to_owned(),
+                size: self.sizes.remove(&file).flatten().unwrap_or_default(),
+            });
+        }
+    }
+
+    /// Takes one of the draft's files off it the next time it is written
+    /// or sent; until then Proton holds the draft with it.
+    fn remove_saved_file(&mut self, index: usize) {
+        if let Some(draft) = self.draft.as_mut().filter(|d| index < d.files.len()) {
+            let file = draft.files.remove(index);
+            draft.removing.push(file);
+            self.edited();
+        }
+    }
+
+    /// The files `gone` names are off the draft in Proton.
+    fn files_removed(&mut self, gone: &[String]) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.removing.retain(|file| !gone.contains(&file.id));
+            draft.added.retain(|id| !gone.contains(id));
         }
     }
 
@@ -540,11 +755,17 @@ impl Compose {
         let leave_out = self.kind.leave_out();
         self.answering
             .iter()
+            // Once it is saved, Proton has copied them to its draft, which
+            // lists them among its own files.
+            .filter(|_| self.draft.is_none())
             .flat_map(|answering| &answering.forwarded)
             .filter(move |file| !leave_out.contains(&file.id))
     }
 
     fn leave_out_forwarded(&mut self, id: &str) {
+        if self.draft.is_some() {
+            return;
+        }
         if let OutgoingKind::Forward { leave_out, .. } = &mut self.kind
             && !leave_out.iter().any(|known| known == id)
         {
@@ -560,6 +781,8 @@ impl Compose {
                 Quote::Original => Quote::Omitted,
                 Quote::Omitted => Quote::Original,
             };
+            // What its draft says changes with it.
+            self.edits += 1;
         }
     }
 
@@ -572,20 +795,37 @@ impl Compose {
         self.state.clone()
     }
 
+    /// Whether it is on its way, to its recipients or to Drafts: it is out
+    /// of the writer's hands until Proton answers.
     pub fn in_flight(&self) -> bool {
-        matches!(self.state, Sending::InFlight)
+        matches!(self.state, Sending::InFlight | Sending::Saving)
     }
 
     /// Whether anything has been typed. Closing an untouched message needs no
     /// second thought; closing a written one does. A reply still addressed
     /// as it opened is untouched.
     pub fn is_untouched(&self) -> bool {
+        // With a draft in Proton, nothing is lost by closing only while that
+        // draft says what the message says and holds the files it lists.
+        if let Some(draft) = &self.draft {
+            return self.saved_edits == Some(self.edits)
+                && self.attachments.is_empty()
+                && draft.removing.is_empty()
+                && !self.working;
+        }
         self.to.trim() == self.opened_to
             && self.cc.trim() == self.opened_cc
             && self.bcc.trim().is_empty()
             && self.subject.trim().is_empty()
             && (self.body.trim().is_empty() || self.body.trim() == self.opened_body.trim())
             && self.attachments.is_empty()
+    }
+
+    /// Whether it can be kept in Drafts now: something was written, every
+    /// piece of the recipient fields is an address, so none is dropped
+    /// unseen, and it is not already on its way. A draft needs no recipient.
+    pub fn can_save(&self) -> bool {
+        !self.is_untouched() && self.typed.rejected().is_empty() && !self.in_flight()
     }
 
     /// Whether the body opened with the signature, which writing goes above.
@@ -626,7 +866,13 @@ impl Compose {
     /// The message to send, or why it cannot be sent.
     fn ready(&self, format: BodyFormat) -> Result<Outgoing, NotReady> {
         self.check()?;
-        Ok(Outgoing {
+        Ok(self.outgoing(format))
+    }
+
+    /// The message as it is written now, to send or to keep in Drafts.
+    fn outgoing(&self, format: BodyFormat) -> Outgoing {
+        let draft = self.draft.as_ref();
+        Outgoing {
             kind: self.kind.clone(),
             from: self.from.clone(),
             to: self.typed.to.accepted.clone(),
@@ -636,7 +882,16 @@ impl Compose {
             body: self.body.clone(),
             format,
             attachments: self.attachments.clone(),
-        })
+            expires_in: self.expires_in,
+            password: self
+                .has_password()
+                .then(|| MessagePassword::new(self.password(), self.password_hint.trim())),
+            draft: draft.map(|draft| draft.id.clone()),
+            // Text left as it opened goes as the HTML it was written as.
+            saved_html: draft
+                .and_then(|draft| draft.html.clone())
+                .filter(|_| self.body == self.opened_body),
+        }
     }
 }
 
@@ -732,9 +987,14 @@ impl App {
             Sending::InFlight | Sending::Failed(SendError::Unconfirmed) => {
                 Sending::Failed(SendError::Unconfirmed)
             }
-            Sending::Writing | Sending::Failed(_) => Sending::Writing,
+            Sending::Saving | Sending::SaveFailed(SendError::Unconfirmed) => {
+                Sending::SaveFailed(SendError::Unconfirmed)
+            }
+            Sending::Writing | Sending::Failed(_) | Sending::SaveFailed(_) => Sending::Writing,
         };
         compose.confirming_discard = false;
+        // What the ended session was asked never answers here.
+        compose.working = false;
         self.parked_draft = Some(ParkedDraft {
             account,
             address,
@@ -935,15 +1195,44 @@ impl App {
     }
 
     /// Puts an unsent message away. Untouched messages close at once;
-    /// written ones ask for confirmation first.
-    pub(super) fn close_compose(&mut self) {
+    /// written ones are saved in Drafts first when Settings ask for that,
+    /// and otherwise ask what becomes of them.
+    pub(super) fn close_compose(&mut self) -> Effects {
+        let saves = self.saves_on_close();
         let Some(compose) = self.compose.as_mut() else {
-            return;
+            return Effects::none();
         };
         if compose.in_flight() {
-            return;
+            return Effects::none();
         }
         if compose.is_untouched() {
+            // The draft it was saved as from here stays in Drafts.
+            let kept = compose.has_own_draft();
+            let send_options_dropped = compose.expires_in.is_some() || compose.has_password();
+            self.compose = None;
+            if kept {
+                self.session.notice = Some(super::Notice::DraftSaved {
+                    send_options_dropped,
+                });
+                return self.mail_changed(false);
+            }
+            return Effects::none();
+        }
+        // A piece of an address that saving would drop is asked about.
+        if saves && compose.can_save() {
+            return self.save_compose();
+        }
+        compose.confirming_discard = true;
+        Effects::none()
+    }
+
+    /// Asks whether to discard the message, which an untouched one with no
+    /// draft of its own needs no question for.
+    pub(super) fn ask_to_discard(&mut self) {
+        let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) else {
+            return;
+        };
+        if compose.is_untouched() && !compose.has_own_draft() {
             self.compose = None;
         } else {
             compose.confirming_discard = true;
@@ -951,18 +1240,69 @@ impl App {
     }
 
     /// Discards an unsent message even if it carries text, and one waiting
-    /// for its account to sign in again.
-    pub(super) fn discard_compose(&mut self) {
-        if !self.compose.as_ref().is_some_and(Compose::in_flight) {
-            self.compose = None;
-        }
+    /// for its account to sign in again. The draft it was saved as from
+    /// here goes with it; a draft opened from Drafts stays as it was, less
+    /// the files added to it since.
+    pub(super) fn discard_compose(&mut self) -> Effects {
         self.parked_draft = None;
+        if self.compose.as_ref().is_some_and(Compose::in_flight) {
+            return Effects::none();
+        }
+        let draft = self.compose.take().and_then(|compose| compose.draft);
+        let (Some(draft), Some(backend)) = (draft, self.backend.clone()) else {
+            return Effects::none();
+        };
+        let epoch = self.session_epoch;
+        let whole = draft.made_here;
+        if !whole && draft.added.is_empty() {
+            return Effects::none();
+        }
+        self.draft_discards += 1;
+        Effects::perform(
+            async move {
+                if whole {
+                    backend.delete_draft(&draft.id).await.is_ok()
+                } else {
+                    backend
+                        .remove_from_draft(&draft.id, &draft.added)
+                        .await
+                        .1
+                        .is_ok()
+                }
+            },
+            move |done| Message::DraftDiscarded(epoch, whole, done),
+        )
+    }
+
+    /// Whether Proton let go of what a discarded message left in Drafts:
+    /// its own draft `whole`, or the files added to a draft from there.
+    pub(super) fn finish_discard(
+        &mut self,
+        epoch: super::SessionEpoch,
+        whole: bool,
+        done: bool,
+    ) -> Effects {
+        if !self.is_current_session(epoch) {
+            return Effects::none();
+        }
+        self.draft_discards = self.draft_discards.saturating_sub(1);
+        if !done {
+            self.session.notice = Some(super::Notice::DraftLeftBehind { whole });
+        }
+        self.mail_changed(false)
     }
 
     /// Cancels discard confirmation and keeps the message.
     pub(super) fn cancel_discard(&mut self) {
         if let Some(compose) = self.compose.as_mut() {
             compose.confirming_discard = false;
+        }
+    }
+
+    /// Takes one of the files its draft carries off the message.
+    pub(super) fn remove_saved_file(&mut self, index: usize) {
+        if let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) {
+            compose.remove_saved_file(index);
         }
     }
 
@@ -1143,26 +1483,353 @@ impl App {
 
     /// Hands the message over, if it is ready and no other is already gone.
     pub(super) fn send_compose(&mut self) -> Effects {
-        let epoch = self.session_epoch;
         let format = self.settings.compose_format;
         // Without a mailbox to send through, the message stays as written: on
         // its way, it could no longer be edited, sent again or closed.
-        let Some(backend) = self.backend.clone() else {
+        if self.backend.is_none() {
             return Effects::none();
-        };
+        }
         let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) else {
             return Effects::none();
         };
-        let Ok(outgoing) = compose.ready(format) else {
+        if compose.ready(format).is_err() {
             // Keep the existing validation error visible.
             return Effects::none();
-        };
+        }
         compose.state = Sending::InFlight;
+        self.advance()
+    }
 
+    /// Keeps the message in Drafts, or writes the draft it continues, and
+    /// closes it once Proton has it.
+    pub(super) fn save_compose(&mut self) -> Effects {
+        if self.backend.is_none() {
+            return Effects::none();
+        }
+        let Some(compose) = self.compose.as_mut().filter(|c| c.can_save()) else {
+            return Effects::none();
+        };
+        compose.confirming_discard = false;
+        compose.state = Sending::Saving;
+        self.advance()
+    }
+
+    /// Asks Proton for the next thing the open message waits for, one
+    /// request at a time: it is being sent, or saved to be closed. A message Proton holds no draft of is
+    /// sent whole, or saved as a draft; a draft first gives up the files
+    /// taken off it and takes its new ones, one at a time, so that a failure
+    /// leaves it known which it has, and is then sent or written again.
+    fn advance(&mut self) -> Effects {
+        let epoch = self.session_epoch;
+        let format = self.settings.compose_format;
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        let Some(compose) = self.compose.as_mut().filter(|c| !c.working) else {
+            return Effects::none();
+        };
+        let sending = match compose.state {
+            Sending::InFlight => true,
+            Sending::Saving => false,
+            _ => return Effects::none(),
+        };
+        let id = compose.id;
+        let outgoing = compose.outgoing(format);
+        let sent = move |result| Message::Sent(epoch, result);
+        compose.working = true;
+        let Some(draft) = &compose.draft else {
+            if sending {
+                return Effects::perform(async move { backend.send(&outgoing).await }, sent);
+            }
+            return Effects::perform(
+                async move { backend.save_draft(&outgoing).await },
+                move |result| Message::DraftWritten(epoch, id, true, result),
+            );
+        };
+        let draft_id = draft.id.clone();
+        if draft.files_unread {
+            return Effects::perform(
+                async move { backend.open_draft(&draft_id).await.map(|draft| draft.files) },
+                move |result| Message::DraftFilesRead(epoch, id, result),
+            );
+        }
+        if !draft.removing.is_empty() {
+            let mut going: Vec<String> = draft.removing.iter().map(|f| f.id.clone()).collect();
+            return Effects::perform(
+                async move {
+                    let (gone, result) = backend.remove_from_draft(&draft_id, &going).await;
+                    going.truncate(gone);
+                    (going, result)
+                },
+                move |(gone, result)| Message::DraftFilesRemoved(epoch, id, gone, result),
+            );
+        }
+        if !outgoing.attachments.is_empty() {
+            let files = outgoing.attachments;
+            return Effects::perform(
+                async move {
+                    let (ids, result) = backend.attach_to_draft(&draft_id, &files).await;
+                    (files.into_iter().zip(ids).collect(), result)
+                },
+                move |(joined, result)| Message::DraftFilesAttached(epoch, id, joined, result),
+            );
+        }
+        if sending {
+            return Effects::perform(async move { backend.send(&outgoing).await }, sent);
+        }
+        if compose.saved_edits == Some(compose.edits) {
+            compose.working = false;
+            return self.saved_as_written();
+        }
         Effects::perform(
-            async move { backend.send(&outgoing).await },
-            move |result| Message::Sent(epoch, result),
+            async move { backend.save_draft(&outgoing).await },
+            move |result| Message::DraftWritten(epoch, id, false, result),
         )
+    }
+
+    /// The draft in Proton says what the message says, and holds its files:
+    /// the message, saved to be closed, closes.
+    fn saved_as_written(&mut self) -> Effects {
+        let Some(compose) = self.compose.as_mut() else {
+            return Effects::none();
+        };
+        // A draft keeps neither: they are set when it is sent.
+        let send_options_dropped = compose.expires_in.is_some() || compose.has_password();
+        let from_drafts = compose.continues_draft();
+        self.compose = None;
+        self.session.notice = Some(super::Notice::DraftSaved {
+            send_options_dropped,
+        });
+        self.mail_changed(from_drafts)
+    }
+
+    /// The message `id`, when it is still the open one and this session's,
+    /// now that Proton answered what `advance` asked for it.
+    fn answered(&mut self, epoch: super::SessionEpoch, id: ComposeId) -> Option<&mut Compose> {
+        if !self.is_current_session(epoch) {
+            return None;
+        }
+        let compose = self.compose.as_mut().filter(|c| c.id == id)?;
+        compose.working = false;
+        Some(compose)
+    }
+
+    /// What the message says is in the draft Proton answers with, which it
+    /// made if `created`, or could not be written there.
+    pub(super) fn finish_draft_write(
+        &mut self,
+        epoch: super::SessionEpoch,
+        id: ComposeId,
+        created: bool,
+        result: Result<String, SendError>,
+    ) -> Effects {
+        let Some(compose) = self.answered(epoch, id) else {
+            return Effects::none();
+        };
+        let draft = match result {
+            Ok(draft) => draft,
+            Err(error) => return self.fail_compose(error),
+        };
+        if compose.draft.is_none() {
+            compose.draft = Some(SavedDraft {
+                id: draft,
+                made_here: true,
+                files_unread: matches!(compose.kind, OutgoingKind::Forward { .. }),
+                ..SavedDraft::default()
+            });
+        }
+        // On its way to Drafts it could not be changed.
+        compose.saved_edits = Some(compose.edits);
+        // Proton holds it whole: closing without saving leaves it so.
+        if let Some(draft) = compose.draft.as_mut() {
+            draft.added.clear();
+        }
+        let listed = if created {
+            self.mail_changed(false)
+        } else {
+            Effects::none()
+        };
+        Effects::batch([listed, self.advance()])
+    }
+
+    /// The files a forward saved from here carries, as Proton lists them
+    /// on its draft.
+    pub(super) fn finish_draft_files_read(
+        &mut self,
+        epoch: super::SessionEpoch,
+        id: ComposeId,
+        result: Result<Vec<SavedFile>, MailboxError>,
+    ) -> Effects {
+        let Some(compose) = self.answered(epoch, id) else {
+            return Effects::none();
+        };
+        match (result, compose.draft.as_mut()) {
+            (Ok(files), Some(draft)) => {
+                draft.files = files;
+                draft.files_unread = false;
+                self.advance()
+            }
+            (Ok(_), None) => Effects::none(),
+            (Err(error), _) => self.fail_compose(SendError::Mailbox(error)),
+        }
+    }
+
+    /// These files left the draft of the message `id` in Proton: the rest
+    /// of what it waits for follows, unless something stopped the others.
+    pub(super) fn finish_draft_files_removed(
+        &mut self,
+        epoch: super::SessionEpoch,
+        id: ComposeId,
+        gone: Vec<String>,
+        result: Result<(), SendError>,
+    ) -> Effects {
+        let Some(compose) = self.answered(epoch, id) else {
+            return Effects::none();
+        };
+        compose.files_removed(&gone);
+        match result {
+            Ok(()) => self.advance(),
+            Err(error) => self.fail_compose(error),
+        }
+    }
+
+    /// These files joined the draft of the message `id` in Proton: the
+    /// rest of what it waits for follows, unless something stopped the
+    /// others.
+    pub(super) fn finish_draft_files(
+        &mut self,
+        epoch: super::SessionEpoch,
+        id: ComposeId,
+        joined: Vec<(PathBuf, String)>,
+        result: Result<(), SendError>,
+    ) -> Effects {
+        let Some(compose) = self.answered(epoch, id) else {
+            return Effects::none();
+        };
+        compose.files_joined(joined);
+        match result {
+            Ok(()) => self.advance(),
+            Err(error) => self.fail_compose(error),
+        }
+    }
+
+    /// The message stays open, saying why it did not go or was not saved.
+    fn fail_compose(&mut self, error: SendError) -> Effects {
+        let expired = error == SendError::Mailbox(MailboxError::SessionExpired);
+        if let Some(compose) = self.compose.as_mut() {
+            compose.state = if compose.state == Sending::Saving {
+                Sending::SaveFailed(error)
+            } else {
+                Sending::Failed(error)
+            };
+        }
+        // Signing in again is the way on, and the draft waits for it.
+        self.end_session_if_expired(expired.then_some(MailboxError::SessionExpired));
+        Effects::none()
+    }
+
+    /// Opens the draft `message_id` names in the composer, once Proton
+    /// hands it over.
+    pub(super) fn edit_draft(&mut self, message_id: String) -> Effects {
+        if let Some(compose) = &self.compose {
+            // Asked twice for the draft already open: it comes back in view.
+            let same = compose
+                .draft
+                .as_ref()
+                .is_some_and(|draft| draft.id == message_id);
+            if same {
+                self.continue_writing();
+                return Effects::none();
+            }
+            return self.ask_for_another_message();
+        }
+        let Some(backend) = self.backend.clone() else {
+            return Effects::none();
+        };
+        let epoch = self.session_epoch;
+        Effects::perform(
+            async move { backend.open_draft(&message_id).await },
+            move |result| Message::DraftOpened(epoch, result),
+        )
+    }
+
+    /// Shows a draft Proton handed over, to go on writing it.
+    pub(super) fn finish_open_draft(
+        &mut self,
+        epoch: super::SessionEpoch,
+        result: Result<OpenDraft, MailboxError>,
+    ) -> Effects {
+        if !self.is_current_session(epoch) {
+            return Effects::none();
+        }
+        let draft = match result {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.session.notice = Some(super::Notice::DraftNotOpened);
+                self.end_session_if_expired(Some(error));
+                return Effects::none();
+            }
+        };
+        if self.compose.is_some() {
+            return self.ask_for_another_message();
+        }
+        let (to, cc, bcc) = (
+            draft.to.join(", "),
+            draft.cc.join(", "),
+            draft.bcc.join(", "),
+        );
+        let senders = self.sender_addresses();
+        // An address the account no longer has leaves the choice to core.
+        let from = draft.from.filter(|address| senders.contains(address));
+        let mut compose = Compose {
+            id: self.next_compose_id(),
+            from,
+            senders,
+            copies_shown: !cc.is_empty() || !bcc.is_empty(),
+            opened_to: to.clone(),
+            opened_cc: cc.clone(),
+            to,
+            cc,
+            bcc,
+            subject: draft.subject,
+            body: draft.text.clone(),
+            opened_body: draft.text,
+            draft: Some(SavedDraft {
+                id: draft.id,
+                files: draft.files,
+                html: draft.html,
+                ..SavedDraft::default()
+            }),
+            // Proton holds it as it opens.
+            saved_edits: Some(0),
+            domains: self.settings.recipient_domains(),
+            ..Compose::default()
+        };
+        compose.reread_recipients();
+        self.compose = Some(compose);
+        self.check_compose_protection()
+    }
+
+    /// Opens `draft` in the composer as Proton handing it over does, for
+    /// tests outside this module.
+    #[cfg(test)]
+    pub(crate) fn open_draft(&mut self, draft: OpenDraft) {
+        let _ = self.finish_open_draft(self.session_epoch, Ok(draft));
+    }
+
+    /// The mailbox no longer shows what Proton holds: a message went, or a
+    /// draft was saved. The lists and the reader ask again, and the counts.
+    /// A draft opened `from_drafts` is no longer what the reader shows of
+    /// it, so the reader closes rather than offer to edit what is gone.
+    fn mail_changed(&mut self, from_drafts: bool) -> Effects {
+        if let Some(mailbox) = &mut self.mailbox {
+            mailbox.invalidate_listings();
+            mailbox.invalidate_reader_cache();
+            if from_drafts {
+                mailbox.close_reader();
+            }
+        }
+        self.reload_counts()
     }
 
     pub(super) fn finish_send(
@@ -1176,25 +1843,41 @@ impl App {
         let Some(compose) = self.compose.as_mut() else {
             return Effects::none();
         };
+        compose.working = false;
         match result {
             // Gone. The window closes, the mailbox says so, and the folder it
             // landed in catches up.
             Ok(()) => {
+                let from_drafts = compose.continues_draft();
                 self.compose = None;
                 self.session.notice = Some(super::Notice::Sent);
-                if let Some(mailbox) = &mut self.mailbox {
-                    mailbox.invalidate_listings();
-                    mailbox.invalidate_reader_cache();
-                }
-                self.reload_counts()
+                self.mail_changed(from_drafts)
             }
-            Err(error) => {
-                let expired = error == SendError::Mailbox(MailboxError::SessionExpired);
-                compose.state = Sending::Failed(error);
-                // Signing in again is the way on, and the draft waits for it.
-                self.end_session_if_expired(expired.then_some(MailboxError::SessionExpired));
-                Effects::none()
-            }
+            Err(error) => self.fail_compose(error),
+        }
+    }
+
+    /// Sets how long the message lasts once sent, or lets it stay.
+    pub(super) fn set_compose_expiration(&mut self, seconds: Option<i64>) {
+        if let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) {
+            compose.expires_in = seconds;
+            compose.edited();
+        }
+    }
+
+    /// Sets the password that opens the message for recipients without a
+    /// key; an empty one takes it away.
+    pub(super) fn set_compose_password(&mut self, password: Zeroizing<String>) {
+        if let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) {
+            compose.password = Hidden(password);
+            compose.edited();
+        }
+    }
+
+    pub(super) fn set_compose_password_hint(&mut self, hint: String) {
+        if let Some(compose) = self.compose.as_mut().filter(|c| !c.in_flight()) {
+            compose.password_hint = hint;
+            compose.edited();
         }
     }
 }

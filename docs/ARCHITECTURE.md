@@ -187,8 +187,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   including minimized windows. An in-flight send or native file dialog blocks
   closing. Unapplied preferences use the existing Settings exit decisions
   before proceeding to the draft check. [`ui/close.rs`](../src/ui/close.rs)
-  requests explicit discard of a written message in either composer placement,
-  and of one parked for its account's next sign-in;
+  asks what becomes of a written message in either composer placement, saved
+  in Drafts first or discarded, and requests explicit discard
+  of one parked for its account's next sign-in;
   repeated close requests never approve it. Discard/cancel reuse App messages,
   and closing rechecks current send/draft state. Signing out or leaving the
   demo asks through the same confirmation, then signs out once the message is
@@ -1147,7 +1148,18 @@ uploaded.
 Each password-protected (encrypted-outside) recipient gets its own SRP verifier,
 token, and body and attachment keys wrapped with the message password. Each of
 those takes a costly key derivation, so a recipient's entry is built on the
-blocking pool, one recipient at a time.
+blocking pool, one recipient at a time. The password and its hint travel as
+`SendOptions::password` (`MessagePassword`, wiped when dropped and never
+printed), so a new message, a reply, a forward and a saved draft being sent
+all take one; `Client::send_eo` only fills it in. The composer keeps what is
+typed in `Compose::password`, hidden from `Debug`, hands it to the app as
+`Message::ComposePassword` in a zeroizing string, and gives its field no undo
+history. With one set, `Compose::protection_notice` reports the recipients
+without a key as opening the message with it (`ProtectionNotice::Password`)
+instead of warning about them. `Compose::expires_in`, one of `EXPIRATIONS`,
+reaches core as `SendOptions::expires_in`; `Compose::expiration_notice` names
+the checked recipients it will not hold for: those sent PGP mail, and those
+without a key when no password covers them.
 
 How each copy goes out is decided once, from the recipient's keys, by the same
 `RecipientKey::pick` that `recipient_protection` reports: end-to-end to a key
@@ -1165,6 +1177,67 @@ unconfirmed because it may happen at any stage of the send pipeline. That
 deadline adds core's 180-second transfer deadline for every new attachment, so
 a stalled upload ends with core's definite error, which removes the draft,
 instead of an unknown outcome.
+
+The desktop keeps drafts in Proton and nowhere else. `Message::SaveDraft`
+(the composer's button, the close question and the window's) sets
+`Sending::Saving` where a send sets `Sending::InFlight`, and both go through
+`App::advance`, which asks Proton for one thing at a time (`Compose::working`)
+and is called again by each answer. A message Proton holds no draft of is sent
+whole, as before. Saved, it first becomes a draft with no files:
+`ProtonMailService::save_draft` calls core's `save_draft`, or
+`save_reply_draft` and `save_forward_draft` for an answer, without the
+password and the expiration, which core refuses on a draft, and gives the
+draft's ID (`Message::DraftWritten`), kept as `Compose::draft` (`SavedDraft`,
+`made_here`). For a forward, the files Proton copied to it are then read back
+with `open_draft` (`Message::DraftFilesRead`), and the composer lists them as
+the draft's own. From there a message with a draft follows the same steps
+whether it was made here or opened from Drafts: the files marked to leave it
+go, one call to core's `remove_draft_attachments` each
+(`Message::DraftFilesRemoved`); its new files join it, one call to
+`attach_to_draft` each (`Message::DraftFilesAttached` carries the ID Proton
+gave each), and `Compose::files_joined` moves them to the draft's own, so a
+retry removes none twice and uploads none twice; then `update_draft` writes
+what it says, or `send_draft` sends it. A draft made here from an answer is
+written again through core's `reply_content` or `forward_content`, which
+quote the original as the first save did. `Compose::edits` counts changes and
+`Compose::saved_edits` is the count Proton's draft was last written at, which
+is how `Compose::is_untouched` tells whether closing would lose anything.
+`App::saved_as_written` closes a message saved to be closed with
+`Notice::DraftSaved`, which says when a password or an expiration was
+dropped. A failure stays in the composer as `Sending::SaveFailed`, worded by
+`SendError::save_message`, and a timeout is unconfirmed, as for a send.
+
+With `Settings::save_drafts_on_close`, off by default, `App::close_compose`
+saves a written message instead of asking, unless a piece of an address would
+be dropped; the shell's `ask_or_save` does the same for the window, a sign-out
+or a change of account. Either way, and after **Save draft and close** in the
+window's question, `leave_once_saved` goes ahead once the composer has
+closed, or calls the leaving off when the save failed. Nothing is saved while
+a message is written.
+
+`App::discard_compose` deletes the draft a message was saved as from here
+(`delete_draft`), and for a draft opened from Drafts takes off the files that
+joined it since it was last written whole (`SavedDraft::added`); files only
+marked to leave it stay. `Message::DraftDiscarded` answers, `App::unsent_changes`
+counts it meanwhile so that leaving waits for it, and
+`Notice::DraftLeftBehind` says when Proton kept what should have gone. A
+message has a draft made here while it is still open only after a save that
+made the draft and then failed at a later step.
+
+`Message::EditDraft`, from the reader's **Edit draft** on a message whose
+`MailMessage::is_draft` is set (the Drafts labels), asks
+`MailBackend::open_draft` for core's `draft_content` and opens it as
+`Compose::draft`: its ID, its files with their attachment IDs, and its HTML.
+Such a draft is written as a plain message whatever it answered, since its
+quote is already in its text; unlike a new message's, a failed send leaves it
+in Drafts. A draft whose body is HTML shows as text: `Outgoing::saved_html`
+sends the HTML back untouched while the text is as it opened, and
+`Compose::has_formatting` makes the composer say that changing it sends what
+is shown. Once a draft from Drafts is saved or sent, `App::mail_changed` also
+closes the reader, which showed it as it was. The demo keeps drafts with its
+messages (`DemoMailbox`), rewriting a continued one in place, deleting a
+discarded one, and making up the IDs of the files a draft takes, which it
+does not keep.
 
 ## CLI and core boundaries
 

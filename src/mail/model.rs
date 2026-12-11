@@ -325,6 +325,8 @@ pub struct MailMessage {
     pub time: Option<i64>,
     /// Whether Proton still counts this message as unread.
     pub unread: bool,
+    /// Whether it is a draft: written, and not sent yet.
+    pub is_draft: bool,
     pub body: MessageBody,
     /// Core's signature verification result for this body, before rendering.
     pub verdict: super::Verdict,
