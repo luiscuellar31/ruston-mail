@@ -115,12 +115,14 @@ pub use auth::TotpPrompt;
 pub use crypto::Verdict;
 pub use error::{ApiError, Error, HvChallenge, Result};
 pub use mail::contacts::AddressInfo;
+pub use mail::drafts::DraftContent;
 pub use mail::export::ExportReport;
 pub use mail::read::{
     ConversationMessage, FullMessage, ListOptions, SearchOpts, UnreadableMessage,
 };
 pub use mail::send::{
-    Quote, RecipientProtection, ReplyRecipients, SendOptions, reply_recipients, reply_redirected,
+    MessagePassword, Quote, RecipientProtection, ReplyRecipients, SendOptions, reply_recipients,
+    reply_redirected,
 };
 pub use mail::sync::{LocalCache, SyncReport};
 pub use mail::{Client, LoginOptions, LoginPrompts, MailboxPasswordPrompt};

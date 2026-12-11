@@ -90,9 +90,9 @@ pub fn reply_redirected(meta: &MessageMetadata, reply_tos: &[Recipient]) -> bool
             .any(|r| !r.address.trim().eq_ignore_ascii_case(sender))
 }
 
-pub(super) struct Answering<'a> {
+pub(in crate::mail) struct Answering {
     /// The original's ID.
-    pub(super) parent_id: &'a str,
+    pub(super) parent_id: String,
     /// Which [`message_action`] the answer is, so that Proton marks the
     /// original replied to or forwarded once it goes.
     pub(super) action: u8,

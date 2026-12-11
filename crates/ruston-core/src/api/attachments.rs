@@ -157,6 +157,14 @@ pub(crate) fn upload_request(upload: &AttachmentUpload) -> Result<Request> {
         .timeout(ATTACHMENT_REQUEST_TIMEOUT))
 }
 
+/// Takes the attachment `id` off the draft `message_id`, for good.
+pub async fn remove<D: Doer>(d: &D, id: &str, message_id: &str) -> Result<()> {
+    let removed = Request::delete(format!("/mail/v4/attachments/{id}"))
+        .json(serde_json::json!({ "MessageID": message_id }));
+    d.decode::<serde::de::IgnoredAny>(removed).await?;
+    Ok(())
+}
+
 pub(crate) async fn upload_prepared<D: Doer>(d: &D, request: Request) -> Result<String> {
     let r: UploadResp = d.decode(request).await?;
     Ok(r.attachment.id)

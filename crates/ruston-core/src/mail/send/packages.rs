@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 /// forwarded. Each package wraps the key for its recipients.
 #[derive(Clone)]
 pub(in crate::mail) struct AttachmentKey {
-    pub(super) id: String,
+    pub(in crate::mail) id: String,
     pub(super) session_key: SessionKeyMaterial,
     /// Whether a detached signature of its bytes went up with it.
     pub(super) signed: bool,
@@ -301,13 +301,4 @@ pub(super) async fn cleanup_failed_draft<D: Doer>(http: &D, message_id: &str, er
         tracing::warn!(target: "ruston_core::send", message_id = %message_id, error = %error, "send failed — deleting draft");
         let _ = api::messages::delete(http, &[message_id.to_owned()]).await;
     }
-}
-
-/// The message a reply or a forward answers, which its draft names.
-/// What opens the copies for recipients with no key of their own: a
-/// password the sender gives them some other way, and a hint to recall it.
-#[derive(Clone, Copy)]
-pub(super) struct EncryptedOutside<'a> {
-    pub(super) password: &'a str,
-    pub(super) hint: &'a str,
 }

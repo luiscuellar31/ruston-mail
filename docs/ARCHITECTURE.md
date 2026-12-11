@@ -1465,7 +1465,22 @@ instead of an unknown outcome.
   password. A new draft whose attachments fail to upload is deleted again.
   `update_draft` refuses any other message and keeps the draft's address
   unless another is named; a draft with attachments, which are keyed to that
-  address, cannot change it.
+  address, cannot change it. `save_reply_draft` and `save_forward_draft`
+  write an answer as `reply` and `forward` would and send nothing, the reply
+  addressed to the recipients given alone, so those its writer removed do
+  not come back;
+  `attach_to_draft` adds files, leaves the content alone and gives the ID
+  Proton gave each; `remove_draft_attachments` takes files off a draft by
+  those IDs, for good, refusing one the draft does not hold before anything
+  is removed; `draft_content`
+  gives a draft's raw fields, its body as text beside its HTML, for an editor
+  to go on with; `reply_content` and `forward_content` give what a reply or
+  a forward says, the original quoted under it, for the draft of one to be
+  written again; and `send_draft` rewrites a draft and sends it, looking up
+  its recipients before it changes anything and never deleting it. Writing a
+  draft again keeps the display names it has for the addresses it still
+  goes to. Those that take a draft refuse a message that is
+  not one.
 - CLI [demo mode](../crates/ruston-cli/src/demo.rs) is dispatched before live
   commands, an area to a function in
   [`demo/commands.rs`](../crates/ruston-cli/src/demo/commands.rs) as

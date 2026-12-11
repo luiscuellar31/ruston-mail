@@ -1217,6 +1217,67 @@ async fn password_protected_recipients_get_keys_that_open_with_the_password() {
     assert_eq!(key.as_ref(), attachment.material.key.as_slice());
 }
 
+#[tokio::test]
+async fn an_answer_is_password_protected_like_a_new_message() {
+    use crate::auth::test_support::MODULUS;
+
+    let server = MockServer::start().await;
+    let (me, _) = test_address("me@proton.me", "address-1");
+    let parent_id = format!("{}==", "p".repeat(60));
+    Mock::given(method("GET"))
+        .and(path(format!("/mail/v4/messages/{parent_id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000,
+            "Message": {
+                "ID": parent_id, "AddressID": "address-1", "Subject": "Report",
+                "Sender": {"Name": "Ana", "Address": "ana@example.com"}
+            }
+        })))
+        .mount(&server)
+        .await;
+    mount_draft(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/keys/all"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Code": 1000, "RecipientType": 2})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/core/v4/auth/modulus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "Code": 1000, "Modulus": MODULUS, "ModulusID": "modulus-1"
+        })))
+        .mount(&server)
+        .await;
+    mount_send(&server).await;
+
+    let client = test_support::client(&server, vec![me]);
+    let answer = SendOptions {
+        body: "Thanks".into(),
+        password: Some(MessagePassword::new("correct horse", "our film")),
+        ..SendOptions::default()
+    };
+    client.reply(&parent_id, false, &answer).await.unwrap();
+
+    let body = sent_body(&server).await;
+    let packages = body["Packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 1);
+    let entry = &packages[0]["Addresses"]["ana@example.com"];
+    assert_eq!(entry["Type"], package_type::EO);
+    assert_eq!(entry["PasswordHint"], "our film");
+}
+
+#[test]
+fn a_message_password_is_never_printed() {
+    let options = SendOptions {
+        password: Some(MessagePassword::new("correct horse", "our film")),
+        ..SendOptions::default()
+    };
+    let printed = format!("{options:?}");
+    assert!(!printed.contains("correct horse") && !printed.contains("our film"));
+}
+
 #[test]
 fn replies_go_to_reply_to_or_the_sender_and_reply_all_skips_own_addresses() {
     let meta = MessageMetadata {
