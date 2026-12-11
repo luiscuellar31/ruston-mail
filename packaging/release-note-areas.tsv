@@ -6,7 +6,7 @@ Writing and sending	compose send drafts mailto
 Attachments	attachments downloads
 Sign-in and accounts	auth login session accounts
 Notifications	notifications
-Desktop app	app ui settings shortcuts demo
+Desktop app	app ui settings shortcuts demo launch
 Command line	cli tui
 Mail engine, in both apps	core mail proton transport
 Installation and platforms	packaging windows macos linux
