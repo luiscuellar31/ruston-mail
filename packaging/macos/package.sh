@@ -206,11 +206,25 @@ fi
 
 rm -f "$DMG_PATH"
 
-hdiutil create -ov -fs HFS+ -volname "$APP_NAME" \
+# On a busy machine, as a CI runner can be, hdiutil sometimes finds the
+# folder it reads still in use and fails with "Resource busy"; the same call
+# passes a moment later. Any other failure stops the packaging at once.
+attempt=1
+until said="$(hdiutil create -ov -fs HFS+ -volname "$APP_NAME" \
     -srcfolder "$STAGING" \
     -format UDZO \
     -imagekey zlib-level=9 \
-    "$DMG_PATH" >/dev/null
+    "$DMG_PATH" 2>&1 >/dev/null)"; do
+    if [[ "$said" != *"Resource busy"* ]] || ((attempt == 3)); then
+        die "hdiutil could not create the DMG: $said"
+    fi
+    log "hdiutil found the resource busy; trying again in 5 seconds..."
+    attempt=$((attempt + 1))
+    sleep 5
+done
+if [[ -n "$said" ]]; then
+    printf '%s\n' "$said" >&2
+fi
 
 log "Verifying DMG integrity..."
 hdiutil verify "$DMG_PATH" >/dev/null
