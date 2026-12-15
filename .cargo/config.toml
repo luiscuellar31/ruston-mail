@@ -10,3 +10,7 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]
 [env]
 CFLAGS_x86_64_pc_windows_msvc = "/guard:cf"
 CFLAGS_aarch64_pc_windows_msvc = "/guard:cf"
+
+# Proton publishes its crates' newer releases only to its own registry.
+[registries]
+proton = { index = "sparse+https://rust-registry.proton.me/index/" }

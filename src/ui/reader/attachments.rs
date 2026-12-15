@@ -3,7 +3,7 @@
 //! each, with an icon for its kind, its name and its size. Choosing a chip
 //! saves its file in Downloads; the folder at its end is Save as….
 
-use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, WidgetInfo, WidgetType};
+use eframe::egui::{self, Color32, CornerRadius, Role, Sense, Stroke, WidgetInfo};
 
 use super::{AttachmentSaves, size_label};
 use crate::app::Message;
@@ -140,7 +140,7 @@ fn chip(
         egui::vec2(around_name + name.size().x, height),
         Sense::hover(),
     );
-    let id = ui.id().with(("attachment", &file.id));
+    let id = ui.scope_id().with(("attachment", &file.id));
     let save_rect = rect.with_max_x(rect.right() - folder_width);
     let folder_rect = rect.with_min_x(save_rect.right());
     let save = ui.interact(save_rect, id.with("save"), Sense::click());
@@ -231,17 +231,13 @@ fn chip(
 
     save.widget_info(|| {
         WidgetInfo::labeled(
-            WidgetType::Button,
+            Role::Button,
             enabled,
             format!("Save {}, {}", file.name, size_label(file.size)),
         )
     });
     save_as.widget_info(|| {
-        WidgetInfo::labeled(
-            WidgetType::Button,
-            enabled,
-            format!("Save {} as…", file.name),
-        )
+        WidgetInfo::labeled(Role::Button, enabled, format!("Save {} as…", file.name))
     });
     let save = save.on_hover_text(if cut_short {
         format!("{}\nSave in Downloads", file.name)

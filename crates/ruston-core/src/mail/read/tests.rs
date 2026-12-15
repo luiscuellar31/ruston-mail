@@ -513,6 +513,51 @@ async fn a_search_covers_the_whole_day_it_names() {
 }
 
 #[tokio::test]
+async fn conversations_asked_for_by_id_come_in_parts_without_any_unasked() {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let server = wiremock::MockServer::start().await;
+    let (client, _, _) = conversation_client(&server);
+    let ids: Vec<String> = (0..=api::MAX_IDS_PER_REQUEST)
+        .map(|at| format!("id-{at}"))
+        .collect();
+    let last = ids.last().unwrap().clone();
+    // The first part answers with one that was asked for and one that was
+    // not; the second, which holds the last ID alone, with that one.
+    for (asked, size, answered) in [
+        (
+            "id-0",
+            "50",
+            serde_json::json!([{"ID": "id-0"}, {"ID": "unasked"}]),
+        ),
+        (last.as_str(), "1", serde_json::json!([{"ID": last}])),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/mail/v4/conversations"))
+            .and(query_param("ID[]", asked))
+            .and(query_param("LabelID", "5"))
+            .and(query_param("PageSize", size))
+            .and(query_param("Unread", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "Code": 1000, "Total": 2, "Conversations": answered
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let unread = ListOptions {
+        unread: Some(true),
+        ..ListOptions::default()
+    };
+    let found = client.conversations_by_id(&ids, unread).await.unwrap();
+
+    let found: Vec<&str> = found.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(found, ["id-0", last.as_str()]);
+}
+
+#[tokio::test]
 async fn an_invalid_search_date_fails_before_any_request() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};

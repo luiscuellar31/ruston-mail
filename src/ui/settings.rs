@@ -26,10 +26,14 @@ pub(super) fn show(
     let section = app.settings_section();
     egui::Panel::bottom("settings-actions")
         .frame(
-            theme::panel_frame(theme::colors(root).panel).outer_margin(egui::Margin {
-                top: theme::PANEL_PADDING,
-                ..Default::default()
-            }),
+            // The pane keeps its own margin at the sides, so with none here
+            // the button ends where the cards above it do.
+            theme::panel_frame(theme::colors(root).panel)
+                .inner_margin(egui::Margin::symmetric(0, theme::PANEL_PADDING))
+                .outer_margin(egui::Margin {
+                    top: theme::PANEL_PADDING,
+                    ..Default::default()
+                }),
         )
         .show(root, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -46,11 +50,9 @@ pub(super) fn show(
             .id_salt(("settings-page", section))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.heading(
-                    egui::RichText::new("Settings")
-                        .size(theme::text_size(ui, theme::PAGE_TITLE_SIZE))
-                        .strong(),
-                );
+                let size = theme::text_size(ui, theme::PAGE_TITLE_SIZE);
+                ui.add_space(widgets::title_inset(ui, size));
+                ui.heading(egui::RichText::new("Settings").size(size).strong());
                 ui.add_space(18.0);
                 if sections_row {
                     sections(ui, section, messages);
@@ -276,6 +278,16 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings, proton_signatures: &[(Str
         );
         ui.add_space(10.0);
 
+        ui.add(widgets::Checkbox::new(
+            &mut settings.save_drafts_on_close,
+            "Always save drafts when closing",
+        ));
+        description(
+            ui,
+            "Closing a message you wrote without sending it saves it in Proton's Drafts, without asking. With this off, closing asks whether to save or discard it.",
+        );
+        ui.add_space(10.0);
+
         let label = ui.label("Signature");
         let mut sign_with = settings.accounts.sign_with();
         ui.horizontal_wrapped(|ui| {
@@ -437,7 +449,7 @@ fn general(
         let label = ui.label("Notice duration");
         egui::ComboBox::from_id_salt("notice-seconds")
             .selected_text(seconds_label(settings.notice_seconds))
-            .width(120.0)
+            .width(180.0)
             .show_ui(ui, |ui| {
                 for seconds in MIN_NOTICE_SECONDS..=MAX_NOTICE_SECONDS {
                     ui.selectable_value(
@@ -633,7 +645,7 @@ fn about(
             "Built with Rust, egui, and proton-crypto. Not affiliated with Proton.",
         );
         ui.add(
-            egui::AtomLayout::new((
+            egui::WidgetAtom::new((
                 egui::RichText::new("Made with").color(theme::colors(ui).muted),
                 egui::Image::new(egui::include_image!(
                     "../../assets/icons/bootstrap/heart.svg"
@@ -736,6 +748,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.compose_format != current.compose_format {
         messages.push(Message::SetComposeFormat(draft.compose_format));
+    }
+    if draft.save_drafts_on_close != current.save_drafts_on_close {
+        messages.push(Message::SetSaveDraftsOnClose(draft.save_drafts_on_close));
     }
     if draft.check_recipient_protection != current.check_recipient_protection {
         messages.push(Message::SetCheckRecipientProtection(

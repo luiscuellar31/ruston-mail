@@ -92,8 +92,17 @@ die() {
   exit 1
 }
 
-# Turns a commit description into a sentence: single spaces and a capital
-# first letter.
+# Writes any @name of the text it reads in backticks. GitHub reads a bare
+# @name as a mention: it notifies that account and lists it among the
+# release's contributors. An address such as user@example.com is left alone.
+without_mentions() {
+  # shortcut: an @name inside a longer code span gets backticks of its own;
+  # split the text at its backticks if a commit ever writes one.
+  sed -E 's/(^|[^[:alnum:]_`])(@[[:alnum:]][[:alnum:]/-]*)/\1`\2`/g'
+}
+
+# Turns a commit description into a sentence: single spaces, a capital first
+# letter, and no @name left to mention anyone.
 sentence() {
   local -a words
   read -r -a words <<<"$1"
@@ -101,7 +110,7 @@ sentence() {
   local text="${words[*]-}"
   local first
   first="$(printf '%s' "${text:0:1}" | tr '[:lower:]' '[:upper:]')"
-  printf '%s' "${first}${text:1}"
+  printf '%s' "${first}${text:1}" | without_mentions
 }
 
 # Prints "1 fix" or "3 fixes".
@@ -341,7 +350,7 @@ breaking_note_of() {
   if [[ "${note%% *}" =~ ^[a-z]+$ ]]; then
     note="$(sentence "$note")"
   fi
-  printf '%s' "$note"
+  printf '%s' "$note" | without_mentions
 }
 
 # Files one commit: a new feature, fix or performance change under its area,

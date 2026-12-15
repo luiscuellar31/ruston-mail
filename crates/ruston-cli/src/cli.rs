@@ -406,6 +406,12 @@ pub enum Command {
         #[command(subcommand)]
         cmd: LabelsCmd,
     },
+    /// Labels kept on this device alone, which Proton never hears of: list,
+    /// create, change or delete them, and give them to conversations.
+    LocalLabels {
+        #[command(subcommand)]
+        cmd: LocalLabelsCmd,
+    },
 }
 
 /// What `messages search` and `conversations search` look for.
@@ -1069,6 +1075,79 @@ pub enum LabelsCmd {
         /// The ID of the folder to move it into.
         #[arg(long, group = "change")]
         parent: Option<String>,
+    },
+}
+
+/// A color written `#RRGGBB`, as its red, green and blue.
+fn parse_color(value: &str) -> std::result::Result<[u8; 3], String> {
+    let digits = value.strip_prefix('#').unwrap_or_default();
+    if digits.len() != 6 || !digits.is_ascii() {
+        return Err("not a color written #RRGGBB".into());
+    }
+    let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16);
+    match (channel(0), channel(2), channel(4)) {
+        (Ok(red), Ok(green), Ok(blue)) => Ok([red, green, blue]),
+        _ => Err("not a color written #RRGGBB".into()),
+    }
+}
+
+/// The labels of this device are the desktop app's too: both read and
+/// change the same file, which is the signed-in account's own.
+#[derive(Debug, Subcommand)]
+pub enum LocalLabelsCmd {
+    /// List the labels kept on this device, and how many conversations
+    /// carry each.
+    List,
+    /// Make a new label on this device.
+    Create {
+        /// The name of the label.
+        #[arg(long)]
+        name: String,
+        /// Its color, as `#RRGGBB`.
+        #[arg(long, default_value = "#8080FF", value_parser = parse_color)]
+        color: [u8; 3],
+    },
+    /// Change the name or color of a label.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
+    Update {
+        /// The label, by its name or ID.
+        label: String,
+        /// A new name.
+        #[arg(long, group = "change")]
+        name: Option<String>,
+        /// A new color, as `#RRGGBB`.
+        #[arg(long, group = "change", value_parser = parse_color)]
+        color: Option<[u8; 3]>,
+    },
+    /// Delete labels, which come off every conversation that carries them.
+    Delete {
+        /// The labels, each by its name or ID.
+        #[arg(required = true)]
+        labels: Vec<String>,
+    },
+    /// Give a label to conversations.
+    Add {
+        /// The label, by its name or ID.
+        label: String,
+        /// The IDs of the conversations.
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// Take a label off conversations.
+    Rm {
+        /// The label, by its name or ID.
+        label: String,
+        /// The IDs of the conversations.
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// List the conversations that carry a label, wherever each one is.
+    Show {
+        /// The label, by its name or ID.
+        label: String,
+        /// Only conversations with unread mail.
+        #[arg(long)]
+        unread: bool,
     },
 }
 

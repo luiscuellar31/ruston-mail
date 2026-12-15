@@ -439,6 +439,127 @@ fn signing_out_asks_before_discarding_a_written_message() {
     assert!(matches!(desktop.app.auth_state(), AuthState::SignedOut));
 }
 
+/// A demo window with a message written in it.
+fn window_with_a_written_message(context: &egui::Context, settings: Settings) -> DesktopApp {
+    let mut desktop = DesktopApp::with_context(context, true, settings);
+    desktop.dispatch(Message::OpenCompose, context);
+    desktop.dispatch(
+        Message::ComposeChanged(crate::app::ComposeField::Body, "Keep this draft".into()),
+        context,
+    );
+    desktop
+}
+
+/// Runs the window's close checks, taking in the runtime's answers first,
+/// until `left` says the window went ahead; the main window's commands of
+/// the pass that did.
+fn passes_until(
+    desktop: &mut DesktopApp,
+    context: &egui::Context,
+    left: impl Fn(&DesktopApp) -> bool,
+) -> Vec<egui::ViewportCommand> {
+    for _ in 0..200 {
+        desktop.drain_runtime(context);
+        let mut output = context.run_logic(&egui::RawInput::default(), |context| {
+            desktop.check_window_close(context);
+        });
+        if left(desktop) {
+            return output
+                .viewport_commands
+                .remove(&egui::ViewportId::ROOT)
+                .unwrap_or_default();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the written message was never saved, or the window never went ahead");
+}
+
+#[test]
+fn closing_the_window_saves_a_written_message_first_when_settings_say_so() {
+    let context = egui::Context::default();
+    let mut settings = Settings::default();
+    settings.save_drafts_on_close = true;
+    let mut desktop = window_with_a_written_message(&context, settings);
+
+    // Nothing is asked: the window stays open only while Proton takes it.
+    assert!(native_close(&mut desktop, &context).contains(&egui::ViewportCommand::CancelClose));
+    assert_eq!(desktop.pending_discard, None);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Window));
+    assert!(!desktop.window_close_approved);
+
+    let commands = passes_until(&mut desktop, &context, |desktop| {
+        desktop.window_close_approved
+    });
+    assert!(commands.contains(&egui::ViewportCommand::Close));
+    assert!(desktop.app.compose().is_none());
+    assert_eq!(desktop.saving_to_leave, None);
+}
+
+#[test]
+fn saving_from_the_question_signs_out_once_the_draft_is_kept() {
+    let context = egui::Context::default();
+    let mut desktop = window_with_a_written_message(&context, Settings::default());
+
+    desktop.dispatch(Message::Logout, &context);
+    assert_eq!(desktop.pending_discard, Some(close::Leaving::Demo));
+    desktop.resolve_discard(Message::SaveDraft, &context);
+    assert_eq!(desktop.pending_discard, None);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Demo));
+    assert!(desktop.app.auth_state().is_authenticated());
+
+    passes_until(&mut desktop, &context, |desktop| {
+        matches!(desktop.app.auth_state(), AuthState::SignedOut)
+    });
+    assert!(desktop.app.compose().is_none());
+    assert_eq!(desktop.saving_to_leave, None);
+}
+
+#[test]
+fn a_message_that_could_not_be_saved_calls_off_leaving() {
+    let context = egui::Context::default();
+    let mut desktop = window_with_a_written_message(&context, Settings::default());
+    // The save is on its way, answered here by hand as Proton would.
+    let _ = desktop.app.update(Message::SaveDraft);
+    desktop.saving_to_leave = Some(close::Leaving::Demo);
+    let (epoch, compose) = (
+        desktop.app.session_epoch(),
+        desktop.app.compose().unwrap().id(),
+    );
+    let pass = |desktop: &mut DesktopApp| {
+        let _ = context.run_logic(&egui::RawInput::default(), |context| {
+            desktop.check_window_close(context);
+        });
+    };
+
+    pass(&mut desktop);
+    assert_eq!(desktop.saving_to_leave, Some(close::Leaving::Demo));
+
+    let failed = crate::mail::SendError::Mailbox(crate::mail::MailboxError::Connection);
+    let _ = desktop
+        .app
+        .update(Message::DraftWritten(epoch, compose, true, Err(failed)));
+    pass(&mut desktop);
+    assert_eq!(desktop.saving_to_leave, None);
+    assert!(desktop.app.auth_state().is_authenticated());
+    assert!(matches!(
+        desktop.app.compose().map(crate::app::Compose::sending),
+        Some(crate::app::Sending::SaveFailed(_))
+    ));
+
+    // Once called off, a save that goes through later leaves nothing.
+    desktop.dispatch(Message::SaveDraft, &context);
+    for _ in 0..200 {
+        desktop.drain_runtime(&context);
+        pass(&mut desktop);
+        if desktop.app.compose().is_none() {
+            assert!(desktop.app.auth_state().is_authenticated());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the message was never saved");
+}
+
 #[test]
 fn a_message_being_sent_keeps_the_session_open() {
     let context = egui::Context::default();
@@ -1261,7 +1382,7 @@ fn escape_closes_an_open_menu_and_nothing_behind_it() {
             .map(str::to_owned)
     };
 
-    egui::Popup::open_id(&context, egui::Id::new("labels-menu"));
+    egui::Popup::open_id(&context, egui::Id::unique("labels-menu"));
     context
         .run_ui(escape(), |ui| desktop.keyboard_shortcuts(ui.ctx()))
         .drop_without_applying_deltas();
@@ -1432,7 +1553,7 @@ fn opening_a_saved_session_shows_the_columns_it_opens_into_and_waits_alike() {
             output.drop_without_applying_deltas();
         }
         let width_of = |id: &str| {
-            egui::containers::panel::PanelState::load(&context, egui::Id::new(id))
+            egui::containers::panel::PanelState::load(&context, mailbox::panel_id(id))
                 .map(|state| state.outer_rect.width())
         };
         (
@@ -1654,7 +1775,7 @@ fn reset_layout_handles_window_resize_and_rejection() {
     let mut desktop = DesktopApp::with_context(&context, true, settings);
     desktop.remember_window_size(&context);
 
-    let panel_ids = ["mailbox-sidebar", "conversation-list"].map(egui::Id::new);
+    let panel_ids = ["mailbox-sidebar", "conversation-list"].map(mailbox::panel_id);
     context.data_mut(|data| {
         for id in panel_ids {
             data.insert_persisted(
@@ -1680,7 +1801,10 @@ fn reset_layout_handles_window_resize_and_rejection() {
     desktop.remember_window_size(&context);
     assert_eq!(desktop.app.settings().window, Window::default());
     assert_eq!(desktop.app.panels(), crate::settings::Panels::default());
-    assert!(desktop.layout_reset_at.is_some());
+    assert!(matches!(
+        desktop.window_wait,
+        Some(WindowWait::DefaultSize(_))
+    ));
     for id in panel_ids {
         assert!(egui::containers::panel::PanelState::load(&context, id).is_some());
     }
@@ -1690,7 +1814,7 @@ fn reset_layout_handles_window_resize_and_rejection() {
         .run_ui(input(egui::vec2(default.width, default.height)), |_| {})
         .drop_without_applying_deltas();
     desktop.remember_window_size(&context);
-    assert_eq!(desktop.layout_reset_at, None);
+    assert_eq!(desktop.window_wait, None);
     assert_eq!(desktop.app.settings().window, default);
     for id in panel_ids {
         assert!(egui::containers::panel::PanelState::load(&context, id).is_none());
@@ -1702,13 +1826,16 @@ fn reset_layout_handles_window_resize_and_rejection() {
         .drop_without_applying_deltas();
     desktop.remember_window_size(&context);
     desktop.dispatch(Message::ResetLayout, &context);
+    let Some(WindowWait::DefaultSize(started)) = desktop.window_wait else {
+        panic!("a reset waits for the window");
+    };
     let mut denied = input(egui::vec2(old.width, old.height));
-    denied.time = Some(desktop.layout_reset_at.unwrap() + LAYOUT_RESET_WAIT + 1.0);
+    denied.time = Some(started + LAYOUT_RESET_WAIT + 1.0);
     context
         .run_ui(denied, |_| {})
         .drop_without_applying_deltas();
     desktop.remember_window_size(&context);
-    assert_eq!(desktop.layout_reset_at, None);
+    assert_eq!(desktop.window_wait, None);
     assert_eq!(desktop.app.settings().window, old);
 }
 
@@ -1717,9 +1844,9 @@ fn a_layout_reset_in_full_screen_ends_when_its_wait_does() {
     let context = egui::Context::default();
     let mut desktop = DesktopApp::with_context(&context, true, Settings::default());
     desktop.dispatch(Message::ResetLayout, &context);
-    let started = desktop
-        .layout_reset_at
-        .expect("a reset waits for the window");
+    let Some(WindowWait::DefaultSize(started)) = desktop.window_wait else {
+        panic!("a reset waits for the window");
+    };
 
     // Full screen keeps the window from ever reaching the default size.
     let mut full_screen = egui::RawInput {
@@ -1740,7 +1867,104 @@ fn a_layout_reset_in_full_screen_ends_when_its_wait_does() {
         .drop_without_applying_deltas();
     desktop.remember_window_size(&context);
 
-    assert_eq!(desktop.layout_reset_at, None);
+    assert_eq!(desktop.window_wait, None);
+}
+
+// A Mac window is never remembered as maximized.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_window_left_maximized_keeps_its_panes_until_it_is_maximized_again() {
+    fn input(size: egui::Vec2, maximized: bool, time: f64) -> egui::RawInput {
+        let mut input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        viewport.inner_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        viewport.maximized = Some(maximized);
+        input
+    }
+    let pass = |context: &egui::Context, desktop: &mut DesktopApp, input| {
+        context.run_ui(input, |_| {}).drop_without_applying_deltas();
+        desktop.restore_shown_window(context);
+        desktop.remember_window_size(context);
+    };
+    // What a first frame at the size to come back to leaves behind: the
+    // panes' widths in egui, and their shares of that smaller window.
+    let draw_small = |context: &egui::Context, desktop: &mut DesktopApp| {
+        for id in ["mailbox-sidebar", "conversation-list"].map(mailbox::panel_id) {
+            let outer_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 600.0));
+            context.data_mut(|data| {
+                data.insert_persisted(id, egui::containers::panel::PanelState { outer_rect });
+            });
+        }
+        desktop.dispatch(
+            Message::PanelsResized(crate::settings::Panels {
+                sidebar: 0.22,
+                conversations: 0.4,
+            }),
+            context,
+        );
+    };
+    let sidebar = mailbox::panel_id("mailbox-sidebar");
+    let left = Window {
+        width: 900.0,
+        height: 600.0,
+        maximized: true,
+        position: None,
+    };
+    let panes = crate::settings::Panels {
+        sidebar: 0.15,
+        conversations: 0.3,
+    };
+    let small = egui::vec2(left.width, left.height);
+    let large = egui::vec2(1_920.0, 1_050.0);
+    let opened = || {
+        let context = egui::Context::default();
+        let mut settings = Settings::default();
+        settings.window = left;
+        settings.panels = panes;
+        let mut desktop = DesktopApp::with_context(&context, true, settings);
+        // As `DesktopApp::new` leaves a window that was maximized.
+        desktop.window_wait = Some(WindowWait::FirstShow);
+        (context, desktop)
+    };
+
+    let (context, mut desktop) = opened();
+    // Not drawn yet, the window is not asked again, and nothing of the
+    // smaller one is remembered.
+    pass(&context, &mut desktop, input(small, false, 0.0));
+    assert_eq!(desktop.window_wait, Some(WindowWait::FirstShow));
+    draw_small(&context, &mut desktop);
+    desktop.first_frame_drawn = true;
+    pass(&context, &mut desktop, input(small, false, 0.1));
+    assert_eq!(desktop.window_wait, Some(WindowWait::Maximized(0.1)));
+    // Under X11 it says it is maximized before it has grown.
+    pass(&context, &mut desktop, input(small, true, 0.2));
+    assert_eq!(desktop.window_wait, Some(WindowWait::Maximized(0.1)));
+    assert_eq!(desktop.app.settings().window, left);
+    assert_eq!(desktop.app.panels(), panes);
+    assert!(egui::containers::panel::PanelState::load(&context, sidebar).is_some());
+
+    // Maximized, the panes take their shares of the larger window.
+    pass(&context, &mut desktop, input(large, true, 0.3));
+    assert_eq!(desktop.window_wait, None);
+    assert_eq!(desktop.app.settings().window, left);
+    assert_eq!(desktop.app.panels(), panes);
+    assert!(egui::containers::panel::PanelState::load(&context, sidebar).is_none());
+
+    // A system that does not maximize it leaves the window as it is, which
+    // is then the one to remember.
+    let (context, mut desktop) = opened();
+    desktop.first_frame_drawn = true;
+    pass(&context, &mut desktop, input(small, false, 0.1));
+    pass(
+        &context,
+        &mut desktop,
+        input(small, false, LAYOUT_RESET_WAIT + 1.0),
+    );
+    assert_eq!(desktop.window_wait, None);
+    assert!(!desktop.app.settings().window.maximized);
 }
 
 #[test]

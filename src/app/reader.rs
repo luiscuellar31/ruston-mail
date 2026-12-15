@@ -197,6 +197,7 @@ mod tests {
 
     fn message(id: &str, time: i64) -> MailMessage {
         MailMessage {
+            is_draft: false,
             address_id: String::new(),
             id: id.to_owned(),
             verdict: crate::mail::Verdict::Unverified,
@@ -231,6 +232,7 @@ mod tests {
 
     fn saying(id: &str, body: MessageBody) -> MailMessage {
         MailMessage {
+            is_draft: false,
             body,
             ..message(id, 10)
         }

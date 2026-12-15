@@ -133,11 +133,17 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   separate storage identifiers.
 - [`ui/window_place.rs`](../src/ui/window_place.rs) reads the main window's
   place from winit and puts it back before the window first shows, only when
-  its top edge lands on a connected screen, then maximizes it if it was. Places
-  are points on macOS and pixels elsewhere; Wayland gives none. `ui/mod.rs`
-  remembers the normal size and place, but nothing while the window is full
-  screen or minimized, and on Windows and Linux keeps the normal size while it
-  is maximized. On macOS, zoom is remembered as the larger frame it is.
+  its top edge lands on a connected screen, then maximizes it if it was. Under
+  X11 it does both again once the window has shown: a window manager puts a
+  window where it likes as it first shows, and ignores a request to maximize
+  one not shown yet. Places are points on macOS and pixels elsewhere; Wayland
+  gives none. `ui/mod.rs` remembers the normal size and place, but nothing
+  while the window is full screen or minimized, and on Windows and Linux keeps
+  the normal size while it is maximized. A window left maximized draws its
+  first frame at the normal size: until it is maximized again, or two seconds
+  have passed, nothing of that smaller window is remembered, and the panes
+  then take their shares of the larger one. On macOS, zoom is remembered as
+  the larger frame it is.
 - [`ui/readme_screenshots.rs`](../src/ui/readme_screenshots.rs), built only
   with the `readme-screenshots` feature that no release turns on, takes the
   README's screenshots for
@@ -181,8 +187,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   including minimized windows. An in-flight send or native file dialog blocks
   closing. Unapplied preferences use the existing Settings exit decisions
   before proceeding to the draft check. [`ui/close.rs`](../src/ui/close.rs)
-  requests explicit discard of a written message in either composer placement,
-  and of one parked for its account's next sign-in;
+  asks what becomes of a written message in either composer placement, saved
+  in Drafts first or discarded, and requests explicit discard
+  of one parked for its account's next sign-in;
   repeated close requests never approve it. Discard/cancel reuse App messages,
   and closing rechecks current send/draft state. Signing out or leaving the
   demo asks through the same confirmation, then signs out once the message is
@@ -230,7 +237,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   defines the work requested by the state machine. Its dispatch only names
   the method each message goes to, beside the one that asked for it, in the
   module of its part of the state: the list, its pages, a search, the
-  folders and the counts in [`listing.rs`](../src/app/listing.rs), saving an
+  folders and the counts in [`listing.rs`](../src/app/listing.rs), a folder
+  or a label being made, changed or deleted in
+  [`folders.rs`](../src/app/folders.rs), saving an
   attachment in [`attachments.rs`](../src/app/attachments.rs), a link waiting
   to open in [`links.rs`](../src/app/links.rs), and inspections and new mail
   in their own.
@@ -597,10 +606,13 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   alternatives).
   Installed language fonts are appended to both families; the monospace
   primary and all existing sizes remain unchanged. Missing/invalid fonts are
-  skipped. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;
+  skipped. A character none of them has, emoji included, egui finds among
+  the system's fonts through eframe's `system_fonts`, and draws color glyphs
+  in color. egui's bundled fonts carry no emoji or symbols, so the star and
+  the paperclip the interface draws are an icon and a painted wire, not text. Reads are capped at 32 MiB per file and 48 MiB total for fallbacks;
   at most 32 collection faces are examined for a normal, regular-weight face.
-  Accepted bytes are cached for the process lifetime as borrowed font data,
-  avoiding egui 0.36's copies of owned data per context/scale. Linux Fontconfig
+  Accepted bytes are cached for the process lifetime, and egui shares them
+  with each context and scale instead of copying them. Linux Fontconfig
   discovery has a one-second timeout and bounded output. Installed fonts load
   on a background thread, once per process, so reading them (about 23 MB on
   macOS) never delays the first window: the bundled fonts apply at once, and
@@ -647,7 +659,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   down. One column ignores
   the fold. The button that folds it is placed by hand in a child `Ui`, which
   takes no room the panel would grow to fit, beside a title row as tall as the
-  button, whose top a shorter row would leave for the scroll area to cut off. The View menu's Control-Command-S
+  button, whose top a shorter row would leave for the scroll area to cut off;
+  it ends where the places under it do (`row_end_button`), as the buttons
+  that make a folder and a label do beside their headings. The View menu's Control-Command-S
   folds it on macOS, and `F9` elsewhere, read by `key_presses` as a mailbox
   shortcut that Settings, shown beside the sidebar, lets through.
   The Proton adapter
@@ -658,7 +672,59 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   form stay the place alone, and the sidebar indents and colors by them. Each
   `ConversationSummary` carries the label IDs Proton lists it with, and a row
   marks those of the account's labels with a dot in their colors; a label
-  Proton confirms is added to or taken from the rows at once. That block asks for
+  Proton confirms is added to or taken from the rows at once.
+  A folder or a label is made from the button on its heading, which shows
+  without any place under it for that; a folder also from **New folder…** at
+  the end of a Move to menu, for the rows that menu acts on (`NewFolderFor`),
+  and from **New folder inside…** in a folder's menu, down to the third level
+  Proton takes (`FOLDER_LEVELS`). That menu (`place_menu`), which a right
+  click on a place of the account's own opens in the sidebar and the button
+  beside its name opens over its list, also renames a folder, renames or
+  recolors a label, and deletes either.
+  [`app/folders.rs`](../src/app/folders.rs) keeps the one being made, changed
+  or deleted (`PlaceDialog`, with its `PlaceTask`), the window shows it as a
+  dialog, and shortcuts wait while it is open. A label's color is one of
+  `LABEL_COLORS`, the only ones Proton takes. `MailBackend::create_place`,
+  `edit_place` and `delete_place` ask Proton; when it answers, the sidebar
+  shows the change at once (a new folder after those of its kind, or after
+  what its parent holds; a deleted one gone with the folders inside it, as
+  Proton deletes them), the open folder takes its new name or gives way to
+  the Inbox (`reconcile_open_folder`), the list of folders is asked for again,
+  and the rows a folder was made for move into it as any move does. A refusal
+  Proton words itself, such as a name already taken or one folder more than
+  the plan allows, is shown as Proton sends it (`FolderError::Refused`) and
+  keeps the dialog; an answer that never came also asks for the list again,
+  since the change may have been made.
+  A third heading, **On this device**, lists the labels kept for the account
+  on this device alone, which Proton never hears of. Core keeps them
+  ([`local_labels.rs`](../crates/ruston-core/src/local_labels.rs): names,
+  colors and the conversations that carry each) in a file named after the
+  account's ID, not its profile, in a `local-labels` folder beside the saved
+  sessions, so signing out leaves them and only that account's session reads
+  them again. Each is a place of kind `CustomKind::Local`, listed after
+  Proton's and put back there whenever Proton's are loaded again
+  (`show_local_labels` in
+  [`app/local_labels.rs`](../src/app/local_labels.rs)), so the sidebar, the
+  dialog and the Labels menus treat it as they do a label, while the app, not
+  the backend, answers for it: `confirm_place` makes, changes and deletes it,
+  a `SetLabel` with one marks the row's conversation (`set_local_label`; a
+  message's own row stands for its conversation), and the rows and the reader
+  read what a conversation carries from the labels in memory as they draw
+  (`with_local_labels`), leaving the mailbox's rows as Proton sent them.
+  Opening one asks Proton for the conversations it holds by their IDs in All
+  mail (`MailBackend::list_by_id`, core's `conversations_by_id`, 50 a
+  request), sorted and paged in memory; its rows are not split into messages
+  and it has no unread count. The adapter reads such a place as All mail
+  (`label_id`) and refuses to make one, so its ID is never sent. The file is
+  read when the mailbox opens. Each change (`local_labels::Change`) is made
+  in memory at once and queued for the file, which takes the queue off the UI
+  thread under the file's lock, on top of what it holds then
+  (`LocalLabelsFile::update`): the CLI's `local-labels` commands
+  ([`commands/local_labels.rs`](../crates/ruston-cli/src/commands/local_labels.rs))
+  change the same file the same way, so neither undoes the other, and the app
+  shows what the CLI changed when the account next opens. A new label's ID
+  is random (`new_id`), so both can make one at once. The demo keeps its
+  folders and labels as they are changed, with its mail, for the session. That block asks for
   one more frame only while its measured height is new, so a window too short
   for it does not redraw on every frame;
   [`ui/compose.rs`](../src/ui/compose.rs) scrolls the editor in both placements.
@@ -666,7 +732,7 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   the draft is in, so the form under the question does not move. Why a send
   failed shows right under Send's row; what still stops a send shows under
   the fields it is about.
-  eframe 0.36 connects AccessKit only to the main window, so screen readers
+  eframe 0.38 connects AccessKit only to the main window, so screen readers
   find nothing in the composer's own window; Settings says so beside the
   placement, whose default is the reading pane.
 - With a mailbox open, [`ui/mailbox.rs`](../src/ui/mailbox.rs) replaces the
@@ -875,10 +941,9 @@ reader's selectable text goes through `selectable_label`, which draws it as
 egui's `Label` does but, out of sight while text is selected, still hands it
 to egui's `LabelSelectionState` clipped to nothing: it keeps the end of the
 selection it holds and its part of a copy, paints nothing, and never takes
-the dragged end. While that text is dragged, `text_selection_scroll` scrolls
-the reader by the wheel, which egui's scroll areas refuse during any drag,
-and toward a pointer held at or past its top or bottom edge, moving the
-offset as egui's own wheel does, so the next frame shows it.
+the dragged end. While that text is dragged, the wheel scrolls the reader as
+egui's scroll areas do during a drag, and `text_selection_scroll` scrolls it
+toward a pointer held at or past its top or bottom edge.
 
 The adapter maps the entire core `FullMessage` into `MailMessage`, preserving
 the body's `Verdict` through both conversation and individual message reads.
@@ -924,11 +989,11 @@ previous reference and release their slot; session expiry closes the mailbox.
 and 180-second background polls with one pending page request and backoff up to
 300 seconds. It is timed by the window's own clock (`DesktopApp::clock`), not
 egui's, which stands still while the window is minimized or covered and no
-pass is drawn; egui requests the timed wake-ups that run `logic` then. Not
-under Wayland: winit cannot tell that a window is minimized or hidden there,
-and its redraw waits for a frame the compositor does not ask for, so eframe
-0.36 runs nothing until the window shows again (seen with a probe build on
-headless Weston; eframe 0.37 runs `logic` after 250 ms without a frame). A
+pass is drawn; egui requests the timed wake-ups that run `logic` then. Under
+Wayland winit cannot tell that a window is minimized or hidden, and its redraw
+waits for a frame the compositor does not ask for; eframe runs `logic` alone
+once that frame is 250 ms late, so the polls go on there too (seen with a
+probe build on headless Weston). A
 minimized window counts as away (`has_keyboard`): egui keeps the focus its last
 pass saw, so it would still poll as in front. Busy mailbox
 or send operations defer polling. Returning after 30 seconds can refresh early
@@ -1083,7 +1148,18 @@ uploaded.
 Each password-protected (encrypted-outside) recipient gets its own SRP verifier,
 token, and body and attachment keys wrapped with the message password. Each of
 those takes a costly key derivation, so a recipient's entry is built on the
-blocking pool, one recipient at a time.
+blocking pool, one recipient at a time. The password and its hint travel as
+`SendOptions::password` (`MessagePassword`, wiped when dropped and never
+printed), so a new message, a reply, a forward and a saved draft being sent
+all take one; `Client::send_eo` only fills it in. The composer keeps what is
+typed in `Compose::password`, hidden from `Debug`, hands it to the app as
+`Message::ComposePassword` in a zeroizing string, and gives its field no undo
+history. With one set, `Compose::protection_notice` reports the recipients
+without a key as opening the message with it (`ProtectionNotice::Password`)
+instead of warning about them. `Compose::expires_in`, one of `EXPIRATIONS`,
+reaches core as `SendOptions::expires_in`; `Compose::expiration_notice` names
+the checked recipients it will not hold for: those sent PGP mail, and those
+without a key when no password covers them.
 
 How each copy goes out is decided once, from the recipient's keys, by the same
 `RecipientKey::pick` that `recipient_protection` reports: end-to-end to a key
@@ -1101,6 +1177,67 @@ unconfirmed because it may happen at any stage of the send pipeline. That
 deadline adds core's 180-second transfer deadline for every new attachment, so
 a stalled upload ends with core's definite error, which removes the draft,
 instead of an unknown outcome.
+
+The desktop keeps drafts in Proton and nowhere else. `Message::SaveDraft`
+(the composer's button, the close question and the window's) sets
+`Sending::Saving` where a send sets `Sending::InFlight`, and both go through
+`App::advance`, which asks Proton for one thing at a time (`Compose::working`)
+and is called again by each answer. A message Proton holds no draft of is sent
+whole, as before. Saved, it first becomes a draft with no files:
+`ProtonMailService::save_draft` calls core's `save_draft`, or
+`save_reply_draft` and `save_forward_draft` for an answer, without the
+password and the expiration, which core refuses on a draft, and gives the
+draft's ID (`Message::DraftWritten`), kept as `Compose::draft` (`SavedDraft`,
+`made_here`). For a forward, the files Proton copied to it are then read back
+with `open_draft` (`Message::DraftFilesRead`), and the composer lists them as
+the draft's own. From there a message with a draft follows the same steps
+whether it was made here or opened from Drafts: the files marked to leave it
+go, one call to core's `remove_draft_attachments` each
+(`Message::DraftFilesRemoved`); its new files join it, one call to
+`attach_to_draft` each (`Message::DraftFilesAttached` carries the ID Proton
+gave each), and `Compose::files_joined` moves them to the draft's own, so a
+retry removes none twice and uploads none twice; then `update_draft` writes
+what it says, or `send_draft` sends it. A draft made here from an answer is
+written again through core's `reply_content` or `forward_content`, which
+quote the original as the first save did. `Compose::edits` counts changes and
+`Compose::saved_edits` is the count Proton's draft was last written at, which
+is how `Compose::is_untouched` tells whether closing would lose anything.
+`App::saved_as_written` closes a message saved to be closed with
+`Notice::DraftSaved`, which says when a password or an expiration was
+dropped. A failure stays in the composer as `Sending::SaveFailed`, worded by
+`SendError::save_message`, and a timeout is unconfirmed, as for a send.
+
+With `Settings::save_drafts_on_close`, off by default, `App::close_compose`
+saves a written message instead of asking, unless a piece of an address would
+be dropped; the shell's `ask_or_save` does the same for the window, a sign-out
+or a change of account. Either way, and after **Save draft and close** in the
+window's question, `leave_once_saved` goes ahead once the composer has
+closed, or calls the leaving off when the save failed. Nothing is saved while
+a message is written.
+
+`App::discard_compose` deletes the draft a message was saved as from here
+(`delete_draft`), and for a draft opened from Drafts takes off the files that
+joined it since it was last written whole (`SavedDraft::added`); files only
+marked to leave it stay. `Message::DraftDiscarded` answers, `App::unsent_changes`
+counts it meanwhile so that leaving waits for it, and
+`Notice::DraftLeftBehind` says when Proton kept what should have gone. A
+message has a draft made here while it is still open only after a save that
+made the draft and then failed at a later step.
+
+`Message::EditDraft`, from the reader's **Edit draft** on a message whose
+`MailMessage::is_draft` is set (the Drafts labels), asks
+`MailBackend::open_draft` for core's `draft_content` and opens it as
+`Compose::draft`: its ID, its files with their attachment IDs, and its HTML.
+Such a draft is written as a plain message whatever it answered, since its
+quote is already in its text; unlike a new message's, a failed send leaves it
+in Drafts. A draft whose body is HTML shows as text: `Outgoing::saved_html`
+sends the HTML back untouched while the text is as it opened, and
+`Compose::has_formatting` makes the composer say that changing it sends what
+is shown. Once a draft from Drafts is saved or sent, `App::mail_changed` also
+closes the reader, which showed it as it was. The demo keeps drafts with its
+messages (`DemoMailbox`), rewriting a continued one in place, deleting a
+discarded one, and making up the IDs of the files a draft takes, which it
+does not keep.
 
 ## CLI and core boundaries
 
@@ -1226,7 +1363,11 @@ instead of an unknown outcome.
   naming what it deletes, which takes every key until one answers it: `y`
   alone says yes.
   [`tui/compose.rs`](../crates/ruston-cli/src/tui/compose.rs) holds a message
-  being written, in memory only, and
+  being written, in memory until it is sent or saved in Proton's Drafts,
+  and, for a draft opened from Proton (`Compose::reopened`), its ID, the
+  files it holds there, each with its attachment ID, whether it joined the
+  draft in this sitting and whether it is marked to leave it, and its body
+  as Proton holds it; and
   [`tui/editor.rs`](../crates/ruston-cli/src/tui/editor.rs) the text of each
   of its fields: lines, a cursor kept between grapheme clusters with
   `unicode-segmentation`, and the rows the lines wrap to in the columns
@@ -1257,7 +1398,43 @@ instead of an unknown outcome.
   read on the blocking pool, and Tab reads the path's folder there too, so a
   share that stopped answering never holds up the interface; both are
   reads, numbered and aborted by a newer one. A forward lists the
-  original's files too, and those left out go to core as `leave_out`. On
+  original's files too, and those left out go to core as `leave_out`.
+  Closing a written message asks `Question::Close`: `s` saves it, `d`
+  discards it and any other key goes back to it. `Compose::written` reads
+  the message without asking for a recipient, which `ready` adds for
+  sending. `Mailbox::save` calls core's `save_draft`, `save_reply_draft` or
+  `save_forward_draft` by the message's kind, or `update_draft` when
+  `Outgoing::draft` names a draft, which `Mailbox::send` then sends with
+  `send_draft`; all are writes, never aborted. A reopened draft is a plain
+  message whatever it answered: while its text stays as it opened,
+  `written` gives back the body Proton holds, HTML included, and once
+  changed, the text typed, which the view warns about under the fields.
+  Delete on a file a reopened draft holds marks it to leave the draft and
+  asks nothing of Proton. `App::hand_over` first asks
+  `Effect::RemoveFromDraft` for each file marked, one at a time, which
+  `Mailbox::remove_from_draft` answers with core's
+  `remove_draft_attachments`, and `Compose::file_removed` drops each as it
+  goes; then it asks `Effect::AttachToDraft` for each new file, one at a
+  time, and `Compose::file_saved` moves each to the draft's own under the ID
+  Proton gave it, so a retry removes none twice and uploads none twice; the
+  save or the send follows with no files. Discarding the changes
+  (`App::discard`) leaves the marked files on the draft and asks
+  `Effect::DiscardAdded` to take off it the files it took in this sitting,
+  before a save or a send that failed; the status bar says the draft is as
+  it was only once that write succeeds, names the failure otherwise, and
+  says so when a file had already been removed for good. All three are
+  writes, never aborted. `ReadingMessage::draft` carries a draft
+  message's ID: `E` and `:edit` (`Message::EditDraft`) ask `Effect::Draft`,
+  a numbered read with its own abort slot that `Mailbox::draft` answers
+  with core's `draft_content`, dropped when another was asked for since or
+  a message is being written; Enter in Drafts loads the conversation and
+  then asks for its newest draft. After a save or a send the folders and
+  the list load again, and so does the open conversation when the message
+  was a reopened draft or a saved answer. The demo's `DemoSession::keep`
+  puts a message in Sent or in Drafts and rewrites a continued draft. Its
+  `attach_to_draft` returns the attachment ID it gives a file, and its
+  `remove_from_draft` takes files off a draft by ID, refusing a message
+  that is no draft or a file the draft does not hold, as core does. On
   Unix the interface asks the terminal to mark pastes, and stops asking
   whenever it gives the terminal back, on Ctrl+Z and on a panic too:
   crossterm's reader there stops after the first kilobyte of keys that come
@@ -1401,7 +1578,22 @@ instead of an unknown outcome.
   password. A new draft whose attachments fail to upload is deleted again.
   `update_draft` refuses any other message and keeps the draft's address
   unless another is named; a draft with attachments, which are keyed to that
-  address, cannot change it.
+  address, cannot change it. `save_reply_draft` and `save_forward_draft`
+  write an answer as `reply` and `forward` would and send nothing, the reply
+  addressed to the recipients given alone, so those its writer removed do
+  not come back;
+  `attach_to_draft` adds files, leaves the content alone and gives the ID
+  Proton gave each; `remove_draft_attachments` takes files off a draft by
+  those IDs, for good, refusing one the draft does not hold before anything
+  is removed; `draft_content`
+  gives a draft's raw fields, its body as text beside its HTML, for an editor
+  to go on with; `reply_content` and `forward_content` give what a reply or
+  a forward says, the original quoted under it, for the draft of one to be
+  written again; and `send_draft` rewrites a draft and sends it, looking up
+  its recipients before it changes anything and never deleting it. Writing a
+  draft again keeps the display names it has for the addresses it still
+  goes to. Those that take a draft refuse a message that is
+  not one.
 - CLI [demo mode](../crates/ruston-cli/src/demo.rs) is dispatched before live
   commands, an area to a function in
   [`demo/commands.rs`](../crates/ruston-cli/src/demo/commands.rs) as
@@ -1675,6 +1867,7 @@ instead of an unknown outcome.
 | Offline demo data | [`src/mail/demo.rs`](../src/mail/demo.rs), [`crates/ruston-cli/src/demo.rs`](../crates/ruston-cli/src/demo.rs) | Each frontend's entry point |
 | Desktop identity and icons | [`src/ui/identity.rs`](../src/ui/identity.rs), [`build.rs`](../build.rs) | [`packaging/linux/`](../packaging/linux/), [`assets/icons/hicolor/`](../assets/icons/hicolor/), [`assets/windows/`](../assets/windows/), [`packaging/macos/`](../packaging/macos/) |
 | macOS menus, window chrome, and safe root closing | [`src/ui/macos.rs`](../src/ui/macos.rs), [`src/ui/close.rs`](../src/ui/close.rs) | [`src/ui/mod.rs`](../src/ui/mod.rs), [`src/ui/theme.rs`](../src/ui/theme.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/app/compose.rs`](../src/app/compose.rs) |
+| Labels kept on this device | Core [`local_labels.rs`](../crates/ruston-core/src/local_labels.rs), [`src/app/local_labels.rs`](../src/app/local_labels.rs), [`commands/local_labels.rs`](../crates/ruston-cli/src/commands/local_labels.rs) | [`src/app/folders.rs`](../src/app/folders.rs), [`src/app/listing.rs`](../src/app/listing.rs), [`src/ui/mailbox.rs`](../src/ui/mailbox.rs), [`src/ui/reader.rs`](../src/ui/reader.rs), core [`mail/read.rs`](../crates/ruston-core/src/mail/read.rs) |
 | Deleting Trash and Spam on its own | [`src/auto_delete.rs`](../src/auto_delete.rs), [`src/app/auto_delete.rs`](../src/app/auto_delete.rs) | [`src/accounts.rs`](../src/accounts.rs), [`src/ui/settings.rs`](../src/ui/settings.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), [privacy guide](PRIVACY.md) |
 | Desktop new-mail detection and notifications | [`src/app/notifications.rs`](../src/app/notifications.rs), [`src/ui/notifications.rs`](../src/ui/notifications.rs) | [`src/ui/auto_refresh.rs`](../src/ui/auto_refresh.rs), [`src/mail/proton.rs`](../src/mail/proton.rs), native [`src/ui/notifications/`](../src/ui/notifications/) |
 | Build, packaging, and CI | [Workspace manifest](../Cargo.toml), [`packaging/`](../packaging/) | [CI workflows](../.github/workflows/), [development guide](DEVELOPMENT.md) |
@@ -1695,7 +1888,8 @@ address signing in under a profile is another account, which starts in its own
 Inbox, deleting nothing on its own and with no signature. An account that deletes on its own keeps
 its last check in `auto-delete-<profile>.json` beside the settings, which
 turning that off, signing out, or another account opening under the profile
-forgets. One account is open at a time
+forgets. The labels an account keeps on this device are not there: core
+keeps them by account, and they outlast its session. One account is open at a time
 ([`src/app/accounts.rs`](../src/app/accounts.rs)). Switching closes the open
 mailbox as signing out does, dropping every piece of that session's state,
 but revokes nothing: the session stays saved, and the other account's opens
@@ -1921,7 +2115,9 @@ Run and check commands are in [Development](DEVELOPMENT.md).
 
 The shared [CI workflow](../.github/workflows/ci.yml) checks Linux, macOS and
 Windows on x86_64 and arm64, Windows with the native MSVC toolchain. All
-platforms run the same formatting, Clippy, documentation, and test gates.
+platforms run the same Clippy and test gates; formatting and documentation,
+which read the same sources on both architectures, are checked on one of each
+system. Only runs on `main` save the build cache, which pull requests read.
 Linux validates the desktop entry and the AppStream metadata in
 [`packaging/linux/`](../packaging/linux/), which describe the application to
 software centers and AppImage catalogs. Windows additionally builds both

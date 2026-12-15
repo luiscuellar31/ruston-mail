@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -14,12 +15,14 @@ use ruston_core::{
     SendOptions, UnreadableMessage, Verdict,
 };
 
-use super::outgoing::{Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError};
+use super::outgoing::{
+    OpenDraft, Outgoing, OutgoingKind, Protection, ProtectionCheck, SavedFile, SendError,
+};
 use super::threading::{self, MessageFacts, OwnAddresses};
 use super::{
-    AuthError, ConversationDetail, ConversationPage, ConversationSummary, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder, MailMessage, MailboxCounts,
-    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    AuthError, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
+    FolderError, IncomingMail, ListFilter, ListOrder, MailAddress, MailAttachment, MailFolder,
+    MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 use super::{INSPECTION_CONCURRENCY, MailAction};
 
@@ -41,6 +44,9 @@ const CHECK_PAGES: u32 = 100;
 /// Longest wait for any Proton request a view is waiting on. Without it a
 /// stuck call leaves the view loading forever, with no way back.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The color Proton keeps for a folder made here, which it asks for and
+/// shows only to those who turn folder colors on: the first of its palette.
+const NEW_FOLDER_COLOR: &str = "#8080FF";
 /// How many recipients' keys a draft's protection check asks for at once.
 const PROTECTION_CONCURRENCY: usize = 4;
 /// Saving an attachment may fetch its message, then the sender's keys and
@@ -212,6 +218,41 @@ impl ProtonMailService {
         })
     }
 
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`: what a label of this device lists. Proton is asked for all
+    /// of them, wherever they are, and they are put in order here; each
+    /// stays one row, as a search's results do.
+    // shortcut: every page asks Proton for the whole label, 50 IDs to a
+    // request; keep each conversation's time beside its ID once labels of
+    // thousands are common.
+    pub async fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+    ) -> Result<ConversationPage, MailboxError> {
+        let options = list_options(filter, order);
+        let found = timed(self.client.conversations_by_id(ids, options)).await?;
+        let mut rows: Vec<ConversationSummary> = found
+            .into_iter()
+            .map(|conversation| summarize(conversation, &Folder::INBOX))
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(order.rank(row.time.unwrap_or_default())));
+        let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+        let conversations = rows
+            .into_iter()
+            .skip((page as usize).saturating_mul(page_size as usize))
+            .take(page_size as usize)
+            .collect();
+        Ok(ConversationPage {
+            conversations,
+            total,
+            inspect_candidates: Vec::new(),
+        })
+    }
+
     /// Checks whether an ambiguous multi-message conversation is only repeated
     /// inbound mail. Returns `Some(split_rows)` if proven independent inbound messages,
     /// or `None` if grouping should be kept or inspection failed/timed out.
@@ -240,6 +281,78 @@ impl ProtonMailService {
         Ok(own_places(folders, labels))
     }
 
+    /// Makes a folder or a label named `name`: a label in `color`, a folder
+    /// inside `inside` or at the top of the account's own.
+    pub async fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        // A label of this device is the app's to keep, never Proton's.
+        if kind == CustomKind::Local {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        }
+        let color = color.map_or_else(|| NEW_FOLDER_COLOR.to_owned(), hex);
+        let folder = kind == CustomKind::Folder;
+        let inside = inside.and_then(Folder::custom_id);
+        let made = timed_with(
+            self.client.create_label(name, &color, folder, inside),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(Folder::Custom {
+            id: made.id,
+            name: made.name,
+            kind,
+        })
+    }
+
+    /// Names `place` `name`, in `color` when one is given. It stays inside
+    /// the folder it is in.
+    pub async fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        let Folder::Custom { id, kind, .. } = place else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        let color = color.map(hex);
+        timed_with(
+            self.client
+                .update_label(id, Some(name), color.as_deref(), None),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind: *kind,
+        })
+    }
+
+    /// Deletes `place`. Proton deletes the folders inside a folder with it.
+    pub async fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        let Some(id) = place.custom_id() else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        timed_with(
+            self.client.delete_labels(&[id.to_owned()]),
+            REQUEST_TIMEOUT,
+            FolderError::Mailbox(MailboxError::Connection),
+            folder_error,
+        )
+        .await?;
+        Ok(place.clone())
+    }
+
     /// Sends a message. Proton answers with the sent message's ID, which
     /// nothing here uses yet.
     pub async fn send(&self, outgoing: &Outgoing) -> Result<(), SendError> {
@@ -249,6 +362,12 @@ impl ProtonMailService {
         // for the draft, and Proton threads them; a reply goes to the
         // recipients typed, which opened with whom core would answer.
         let call = async {
+            // A draft in Proton already says what it answers, and goes
+            // itself: no other is made.
+            if let Some(draft) = &outgoing.draft {
+                let options = self.draft_options(outgoing).await?;
+                return self.client.send_draft(draft, &options).await;
+            }
             match &outgoing.kind {
                 OutgoingKind::New => self.client.send(&options).await,
                 OutgoingKind::Reply {
@@ -266,14 +385,156 @@ impl ProtonMailService {
             call,
             send_deadline(outgoing.attachments.len()),
             SendError::Unconfirmed,
-            |error| match error {
-                Error::SendUnconfirmed { .. } => SendError::Unconfirmed,
-                other => SendError::from_attachment(&other)
-                    .unwrap_or_else(|| SendError::Mailbox(map_mailbox_error(other))),
-            },
+            send_error,
         )
         .await
         .map(|_| ())
+    }
+
+    /// What core writes over the draft `outgoing` continues: what it says,
+    /// and for an answer first saved from here, the original quoted under
+    /// it again, as when it was saved.
+    async fn draft_options(&self, outgoing: &Outgoing) -> ruston_core::Result<SendOptions> {
+        let options = send_options(outgoing);
+        match &outgoing.kind {
+            OutgoingKind::New => Ok(options),
+            OutgoingKind::Reply {
+                message_id,
+                everyone,
+                ..
+            } => {
+                self.client
+                    .reply_content(message_id, *everyone, &options)
+                    .await
+            }
+            OutgoingKind::Forward { message_id, .. } => {
+                self.client.forward_content(message_id, &options).await
+            }
+        }
+    }
+
+    /// Keeps what a message says in Drafts as core would send it, or writes
+    /// it over the draft it continues, and sends nothing: the draft's ID.
+    /// What belongs to sending, a password and an expiration, is not kept,
+    /// and its new files join the draft apart, through
+    /// [`Self::attach_to_draft`].
+    pub async fn save_draft(&self, outgoing: &Outgoing) -> Result<String, SendError> {
+        let kept = |options: SendOptions| SendOptions {
+            expires_in: None,
+            password: None,
+            attachments: Vec::new(),
+            ..options
+        };
+        let call = async {
+            if let Some(draft) = &outgoing.draft {
+                let options = kept(self.draft_options(outgoing).await?);
+                self.client.update_draft(draft, &options).await?;
+                return Ok(draft.clone());
+            }
+            let options = kept(send_options(outgoing));
+            match &outgoing.kind {
+                OutgoingKind::New => self.client.save_draft(&options).await,
+                OutgoingKind::Reply {
+                    message_id,
+                    everyone,
+                    ..
+                } => {
+                    self.client
+                        .save_reply_draft(message_id, *everyone, &options)
+                        .await
+                }
+                OutgoingKind::Forward { message_id, .. } => {
+                    self.client.save_forward_draft(message_id, &options).await
+                }
+            }
+        };
+
+        // Cut off, the draft may or may not be in Drafts.
+        timed_with(call, SEND_TIMEOUT, SendError::Unconfirmed, send_error).await
+    }
+
+    /// Adds files to a draft one at a time, so that what stopped one leaves
+    /// it known which are on the draft already: the ID Proton gave each of
+    /// those, in the order of `paths`.
+    pub async fn attach_to_draft(
+        &self,
+        id: &str,
+        paths: &[PathBuf],
+    ) -> (Vec<String>, Result<(), SendError>) {
+        let mut attached = Vec::with_capacity(paths.len());
+        if let Err(error) = super::validate_attachments(paths).await {
+            return (attached, Err(error));
+        }
+        for file in paths {
+            let call = self.client.attach_to_draft(id, std::slice::from_ref(file));
+            let added = timed_with(
+                call,
+                send_deadline(1),
+                SendError::Mailbox(MailboxError::Connection),
+                send_error,
+            )
+            .await;
+            match added {
+                Ok(ids) => attached.extend(ids),
+                Err(error) => return (attached, Err(error)),
+            }
+        }
+        (attached, Ok(()))
+    }
+
+    /// Takes the files `attachments` names off the draft `id`, one at a
+    /// time: how many of them are gone when this returns, and what stopped
+    /// the rest.
+    pub async fn remove_from_draft(
+        &self,
+        id: &str,
+        attachments: &[String],
+    ) -> (usize, Result<(), SendError>) {
+        for (removed, attachment) in attachments.iter().enumerate() {
+            let call = self
+                .client
+                .remove_draft_attachments(id, std::slice::from_ref(attachment));
+            let gone = timed_with(
+                call,
+                REQUEST_TIMEOUT,
+                SendError::Mailbox(MailboxError::Connection),
+                send_error,
+            )
+            .await;
+            if let Err(error) = gone {
+                return (removed, Err(error));
+            }
+        }
+        (attachments.len(), Ok(()))
+    }
+
+    /// Deletes the draft `id` for good; any other message is refused.
+    pub async fn delete_draft(&self, id: &str) -> Result<(), MailboxError> {
+        timed(self.client.delete_draft(&[id.to_owned()])).await
+    }
+
+    /// Opens the draft `id` as its writer left it.
+    pub async fn open_draft(&self, id: &str) -> Result<OpenDraft, MailboxError> {
+        let draft = timed(self.client.draft_content(id)).await?;
+        Ok(OpenDraft {
+            id: id.to_owned(),
+            from: draft.from,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            text: draft.text,
+            html: draft.html,
+            files: draft
+                .attachments
+                .into_iter()
+                .map(|file| SavedFile {
+                    id: file.id,
+                    name: file.name,
+                    size: file.size,
+                })
+                .collect(),
+        })
     }
 
     /// Asks Proton for each address's keys, a few at a time and all within
@@ -722,6 +983,12 @@ fn list_options(filter: ListFilter, order: ListOrder) -> ListOptions {
 /// Maps folders to Proton wire identifiers.
 fn label_id(folder: &Folder) -> &str {
     match folder {
+        // A label of this device is no place of Proton's: what is read or
+        // done under it is read or done in All mail, as for a search's rows.
+        Folder::Custom {
+            kind: CustomKind::Local,
+            ..
+        } => label_ids::ALL_MAIL,
         Folder::Custom { id, .. } => id,
         Folder::System(folder) => system_label_id(*folder),
     }
@@ -904,8 +1171,19 @@ fn send_options(outgoing: &Outgoing) -> SendOptions {
         // Without a chosen sender, ruston-core picks one: the primary
         // address, or for an answer the address the original reached.
         from: outgoing.from.clone(),
-        // Scheduling and self-destruct are not offered yet.
+        expires_in: outgoing.expires_in,
+        password: outgoing.password.clone(),
+        // Scheduling is not offered yet.
         ..SendOptions::default()
+    }
+}
+
+/// Why core could not send or save a message.
+fn send_error(error: Error) -> SendError {
+    match error {
+        Error::SendUnconfirmed { .. } => SendError::Unconfirmed,
+        other => SendError::from_attachment(&other)
+            .unwrap_or_else(|| SendError::Mailbox(map_mailbox_error(other))),
     }
 }
 
@@ -998,6 +1276,10 @@ fn message_without_body(
         reply_redirected,
         time: known_time(meta.time),
         unread: meta.is_unread(),
+        is_draft: meta
+            .label_ids
+            .iter()
+            .any(|label| label == label_ids::ALL_DRAFTS || label == label_ids::DRAFTS),
         body: MessageBody::Unreadable,
         verdict: Verdict::Unverified,
         address_id: meta.address_id,
@@ -1115,6 +1397,26 @@ fn hex_color(text: &str) -> Option<[u8; 3]> {
     }
     let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
     Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// A color as Proton writes a label's: `#RRGGBB`.
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// Why Proton left a folder or a label as it was: in its own words when it
+/// refused the change itself, as it does a name already taken.
+fn folder_error(error: Error) -> FolderError {
+    match error {
+        // With a code, the words are Proton's own. A 403 can refuse the
+        // folder alone, as it can one action.
+        Error::Api(refusal)
+            if refusal.code != 0 && !refusal.is_unauthorized() && !refusal.may_pass() =>
+        {
+            FolderError::Refused(refusal.message)
+        }
+        error => FolderError::Mailbox(map_mailbox_error(error)),
+    }
 }
 
 fn map_mailbox_error(error: Error) -> MailboxError {

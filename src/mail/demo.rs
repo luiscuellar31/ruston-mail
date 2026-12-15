@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use ruston_core::model::enums::message_flag;
 use ruston_core::{AddressInfo, Quote};
 
-use super::outgoing::{Outgoing, OutgoingKind, SendError};
+use super::outgoing::{OpenDraft, Outgoing, OutgoingKind, SendError};
 use super::{
-    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, IncomingMail,
-    ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts, MailboxError,
-    MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, FolderError,
+    IncomingMail, ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts,
+    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
 };
 
 mod fixtures;
@@ -96,6 +96,11 @@ struct Fixture {
 #[derive(Clone)]
 pub struct DemoMailbox {
     fixtures: Arc<Mutex<Vec<Fixture>>>,
+    /// The folders and labels of the demo account as they are now, and how
+    /// many were made since the demo opened.
+    places: Arc<Mutex<(OwnPlaces, usize)>>,
+    /// How many files its drafts were given, to tell them apart by ID.
+    files: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Default for DemoMailbox {
@@ -108,7 +113,122 @@ impl DemoMailbox {
     pub fn new() -> Self {
         Self {
             fixtures: Arc::new(Mutex::new(fixtures())),
+            places: Arc::new(Mutex::new((own_places(), 0))),
+            files: Arc::default(),
         }
+    }
+
+    /// The demo account's folders and labels, held for one operation.
+    fn places(&self) -> MutexGuard<'_, (OwnPlaces, usize)> {
+        self.places.lock().expect("demo places lock poisoned")
+    }
+
+    /// The folders and labels of the demo account, as the sidebar lists
+    /// them: its folders, each with those inside it, then its labels.
+    pub fn own_places(&self) -> OwnPlaces {
+        self.places().0.clone()
+    }
+
+    /// Whether the demo account has `place`, as a folder or as a label.
+    fn owns(&self, place: &Folder, kind: CustomKind) -> bool {
+        place.kind() == Some(kind) && self.places().0.folders.contains(place)
+    }
+
+    /// Makes a folder or a label named `name`, unless a folder or a label
+    /// has the name, as Proton refuses it: a label in `color`, after the
+    /// others, and a folder after those inside `inside`, or after the other
+    /// folders.
+    pub fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        let mut own = self.places();
+        let (places, made) = &mut *own;
+        refuse_taken(places, name, None)?;
+        let is_folder = |place: &Folder| place.kind() == Some(CustomKind::Folder);
+        let (at, depth, word) = match (kind, inside) {
+            (CustomKind::Label, _) => (places.folders.len(), 0, "label"),
+            (CustomKind::Folder, None) => {
+                let folders = places.folders.iter().take_while(|place| is_folder(place));
+                (folders.count(), 0, "folder")
+            }
+            (CustomKind::Folder, Some(parent)) => {
+                let all = with_what_is_inside(places, parent)
+                    .ok_or(FolderError::Mailbox(MailboxError::Unavailable))?;
+                (all.end, depth_of(places, parent) + 1, "folder")
+            }
+            // A label of this device is the app's to keep, not a mailbox's.
+            (CustomKind::Local, _) => {
+                return Err(FolderError::Mailbox(MailboxError::Unavailable));
+            }
+        };
+        *made += 1;
+        let id = format!("demo-{word}-{made}");
+        let place = Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind,
+        };
+        places.folders.insert(at, place.clone());
+        places.looks.insert(id, PlaceLook { depth, color });
+        Ok(place)
+    }
+
+    /// Names `place` `name`, in `color` when one is given, unless another
+    /// folder or label has the name. Its mail stays in it.
+    pub fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        let Folder::Custom { id, kind, .. } = place else {
+            return Err(FolderError::Mailbox(MailboxError::Unavailable));
+        };
+        let renamed = Folder::Custom {
+            id: id.clone(),
+            name: name.to_owned(),
+            kind: *kind,
+        };
+        {
+            let mut own = self.places();
+            let places = &mut own.0;
+            refuse_taken(places, name, Some(id))?;
+            let listed = places
+                .folders
+                .iter_mut()
+                .find(|listed| listed.custom_id() == Some(id))
+                .ok_or(FolderError::Mailbox(MailboxError::Unavailable))?;
+            *listed = renamed.clone();
+            if let Some(color) = color {
+                places.looks.entry(id.clone()).or_default().color = Some(color);
+            }
+        }
+        for fixture in self.lock().iter_mut() {
+            if fixture.folder.custom_id() == Some(id) {
+                fixture.folder = renamed.clone();
+            }
+        }
+        Ok(renamed)
+    }
+
+    /// Deletes `place`, with the folders inside it. One already gone is
+    /// deleted again without a word, as Proton takes it. A folder's mail
+    /// stays, in no folder, where a search finds it, as Proton leaves it.
+    pub fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        let mut own = self.places();
+        let places = &mut own.0;
+        if let Some(gone) = with_what_is_inside(places, place) {
+            for place in places.folders.drain(gone).collect::<Vec<_>>() {
+                if let Some(id) = place.custom_id() {
+                    places.looks.remove(id);
+                }
+            }
+        }
+        Ok(place.clone())
     }
 
     /// The fictional mail, held for one operation.
@@ -171,6 +291,30 @@ impl DemoMailbox {
         ))
     }
 
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`, wherever they are: what a label of this device lists.
+    pub fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+        now: i64,
+    ) -> ConversationPage {
+        let fixtures = self.lock();
+        let matching = fixtures
+            .iter()
+            .enumerate()
+            .filter(|(index, fixture)| {
+                !fixture.deleted
+                    && ids.contains(&conversation_id(*index))
+                    && filtered_in(fixture, filter)
+            })
+            .collect();
+        page_of(matching, order, page, page_size, now)
+    }
+
     /// The signature the fictional account's Proton settings give the
     /// address mail goes out `from`, the first one's when none is chosen.
     pub fn signature(&self, from: Option<&str>) -> &'static str {
@@ -216,8 +360,8 @@ impl DemoMailbox {
     }
 
     pub fn counts(&self) -> MailboxCounts {
-        let fixtures = self.lock();
-        counts_from(&fixtures)
+        let places = self.own_places().folders;
+        counts_from(&self.lock(), places)
     }
 
     pub fn conversation_detail(
@@ -241,28 +385,123 @@ impl DemoMailbox {
         page_size: u32,
         now: i64,
     ) -> (ConversationPage, MailboxCounts) {
+        let places = self.own_places().folders;
         let fixtures = self.lock();
         let shows = |index: usize, fixture: &Fixture| {
             filtered_in(fixture, filter) || listed(&conversation_id(index))
         };
         (
             list_from(&fixtures, folder, shows, order, 0, page_size, now),
-            counts_from(&fixtures),
+            counts_from(&fixtures, places),
         )
     }
 
     /// Stores a sent message locally, subject to the demo cap.
     pub fn send(&self, outgoing: &Outgoing, now: i64) -> Result<(), SendError> {
+        self.write(outgoing, now, MailFolder::Sent).map(drop)
+    }
+
+    /// Keeps a message in the fictional Drafts, or writes the draft it
+    /// continues, under the same cap: the draft's ID.
+    pub fn save_draft(&self, outgoing: &Outgoing, now: i64) -> Result<String, SendError> {
+        self.write(outgoing, now, MailFolder::Drafts)
+    }
+
+    /// Deletes the draft `id` for good; says whether it was one.
+    pub fn delete_draft(&self, id: &str) -> bool {
         let mut fixtures = self.lock();
+        let index = draft_at(&fixtures, id)
+            .and_then(|_| message_place(id))
+            .map(|(index, _)| index);
+        if let Some(index) = index {
+            fixtures[index].deleted = true;
+        }
+        index.is_some()
+    }
+
+    /// Made-up IDs for `count` files a draft takes; the demo keeps none.
+    pub fn file_ids(&self, count: usize) -> Vec<String> {
+        let first = self
+            .files
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        (first..first + count)
+            .map(|file| format!("demo-file-{file}"))
+            .collect()
+    }
+
+    /// The draft `id` names, the newest message of a conversation in
+    /// Drafts, to go on writing it.
+    pub fn open_draft(&self, id: &str) -> Option<OpenDraft> {
+        let fixtures = self.lock();
+        let fixture = draft_at(&fixtures, id)?;
+        let text = fixture.bodies.last()?;
+        Some(OpenDraft {
+            id: id.to_owned(),
+            from: Some(DEMO_ADDRESSES[fixture.address].1.to_owned()),
+            to: correspondent_addresses(fixture)
+                .map(|person| person.address)
+                .collect(),
+            subject: fixture.subject.clone(),
+            text: if fixture.html {
+                ruston_core::html::rich::parse(text).plain_text()
+            } else {
+                text.clone()
+            },
+            html: fixture.html.then(|| text.clone()),
+            ..OpenDraft::default()
+        })
+    }
+
+    /// Stores what `outgoing` writes in `folder`: in the draft it continues,
+    /// which moves there, or as a new conversation. The ID of the message
+    /// written.
+    fn write(
+        &self,
+        outgoing: &Outgoing,
+        now: i64,
+        folder: MailFolder,
+    ) -> Result<String, SendError> {
+        let mut fixtures = self.lock();
+        // An answer quotes the original under its text, as core writes it.
+        let answered = answered_message(&fixtures, &outgoing.kind, now);
+        let body = match (&answered, outgoing.kind.quote()) {
+            (Some(parent), Quote::Original) => {
+                format!("{}\n\n{}", outgoing.wire_body(), parent.quoted)
+            }
+            _ => outgoing.wire_body(),
+        };
+        if let Some(id) = &outgoing.draft {
+            let index = draft_at(&fixtures, id)
+                .and_then(|_| message_place(id))
+                .map(|(index, _)| index)
+                .ok_or(SendError::Mailbox(MailboxError::Unavailable))?;
+            let fixture = &mut fixtures[index];
+            let everyone = everyone(Vec::new(), outgoing);
+            fixture.folder = folder.into();
+            fixture.correspondents = everyone.join(CORRESPONDENT_SEPARATOR);
+            fixture.to = everyone;
+            // Core wrote an answer's subject when it was first saved.
+            if matches!(outgoing.kind, OutgoingKind::New) {
+                fixture.subject = outgoing.subject.clone();
+            }
+            fixture.html = outgoing.is_html();
+            fixture.age = 0;
+            if let Some(held) = fixture.bodies.last_mut() {
+                *held = body;
+            }
+            return Ok(id.clone());
+        }
         if fixtures.iter().filter(|fixture| fixture.composed).count() >= SEND_LIMIT {
             return Err(SendError::DemoLimitReached);
         }
 
-        // Mirror core's subject, quote and reply-recipient behavior: a reply
-        // goes to the recipients typed, or to whom it asks when none were.
-        let answered = answered_message(&fixtures, &outgoing.kind, now);
-        let named_nobody =
-            outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty();
+        // Mirror core's subject and reply-recipient behavior: a reply goes to
+        // the recipients typed, or to whom it asks when none were; kept as
+        // a draft, to those typed alone.
+        let named_nobody = folder != MailFolder::Drafts
+            && outgoing.to.is_empty()
+            && outgoing.cc.is_empty()
+            && outgoing.bcc.is_empty();
         let (prefix, back_to) = match (&outgoing.kind, &answered) {
             (OutgoingKind::Reply { .. }, Some(parent)) if named_nobody => {
                 ("Re: ", parent.reply_to.clone())
@@ -272,22 +511,9 @@ impl DemoMailbox {
             (OutgoingKind::New, _) => ("", Vec::new()),
         };
 
-        let mut everyone: Vec<String> = Vec::new();
-        for address in back_to
-            .into_iter()
-            .chain(outgoing.to.iter().cloned())
-            .chain(outgoing.cc.iter().cloned())
-            .chain(outgoing.bcc.iter().cloned())
-        {
-            if !everyone
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(&address))
-            {
-                everyone.push(address);
-            }
-        }
+        let everyone = everyone(back_to, outgoing);
         fixtures.push(Fixture {
-            folder: MailFolder::Sent.into(),
+            folder: folder.into(),
             labels: Vec::new(),
             outgoing: true,
             correspondents: everyone.join(CORRESPONDENT_SEPARATOR),
@@ -300,12 +526,7 @@ impl DemoMailbox {
             starred: false,
             // What would have gone on the wire, so choosing HTML shows in the
             // demo what choosing HTML does.
-            bodies: vec![match (&answered, outgoing.kind.quote()) {
-                (Some(parent), Quote::Original) => {
-                    format!("{}\n\n{}", outgoing.wire_body(), parent.quoted)
-                }
-                _ => outgoing.wire_body(),
-            }],
+            bodies: vec![body],
             html: outgoing.is_html(),
             to: everyone,
             composed: true,
@@ -317,7 +538,7 @@ impl DemoMailbox {
             deleted: false,
         });
 
-        Ok(())
+        Ok(message_id(fixtures.len() - 1, 0))
     }
 
     /// [`Self::send`] at the fictional mailbox's own clock.
@@ -337,7 +558,8 @@ impl DemoMailbox {
     /// Moves a row to one of Proton's folders or to the one the demo account
     /// made. A label is not a place to move to, so that changes nothing.
     pub fn move_to(&self, id: &str, folder: &Folder) -> bool {
-        if folder.system().is_none() && !owns(folder, CustomKind::Folder) {
+        let own = self.owns(folder, CustomKind::Folder);
+        if folder.system().is_none() && !own {
             return false;
         }
 
@@ -373,7 +595,10 @@ impl DemoMailbox {
 
     /// Gives a row one of the demo account's labels, or takes it away.
     pub fn set_label(&self, id: &str, label: &Folder, on: bool) -> bool {
-        let Some(label) = label.custom_id().filter(|_| owns(label, CustomKind::Label)) else {
+        let Some(label) = label
+            .custom_id()
+            .filter(|_| self.owns(label, CustomKind::Label))
+        else {
             return false;
         };
 
@@ -468,9 +693,38 @@ fn receipts() -> Folder {
     Folder::custom(RECEIPTS, "Receipts")
 }
 
-/// Whether the demo account made `place`, as a folder or as a label.
-fn owns(place: &Folder, kind: CustomKind) -> bool {
-    place.kind() == Some(kind) && own_places().folders.contains(place)
+/// How many folders `place` sits inside.
+fn depth_of(places: &OwnPlaces, place: &Folder) -> u8 {
+    let look = place.custom_id().and_then(|id| places.looks.get(id));
+    look.map_or(0, |look| look.depth)
+}
+
+/// Where `place` is listed, with the folders inside it, which come right
+/// after it.
+fn with_what_is_inside(places: &OwnPlaces, place: &Folder) -> Option<std::ops::Range<usize>> {
+    let at = places.folders.iter().position(|listed| listed == place)?;
+    let depth = depth_of(places, place);
+    let inside = places.folders[at + 1..]
+        .iter()
+        .take_while(|listed| {
+            listed.kind() == Some(CustomKind::Folder) && depth_of(places, listed) > depth
+        })
+        .count();
+    Some(at..at + 1 + inside)
+}
+
+/// Refuses `name` when a folder or a label other than `but` has it, in the
+/// words Proton refuses it with.
+fn refuse_taken(places: &OwnPlaces, name: &str, but: Option<&String>) -> Result<(), FolderError> {
+    let taken = places.folders.iter().any(|place| {
+        place.custom_id() != but.map(String::as_str) && place.name().eq_ignore_ascii_case(name)
+    });
+    if taken {
+        return Err(FolderError::Refused(
+            "A label or folder with this name already exists".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `folder` lists the row: the folder it is in, Starred for a starred
@@ -550,11 +804,12 @@ fn page_of(
     }
 }
 
-fn counts_from(fixtures: &[Fixture]) -> MailboxCounts {
+/// How many unread rows each of Proton's folders and of `places` lists.
+fn counts_from(fixtures: &[Fixture], places: Vec<Folder>) -> MailboxCounts {
     MailFolder::ALL
         .into_iter()
         .map(Folder::System)
-        .chain(own_places().folders)
+        .chain(places)
         .map(|folder| {
             let unread = fixtures
                 .iter()
@@ -567,6 +822,35 @@ fn counts_from(fixtures: &[Fixture]) -> MailboxCounts {
 
 fn detail_from(fixtures: &[Fixture], id: &str, now: i64) -> Option<ConversationDetail> {
     detail_at(fixtures, fixture_index(id)?, now)
+}
+
+/// Everyone a message reaches, each once: `first`, then whom it names.
+fn everyone(first: Vec<String>, outgoing: &Outgoing) -> Vec<String> {
+    let mut everyone: Vec<String> = Vec::new();
+    for address in first
+        .into_iter()
+        .chain(outgoing.to.iter().cloned())
+        .chain(outgoing.cc.iter().cloned())
+        .chain(outgoing.bcc.iter().cloned())
+    {
+        if !everyone
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&address))
+        {
+            everyone.push(address);
+        }
+    }
+    everyone
+}
+
+/// The conversation in Drafts whose newest message `id` names: a draft.
+fn draft_at<'a>(fixtures: &'a [Fixture], id: &str) -> Option<&'a Fixture> {
+    let (index, position) = message_place(id)?;
+    fixtures.get(index).filter(|fixture| {
+        !fixture.deleted
+            && fixture.folder.system() == Some(MailFolder::Drafts)
+            && position + 1 == fixture.message_count()
+    })
 }
 
 /// The conversation at `index` in the mailbox, with its messages.
@@ -813,6 +1097,7 @@ fn message(
         time: Some(now - fixture.age - newer as i64 * THREAD_GAP),
         // An unread conversation's newest message is the one not read yet.
         unread: fixture.unread && newer == 0 && !from_demo_user,
+        is_draft: fixture.folder.system() == Some(MailFolder::Drafts) && newer == 0,
         body: if fixture.html {
             MessageBody::Rich(ruston_core::html::rich::parse(&fixture.bodies[position]))
         } else {

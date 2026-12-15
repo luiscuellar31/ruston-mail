@@ -179,6 +179,24 @@ fn deleting_from_trash_and_spam_on_its_own_is_chosen_under_general() {
 }
 
 #[test]
+fn saving_drafts_when_closing_is_offered_under_writing_and_off_by_default() {
+    let shapes = drawn(SettingsSection::Writing);
+    let writing = text_rect(&shapes, "Writing");
+    assert!(text_rect(&shapes, "Always save drafts when closing").top() > writing.bottom());
+    assert!(!Settings::default().save_drafts_on_close);
+    // Settings saved before the choice existed keep it off.
+    let saved = serde_json::to_value(Settings::default()).map(|mut saved| {
+        saved
+            .as_object_mut()
+            .unwrap()
+            .remove("save_drafts_on_close");
+        saved
+    });
+    let read: Settings = serde_json::from_value(saved.unwrap()).unwrap();
+    assert!(!read.save_drafts_on_close);
+}
+
+#[test]
 fn the_signature_is_chosen_under_writing_and_none_by_default() {
     let shapes = drawn(SettingsSection::Writing);
     let writing = text_rect(&shapes, "Writing");
@@ -603,6 +621,7 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.appearance = Appearance::Light;
     draft.system_font = true;
     draft.check_recipient_protection = false;
+    draft.save_drafts_on_close = true;
     draft.accept_international_domains = true;
     draft.search_device_offline = true;
     draft.show_hidden_text = true;
@@ -613,7 +632,12 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.notice_seconds = 8;
     draft.single_key_shortcuts = false;
     let changes = preference_changes(&current, &draft);
-    assert_eq!(changes.len(), 17);
+    assert_eq!(changes.len(), 18);
+    assert!(
+        changes
+            .iter()
+            .any(|message| matches!(message, Message::SetSaveDraftsOnClose(true)))
+    );
     assert!(
         changes
             .iter()
@@ -796,4 +820,80 @@ fn every_offered_zoom_is_one_the_settings_would_keep() {
         ZOOM_STEPS.contains(&Settings::default().zoom),
         "the scale everyone starts at has no button"
     );
+}
+
+/// The places of the widgets of `role` that a frame told screen readers of.
+fn announced(output: &egui::FullOutput, role: egui::accesskit::Role) -> Vec<egui::Rect> {
+    output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| &update.nodes)
+        .filter(|(_, node)| node.role() == role)
+        .filter_map(|(_, node)| node.bounds())
+        .map(|bounds| {
+            egui::Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn back_to_mail_ends_where_the_page_above_it_does() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    let (mut app, _) = App::boot(true, Settings::default());
+    let _ = app.update(Message::ShowSettings(true));
+    let mut page = egui::Rect::NOTHING;
+    let output = context.run_ui(egui::RawInput::default(), |ui| {
+        page = show(
+            ui,
+            &app,
+            &mut Vec::new(),
+            super::super::notifications::Status::Off,
+            false,
+        );
+    });
+    let buttons = announced(&output, egui::accesskit::Role::Button);
+    output.drop_without_applying_deltas();
+    // The page's own buttons come above it: the last is the one at its foot.
+    let back = buttons.last().expect("Settings offers the way back");
+    assert!(back.top() >= page.bottom(), "{back:?} under {page:?}");
+    assert_eq!(back.right(), page.right());
+}
+
+#[test]
+fn the_lists_of_a_section_are_one_width() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    context.enable_accesskit();
+    for section in [SettingsSection::Appearance, SettingsSection::General] {
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 4000.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                page(
+                    ui,
+                    section,
+                    &mut Settings::default(),
+                    &mut Vec::new(),
+                    facts(None, &[]),
+                )
+            },
+        );
+        let lists = announced(&output, egui::accesskit::Role::ComboBox);
+        output.drop_without_applying_deltas();
+        assert!(lists.len() > 1, "{section:?} lists {lists:?}");
+        for list in &lists {
+            assert_eq!(list.width(), lists[0].width(), "{section:?}: {lists:?}");
+        }
+    }
 }

@@ -24,9 +24,21 @@ pub(super) fn position(window: &Window) -> Option<[f32; 2]> {
     })
 }
 
+/// Whether the system takes [`restore`] only for a window that has shown: an
+/// X11 window manager puts a window where it likes as it first shows, and
+/// ignores a request to maximize one not shown yet.
+pub(super) fn waits_to_show(window: &Window) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    matches!(
+        window.window_handle().map(|handle| handle.as_raw()),
+        Ok(RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_))
+    )
+}
+
 /// Reopens the window as it was left: at its place, when that is on a
 /// connected screen, and then maximized if it was. Done before the window
-/// first shows, so it never appears anywhere else.
+/// first shows, so it never appears anywhere else, and under X11 once it has
+/// shown too, as [`waits_to_show`] says.
 pub(super) fn restore(window: &Window, saved: settings::Window) {
     if let Some([x, y]) = saved.position
         && reachable(pos2(x, y), outer_width(window), &screens(window))

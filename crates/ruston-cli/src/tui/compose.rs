@@ -1,6 +1,8 @@
 //! The message being written in the terminal interface: the address it goes
 //! from, its fields and its text, which of them the keys type in, and
-//! whether it is on its way. It lives in memory only, never on disk.
+//! whether it is on its way. It lives in memory, never on disk, until it is
+//! sent or saved in Proton's Drafts, where a draft opens from to go on
+//! writing it.
 
 use super::editor::Editor;
 use super::reading::Answerable;
@@ -8,7 +10,7 @@ use crate::mailbox::{Outgoing, OutgoingKind};
 use crate::terminal::screen_line;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruston_core::mail::recipients::{Domains, recipients};
-use ruston_core::{Quote, RecipientProtection};
+use ruston_core::{DraftContent, Quote, RecipientProtection};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -118,8 +120,52 @@ pub(crate) struct Listed {
     pub(crate) size: u64,
     /// Whether it is the original's, which a forward carries.
     pub(crate) original: bool,
-    /// Whether the forward leaves it out.
+    /// Whether it does not go with the message: a forward leaves it out,
+    /// or the draft opened is to lose it.
     pub(crate) left_out: bool,
+    /// Whether the draft opened holds it in Proton already.
+    pub(crate) saved: bool,
+}
+
+/// A file the draft opened holds in Proton.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    /// Its attachment ID, which takes it off the draft.
+    pub(crate) id: String,
+    /// Its name, safe to draw.
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    /// Whether it joined the draft since it opened here: discarding the
+    /// changes takes it off again.
+    pub(crate) added: bool,
+    /// Whether it is to be taken off the draft, before the message is
+    /// saved or sent.
+    pub(crate) leaving: bool,
+}
+
+/// The draft in Proton a message was opened from, to go on writing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reopened {
+    pub(crate) id: String,
+    /// The files it holds in Proton.
+    pub(crate) files: Vec<Held>,
+    /// How many of its files were taken off it since it opened here: they
+    /// are gone, whatever becomes of the other changes.
+    pub(crate) removed: usize,
+    /// What it says as Proton holds it, which is written back as it is
+    /// while the text stays as it opened.
+    kept: String,
+    /// Whether that is HTML, whose formatting the text typed here loses.
+    pub(crate) html: bool,
+}
+
+impl Reopened {
+    /// The IDs of the files that joined it since it opened here, which
+    /// discarding the changes takes off it again.
+    pub(crate) fn added(&self) -> Vec<String> {
+        let added = self.files.iter().filter(|file| file.added);
+        added.map(|file| file.id.clone()).collect()
+    }
 }
 
 /// A message being written.
@@ -131,10 +177,19 @@ pub(crate) struct Compose {
     pub(crate) kind: OutgoingKind,
     /// The message it answers, as the editor names it.
     pub(crate) answering: Option<Answerable>,
+    /// The draft in Proton it was opened from, if it was: it is then a
+    /// plain message with its own subject, since what it answers and the
+    /// original quoted are in the draft already.
+    pub(crate) draft: Option<Reopened>,
     /// What To and Cc opened with: for a reply, whom core would answer.
     /// Leaving them as they were is not writing.
     opened_to: String,
     opened_cc: String,
+    /// What Bcc, the subject and the text opened with, likewise: nothing
+    /// but for a draft opened from Proton.
+    opened_bcc: String,
+    opened_subject: String,
+    opened_body: String,
     /// Files of this computer it carries, with their sizes.
     pub(crate) attached: Vec<(PathBuf, u64)>,
     /// The files it carries, while listed over it.
@@ -147,6 +202,9 @@ pub(crate) struct Compose {
     /// The field the keys type in.
     pub(crate) focus: Field,
     pub(crate) sending: Sending,
+    /// Whether it is being saved in Drafts: nothing changes it until Proton
+    /// answers.
+    pub(crate) saving: bool,
     /// What went wrong, for the editor's foot until the next key.
     pub(crate) notice: Option<String>,
     /// The first of the text's rows on screen. The view moves it to keep
@@ -165,8 +223,12 @@ impl Compose {
             from,
             kind: OutgoingKind::New,
             answering: None,
+            draft: None,
             opened_to: String::new(),
             opened_cc: String::new(),
+            opened_bcc: String::new(),
+            opened_subject: String::new(),
+            opened_body: String::new(),
             attached: Vec::new(),
             files: None,
             to: Editor::default(),
@@ -176,6 +238,7 @@ impl Compose {
             body: Editor::default(),
             focus: Field::To,
             sending: Sending::Writing,
+            saving: false,
             notice: None,
             top: Cell::new(0),
             body_width: Cell::new(0),
@@ -234,6 +297,47 @@ impl Compose {
         compose
     }
 
+    /// The draft `id` as Proton holds it, `content`, opened to go on writing
+    /// it: a plain message with its own subject and recipients, its keys
+    /// typing at the top of its text. It goes from the address it was
+    /// written from, or `from` when the account has that one no more. A tab
+    /// shows as spaces, as one pasted does.
+    pub(crate) fn reopened(from: String, id: String, content: DraftContent) -> Self {
+        let mut compose = Self::new(content.from.unwrap_or(from));
+        compose.to = Editor::with(&content.to.join(", "));
+        compose.cc = Editor::with(&content.cc.join(", "));
+        compose.bcc = Editor::with(&content.bcc.join(", "));
+        compose.subject = Editor::with(&content.subject);
+        compose.body = Editor::with(&content.text.replace('\t', "    "));
+        compose.body.home(true);
+        // As the fields hold them, which leaves out what typing would not take.
+        compose.opened_to = compose.to.text();
+        compose.opened_cc = compose.cc.text();
+        compose.opened_bcc = compose.bcc.text();
+        compose.opened_subject = compose.subject.text();
+        compose.opened_body = compose.body.text();
+        compose.focus = Field::Body;
+        let html = content.html.is_some();
+        compose.draft = Some(Reopened {
+            id,
+            files: content
+                .attachments
+                .iter()
+                .map(|file| Held {
+                    id: file.id.clone(),
+                    name: screen_line(&file.name),
+                    size: file.size,
+                    added: false,
+                    leaving: false,
+                })
+                .collect(),
+            removed: 0,
+            kept: content.html.unwrap_or(content.text),
+            html,
+        });
+        compose
+    }
+
     /// The fields of one line, above the text: a subject only for a new
     /// message, since core writes an answer's.
     pub(crate) fn headers(&self) -> &'static [Field] {
@@ -283,13 +387,15 @@ impl Compose {
     }
 
     /// The files it carries: those attached, then a forward's of the
-    /// original, saying which the forward leaves out.
+    /// original, saying which the forward leaves out, then those the draft
+    /// opened holds in Proton already, saying which it is to lose.
     pub(crate) fn listed(&self) -> Vec<Listed> {
         let attached = self.attached.iter().map(|(path, size)| Listed {
             name: file_name(path),
             size: *size,
             original: false,
             left_out: false,
+            saved: false,
         });
         let (forwarded, leave_out) = match (&self.kind, &self.answering) {
             (OutgoingKind::Forward { leave_out, .. }, Some(answering)) => {
@@ -302,15 +408,33 @@ impl Compose {
             size: file.size,
             original: true,
             left_out: leave_out.contains(&file.id),
+            saved: false,
         });
-        attached.chain(originals).collect()
+        let saved = self.draft.iter().flat_map(|draft| &draft.files);
+        let saved = saved.map(|file| Listed {
+            name: file.name.clone(),
+            size: file.size,
+            original: false,
+            left_out: file.leaving,
+            saved: true,
+        });
+        attached.chain(originals).chain(saved).collect()
     }
 
     /// Takes away the file listed at `index`: an attached one goes, and a
-    /// forward's of the original is left out, or put back.
+    /// forward's of the original is left out, or put back. One the draft
+    /// opened holds in Proton is marked to be taken off it once the message
+    /// is saved or sent, or kept after all.
     fn take_away(&mut self, index: usize) {
         if index < self.attached.len() {
             self.attached.remove(index);
+            return;
+        }
+        // A draft opened is a plain message, with no original's files.
+        if let Some(draft) = self.draft.as_mut() {
+            if let Some(file) = draft.files.get_mut(index - self.attached.len()) {
+                file.leaving = !file.leaving;
+            }
             return;
         }
         let Some(id) = self
@@ -333,8 +457,8 @@ impl Compose {
 
     /// What a key does while the files are listed over the message: it
     /// types the path of one to attach, Tab completes it and Enter attaches
-    /// it; Up and Down choose a file listed, which Delete takes away; Esc
-    /// puts the list away.
+    /// it; Up and Down choose a file listed, which Delete takes away, or
+    /// marks to leave the draft opened; Esc puts the list away.
     fn files_key(&mut self, key: &KeyEvent, ctrl: bool) -> Asked {
         let listed = self.listed().len();
         let Some(files) = self.files.as_mut() else {
@@ -457,10 +581,55 @@ impl Compose {
         }
     }
 
+    /// Lists the first of the files attached among those the draft opened
+    /// holds, once Proton has it there as the attachment `id`, so that it is
+    /// uploaded only once.
+    pub(crate) fn file_saved(&mut self, id: String) {
+        if let (Some(draft), false) = (self.draft.as_mut(), self.attached.is_empty()) {
+            let (path, size) = self.attached.remove(0);
+            draft.files.push(Held {
+                id,
+                name: file_name(&path),
+                size,
+                added: true,
+                leaving: false,
+            });
+        }
+    }
+
+    /// The draft opened and the ID of the first of its files to be taken
+    /// off it, while one is left to.
+    pub(crate) fn file_to_remove(&self) -> Option<(&str, &str)> {
+        let draft = self.draft.as_ref()?;
+        let file = draft.files.iter().find(|file| file.leaving)?;
+        Some((&draft.id, &file.id))
+    }
+
+    /// Lists that file no more, once Proton has taken it off the draft, so
+    /// that it is removed only once.
+    pub(crate) fn file_removed(&mut self) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        if let Some(at) = draft.files.iter().position(|file| file.leaving) {
+            draft.files.remove(at);
+            draft.removed += 1;
+        }
+    }
+
+    /// Whether it is handed over, to be sent or saved: nothing changes it
+    /// until Proton answers.
+    fn handed_over(&self) -> bool {
+        self.saving || self.sending == Sending::InFlight
+    }
+
     /// What the editor's foot says in place of the keys: that the message
-    /// is on its way, what went wrong, or that a send may have gone, which
-    /// it says until the message goes.
+    /// is being saved or is on its way, what went wrong, or that a send may
+    /// have gone, which it says until the message goes.
     pub(crate) fn said(&self) -> Option<&str> {
+        if self.saving {
+            return Some("Saving in Drafts…");
+        }
         match (&self.notice, self.sending) {
             (_, Sending::InFlight) => Some("Sending…"),
             (Some(notice), _) => Some(notice),
@@ -470,14 +639,23 @@ impl Compose {
     }
 
     /// Whether nothing was written, so closing it loses nothing: a reply
-    /// still addressed as it opened is untouched.
+    /// still addressed as it opened is untouched, and so is a draft that
+    /// says what it said when it opened, with no file to lose and none
+    /// taken since.
     pub(crate) fn untouched(&self) -> bool {
+        let files_changed =
+            |draft: &Reopened| draft.files.iter().any(|file| file.added || file.leaving);
         self.attached.is_empty()
-            && self.to.text().trim() == self.opened_to.trim()
-            && self.cc.text().trim() == self.opened_cc.trim()
-            && [&self.bcc, &self.subject, &self.body]
-                .iter()
-                .all(|editor| editor.is_blank())
+            && !self.draft.as_ref().is_some_and(files_changed)
+            && [
+                (&self.to, &self.opened_to),
+                (&self.cc, &self.opened_cc),
+                (&self.bcc, &self.opened_bcc),
+                (&self.subject, &self.opened_subject),
+                (&self.body, &self.opened_body),
+            ]
+            .iter()
+            .all(|(editor, opened)| editor.text().trim() == opened.trim())
     }
 
     /// What `key` does: types in the focused field or moves through the
@@ -487,9 +665,9 @@ impl Compose {
     /// Ctrl+J. Ctrl+Q puts the original under an answer or leaves it out.
     /// Ctrl+A, as Proton Mail's Ctrl+Shift+A, which many terminals cannot
     /// tell from it, lists the files it carries, to attach more. Nothing
-    /// changes it while it is on its way.
+    /// changes it while it is on its way, or being saved.
     pub(crate) fn key(&mut self, key: &KeyEvent) -> Asked {
-        if self.sending == Sending::InFlight {
+        if self.handed_over() {
             return Asked::Nothing;
         }
         // Windows reports what AltGr types as Ctrl with Alt.
@@ -553,7 +731,7 @@ impl Compose {
     /// with commas between addresses and spaces in the subject; in the path
     /// of a file to attach, they go. Tabs become spaces.
     pub(crate) fn paste(&mut self, text: &str) {
-        if self.sending == Sending::InFlight {
+        if self.handed_over() {
             return;
         }
         let text = text
@@ -588,10 +766,23 @@ impl Compose {
         self.notice = None;
     }
 
-    /// The message to send, or why it cannot go yet: each recipient field
-    /// read with the rules the desktop reads them with, taking domains in
-    /// ASCII only, as the desktop does unless told otherwise.
+    /// The message to send, or why it cannot go yet: as [`Self::written`]
+    /// reads it, with someone to go to.
     pub(crate) fn ready(&self) -> Result<Outgoing, String> {
+        let outgoing = self.written()?;
+        if outgoing.to.is_empty() && outgoing.cc.is_empty() && outgoing.bcc.is_empty() {
+            return Err("Add someone to send this to.".to_owned());
+        }
+        Ok(outgoing)
+    }
+
+    /// The message as written, which Drafts takes with nobody to go to yet,
+    /// or why it cannot be read: each recipient field read with the rules
+    /// the desktop reads them with, taking domains in ASCII only, as the
+    /// desktop does unless told otherwise. A draft opened from Proton says
+    /// what Proton holds, its HTML if it was written so, while its text
+    /// stays as it opened, and else the text typed.
+    pub(crate) fn written(&self) -> Result<Outgoing, String> {
         let read = |editor: &Editor| recipients(&editor.text(), Domains::Ascii);
         let (to, cc, bcc) = (read(&self.to), read(&self.cc), read(&self.bcc));
         let rejected: Vec<String> = to
@@ -616,17 +807,18 @@ impl Compose {
                 format!("This does not look like an address: {pieces}")
             });
         }
-        if to.accepted.is_empty() && cc.accepted.is_empty() && bcc.accepted.is_empty() {
-            return Err("Add someone to send this to.".to_owned());
-        }
+        let text = self.body.text();
+        let kept = self.draft.as_ref().filter(|_| text == self.opened_body);
         Ok(Outgoing {
             kind: self.kind.clone(),
             to: to.accepted,
             cc: cc.accepted,
             bcc: bcc.accepted,
             subject: self.subject.text().trim().to_owned(),
-            body: self.body.text(),
+            html: kept.is_some_and(|draft| draft.html),
+            body: kept.map_or(text, |draft| draft.kept.clone()),
             attachments: self.attached.iter().map(|(path, _)| path.clone()).collect(),
+            draft: self.draft.as_ref().map(|draft| draft.id.clone()),
         })
     }
 }
@@ -773,6 +965,8 @@ mod tests {
                 subject: "Plans".into(),
                 body: "Hi".into(),
                 attachments: Vec::new(),
+                draft: None,
+                html: false,
             }
         );
         // The same person in two fields is looked up once.
@@ -955,6 +1149,222 @@ mod tests {
         compose.sending = Sending::InFlight;
         compose.paste("more");
         assert_eq!(compose.body.text(), "Hi,\n    see you\nthere[2J.");
+    }
+
+    /// A draft as Proton holds it: a reply with the original quoted under
+    /// its text, and a file.
+    fn draft() -> DraftContent {
+        DraftContent {
+            from: Some("alias@example.test".into()),
+            to: vec!["alex@example.test".into()],
+            cc: vec!["sam@example.test".into()],
+            subject: "Re: Plans".into(),
+            text: "Count me in.\n\n> When\tand where?".into(),
+            attachments: vec![ruston_core::Attachment {
+                id: "a1".into(),
+                name: "plan\u{1b}[2J.pdf".into(),
+                size: 24_576,
+                ..ruston_core::Attachment::default()
+            }],
+            ..DraftContent::default()
+        }
+    }
+
+    #[test]
+    fn a_draft_opens_as_a_plain_message_untouched_until_it_changes() {
+        let mut compose = Compose::reopened("me@example.test".into(), "d1".into(), draft());
+        assert_eq!(compose.from, "alias@example.test");
+        assert_eq!(compose.kind, OutgoingKind::New);
+        assert!(compose.answering.is_none());
+        assert_eq!(compose.to.text(), "alex@example.test");
+        assert_eq!(compose.cc.text(), "sam@example.test");
+        assert_eq!(compose.subject.text(), "Re: Plans");
+        // It has its own subject, and a tab shows as spaces.
+        assert_eq!(
+            compose.headers(),
+            [Field::To, Field::Cc, Field::Bcc, Field::Subject]
+        );
+        assert_eq!(compose.body.text(), "Count me in.\n\n> When    and where?");
+        assert!(compose.untouched());
+        // Ctrl+Q has no original to leave out: it is in the text already.
+        ctrl(&mut compose, KeyCode::Char('q'));
+        assert_eq!(compose.kind, OutgoingKind::New);
+        // Left as it opened, it says what Proton holds, tab and all, and is
+        // written over the same draft with nobody else to go to needed.
+        let outgoing = compose.written().unwrap();
+        assert_eq!(outgoing.draft.as_deref(), Some("d1"));
+        assert_eq!(outgoing.body, "Count me in.\n\n> When\tand where?");
+        assert!(!outgoing.html);
+        // The keys type at the top of its text, above what it quotes.
+        assert_eq!(compose.focus, Field::Body);
+        write(&mut compose, "Yes! ");
+        assert_eq!(
+            compose.body.text(),
+            "Yes! Count me in.\n\n> When    and where?"
+        );
+        assert!(!compose.untouched());
+        assert_eq!(
+            compose.written().unwrap().body,
+            "Yes! Count me in.\n\n> When    and where?"
+        );
+        // A draft the account's address is gone from goes from the primary.
+        let orphan = DraftContent {
+            from: None,
+            ..draft()
+        };
+        let compose = Compose::reopened("me@example.test".into(), "d1".into(), orphan);
+        assert_eq!(compose.from, "me@example.test");
+    }
+
+    #[test]
+    fn a_draft_written_as_html_keeps_its_html_until_its_text_changes() {
+        let content = DraftContent {
+            text: "Count me in.".into(),
+            html: Some("<p>Count <b>me</b> in.</p>".into()),
+            ..draft()
+        };
+        let mut compose = Compose::reopened("me@example.test".into(), "d1".into(), content);
+        assert!(compose.draft.as_ref().unwrap().html);
+        // Another subject leaves the text as it opened: the HTML goes back.
+        compose.focus = Field::Subject;
+        write(&mut compose, " for May");
+        let outgoing = compose.written().unwrap();
+        assert_eq!(outgoing.subject, "Re: Plans for May");
+        assert_eq!(outgoing.body, "<p>Count <b>me</b> in.</p>");
+        assert!(outgoing.html);
+        // Once the text changes, what is typed is what it says.
+        compose.focus = Field::Body;
+        write(&mut compose, "!");
+        let outgoing = compose.written().unwrap();
+        assert_eq!(outgoing.body, "!Count me in.");
+        assert!(!outgoing.html);
+        // Typed back as it was, it is the draft's HTML again.
+        press(&mut compose, KeyCode::Backspace);
+        assert!(compose.written().unwrap().html);
+    }
+
+    #[test]
+    fn the_files_a_draft_holds_are_listed_and_delete_marks_one_to_leave_it() {
+        let mut compose = Compose::reopened("me@example.test".into(), "d1".into(), draft());
+        ctrl(&mut compose, KeyCode::Char('a'));
+        compose.attached(Ok((PathBuf::from("/home/me/notes.txt"), 12)));
+        compose.attached(Ok((PathBuf::from("/home/me/more.txt"), 7)));
+        let names = |compose: &Compose| -> Vec<(String, bool, bool)> {
+            let listed = compose.listed().into_iter();
+            listed
+                .map(|file| (file.name, file.saved, file.left_out))
+                .collect()
+        };
+        assert_eq!(
+            names(&compose),
+            [
+                ("notes.txt".to_owned(), false, false),
+                ("more.txt".to_owned(), false, false),
+                ("plan[2J.pdf".to_owned(), true, false),
+            ]
+        );
+        assert_eq!(compose.file_to_remove(), None);
+        // Delete on the one the draft holds marks it to leave the draft,
+        // which lists it still, and Delete again keeps it after all.
+        press(&mut compose, KeyCode::Up);
+        assert_eq!(compose.files.as_ref().unwrap().chosen, Some(2));
+        press(&mut compose, KeyCode::Delete);
+        assert_eq!(names(&compose)[2], ("plan[2J.pdf".to_owned(), true, true));
+        assert_eq!(compose.files.as_ref().unwrap().chosen, Some(2));
+        assert_eq!(compose.files.as_ref().unwrap().notice, None);
+        assert_eq!(compose.file_to_remove(), Some(("d1", "a1")));
+        press(&mut compose, KeyCode::Delete);
+        assert_eq!(compose.file_to_remove(), None);
+        // Only the files attached here are uploaded, and each is the
+        // draft's own, under the ID Proton gave it, once it is there.
+        let attachments = |compose: &Compose| compose.written().unwrap().attachments;
+        assert_eq!(attachments(&compose).len(), 2);
+        compose.file_saved("a2".into());
+        assert_eq!(attachments(&compose), [PathBuf::from("/home/me/more.txt")]);
+        assert_eq!(
+            names(&compose),
+            [
+                ("more.txt".to_owned(), false, false),
+                ("plan[2J.pdf".to_owned(), true, false),
+                ("notes.txt".to_owned(), true, false),
+            ]
+        );
+        // Only that one joined the draft here, for a discard to take back.
+        assert_eq!(compose.draft.as_ref().unwrap().added(), ["a2"]);
+        // A message that is no draft yet keeps its files to itself.
+        let mut new = Compose::new(String::new());
+        new.attached = vec![(PathBuf::from("notes.txt"), 12)];
+        new.file_saved("a1".into());
+        assert_eq!(new.attached.len(), 1);
+        assert_eq!(new.file_to_remove(), None);
+    }
+
+    #[test]
+    fn a_draft_with_a_file_to_lose_or_one_taken_since_is_changed() {
+        let two = DraftContent {
+            attachments: ["a1", "a2"]
+                .map(|id| ruston_core::Attachment {
+                    id: id.into(),
+                    name: format!("{id}.pdf"),
+                    size: 12,
+                    ..ruston_core::Attachment::default()
+                })
+                .to_vec(),
+            ..draft()
+        };
+        let mut compose = Compose::reopened("me@example.test".into(), "d1".into(), two);
+        assert!(compose.untouched());
+        // Both marked: closing would ask, and neither goes with the message.
+        ctrl(&mut compose, KeyCode::Char('a'));
+        press(&mut compose, KeyCode::Up);
+        press(&mut compose, KeyCode::Delete);
+        press(&mut compose, KeyCode::Up);
+        press(&mut compose, KeyCode::Delete);
+        assert!(!compose.untouched());
+        assert!(compose.listed().iter().all(|file| file.left_out));
+        // Each leaves the list as Proton takes it off, the first first, so
+        // that trying again asks for none twice.
+        assert_eq!(compose.file_to_remove(), Some(("d1", "a1")));
+        compose.file_removed();
+        assert_eq!(compose.file_to_remove(), Some(("d1", "a2")));
+        compose.file_removed();
+        assert_eq!(compose.file_to_remove(), None);
+        compose.file_removed();
+        let draft = compose.draft.as_ref().unwrap();
+        assert!(draft.files.is_empty());
+        assert_eq!(draft.removed, 2);
+        // Nothing is left to write, and nothing was added to take back.
+        assert!(compose.untouched());
+        assert!(draft.added().is_empty());
+        // A file the draft took here keeps it changed until it is saved.
+        compose.attached = vec![(PathBuf::from("/home/me/notes.txt"), 12)];
+        compose.file_saved("a3".into());
+        assert!(compose.attached.is_empty());
+        assert!(!compose.untouched());
+    }
+
+    #[test]
+    fn a_message_is_saved_with_nobody_to_go_to_but_not_with_a_bad_address() {
+        let mut compose = Compose::new(String::new());
+        compose.focus = Field::Body;
+        write(&mut compose, "Hi");
+        assert_eq!(compose.ready(), Err("Add someone to send this to.".into()));
+        let outgoing = compose.written().unwrap();
+        assert!(outgoing.recipients().is_empty());
+        assert_eq!((outgoing.body.as_str(), outgoing.draft), ("Hi", None));
+        compose.focus = Field::To;
+        write(&mut compose, "not-an-address");
+        assert_eq!(
+            compose.written(),
+            Err("This does not look like an address: not-an-address".into())
+        );
+        // While it is being saved, nothing changes it, and the foot says so.
+        compose.saving = true;
+        write(&mut compose, "x");
+        compose.paste("more");
+        assert_eq!(press(&mut compose, KeyCode::Esc), Asked::Nothing);
+        assert_eq!(compose.to.text(), "not-an-address");
+        assert_eq!(compose.said(), Some("Saving in Drafts…"));
     }
 
     #[test]

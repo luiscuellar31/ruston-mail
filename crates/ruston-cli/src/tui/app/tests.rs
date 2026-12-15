@@ -181,6 +181,7 @@ fn with_messages(unread: &[bool]) -> Reading {
             lines: 4 * index..4 * index + 1,
             line: format!("▸ message {index}"),
             unread,
+            draft: None,
         })
         .collect();
     reading
@@ -755,7 +756,7 @@ fn the_wheel_past_the_last_row_loads_the_next_page_and_moves_no_keys() {
     app.compose = Some(Compose::new(String::new()));
     assert!(app.message_for(&click).is_none());
     app.compose = None;
-    app.question = Some(Question::Discard);
+    app.question = Some(Question::Close { reopened: false });
     assert!(app.message_for(&click).is_none());
 }
 
@@ -1658,17 +1659,19 @@ fn n_opens_a_new_message_that_takes_every_key_until_it_closes() {
     press(&mut app, KeyCode::Char('q'));
     assert!(!app.quit);
     assert_eq!(app.compose.as_ref().unwrap().to.text(), "q");
-    // Written, Esc asks first, and any other key goes back to it.
+    // Written, Esc asks first, and any key but s and d goes back to it.
+    let closing = Some(Question::Close { reopened: false });
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.question, Some(Question::Discard));
-    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.question, closing);
+    press(&mut app, KeyCode::Char('y'));
     assert_eq!(app.question, None);
     assert_eq!(app.compose.as_ref().unwrap().to.text(), "q");
-    // Ctrl+C asks as Esc does, and y discards it.
+    // Ctrl+C asks as Esc does, and d discards it, saving nothing.
     ctrl(&mut app, KeyCode::Char('c'));
-    assert_eq!(app.question, Some(Question::Discard));
-    press(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.question, closing);
+    assert!(press(&mut app, KeyCode::Char('d')).is_empty());
     assert!(app.compose.is_none());
+    assert_eq!(app.notice, None);
     assert!(!app.quit);
     // Untouched, it closes at once; Ctrl+N and :compose open one too.
     ctrl(&mut app, KeyCode::Char('n'));
@@ -1876,9 +1879,10 @@ fn a_paste_goes_where_keys_type_and_never_answers_a_question() {
     app.update(message);
     assert_eq!(app.compose.as_ref().unwrap().to.text(), "sam@proton.me");
     press(&mut app, KeyCode::Esc);
-    assert_eq!(app.question, Some(Question::Discard));
-    assert!(app.message_for(&paste("y")).is_none());
-    assert_eq!(app.question, Some(Question::Discard));
+    let closing = Some(Question::Close { reopened: false });
+    assert_eq!(app.question, closing);
+    assert!(app.message_for(&paste("s")).is_none());
+    assert_eq!(app.question, closing);
 }
 
 #[test]
@@ -1954,6 +1958,592 @@ fn r_shift_r_and_shift_f_answer_the_conversation_the_reader_shows() {
     assert!(
         matches!(&effects[..], [Effect::Send(outgoing)] if outgoing.kind == OutgoingKind::Forward { message_id: "m1".into(), quote: ruston_core::Quote::Original, leave_out: Vec::new() }),
         "{effects:?}"
+    );
+}
+
+/// What Proton would answer in the conversation the reader shows.
+fn answerable() -> Box<super::super::reading::Answerable> {
+    Box::new(super::super::reading::Answerable {
+        message_id: "m1".into(),
+        from: None,
+        subject: "Plans".into(),
+        sender: "Alex Reed".into(),
+        to: vec!["alex@example.test".into()],
+        cc: Vec::new(),
+        redirected_from: None,
+        opened: true,
+        files: Vec::new(),
+    })
+}
+
+/// A reading of the conversation "b", whose newest message is the draft
+/// `d1`.
+fn with_draft() -> Reading {
+    let mut reading = with_messages(&[false, false]);
+    reading.messages[1].draft = Some("d1".into());
+    reading
+}
+
+/// A draft as Proton holds it.
+fn draft_content() -> DraftContent {
+    DraftContent {
+        to: vec!["sam@proton.me".into()],
+        subject: "Plans".into(),
+        text: "See you there.".into(),
+        ..DraftContent::default()
+    }
+}
+
+/// Opens the draft `d1` of the conversation the reader shows, to go on
+/// writing it.
+fn reopen(app: &mut App) {
+    reopen_as(app, draft_content());
+}
+
+/// Opens it as Proton holds it, `content`.
+fn reopen_as(app: &mut App, content: DraftContent) {
+    app.reading = Some(with_draft());
+    let effects = press(app, KeyCode::Char('E'));
+    let [Effect::Draft { request, id }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    app.update(Message::DraftOpened {
+        request: *request,
+        id: id.clone(),
+        result: Ok(content),
+    });
+}
+
+/// Opens the draft `d1` holding the files `a1` and `a2`, and marks both to
+/// leave it: Delete on each in the list Ctrl+A opens, the last first.
+fn reopen_marking_its_files(app: &mut App) {
+    let attachments = ["a1", "a2"].map(|id| ruston_core::Attachment {
+        id: id.into(),
+        name: format!("{id}.pdf"),
+        size: 12,
+        ..ruston_core::Attachment::default()
+    });
+    reopen_as(
+        app,
+        DraftContent {
+            attachments: attachments.to_vec(),
+            ..draft_content()
+        },
+    );
+    let keys = [
+        ctrl(app, KeyCode::Char('a')),
+        press(app, KeyCode::Up),
+        press(app, KeyCode::Delete),
+        press(app, KeyCode::Up),
+        press(app, KeyCode::Delete),
+        press(app, KeyCode::Esc),
+    ];
+    // Nothing is asked of Proton yet.
+    assert!(keys.iter().all(Vec::is_empty), "{keys:?}");
+    assert!(app.compose.is_some());
+}
+
+/// The effect that takes the file `attachment` off the draft `d1`.
+fn remove(attachment: &str) -> Vec<Effect> {
+    vec![Effect::RemoveFromDraft {
+        id: "d1".into(),
+        attachment: attachment.into(),
+    }]
+}
+
+/// What the editor's foot says in place of the keys.
+fn said(app: &App) -> Option<&str> {
+    app.compose.as_ref().unwrap().said()
+}
+
+#[test]
+fn closing_a_written_message_offers_to_save_it_in_drafts() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('n'));
+    // An address that cannot be read is not saved: it says so and stays.
+    write(&mut app, "not-an-address");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: false }));
+    assert!(press(&mut app, KeyCode::Char('s')).is_empty());
+    assert_eq!(app.question, None);
+    assert_eq!(
+        said(&app),
+        Some("This does not look like an address: not-an-address")
+    );
+    // With nobody to go to yet, it is saved all the same.
+    app.compose.as_mut().unwrap().to = Default::default();
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Tab);
+    }
+    write(&mut app, "Plans");
+    press(&mut app, KeyCode::Esc);
+    let effects = press(&mut app, KeyCode::Char('s'));
+    let [Effect::SaveDraft(outgoing)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(outgoing.subject, "Plans");
+    assert_eq!(outgoing.draft, None);
+    assert!(outgoing.recipients().is_empty());
+    assert_eq!(said(&app), Some("Saving in Drafts…"));
+    // Being saved, nothing changes it or closes it.
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, None);
+    assert_eq!(app.compose.as_ref().unwrap().subject.text(), "Plans");
+    // Not saved: it stays, saying why, to be saved again.
+    app.update(Message::Saved(Err("offline".into())));
+    assert_eq!(said(&app), Some("Not saved: offline"));
+    press(&mut app, KeyCode::Esc);
+    let effects = press(&mut app, KeyCode::Char('s'));
+    assert!(
+        matches!(&effects[..], [Effect::SaveDraft(_)]),
+        "{effects:?}"
+    );
+    // Saved: the editor closes, the folders and the list load again, and
+    // the status bar says so before and after.
+    let effects = app.update(Message::Saved(Ok(())));
+    let [Effect::Places, Effect::Conversations { request, .. }] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert!(app.compose.is_none());
+    assert_eq!(app.notice.as_deref(), Some("Saved in Drafts."));
+    app.update(Message::ConversationsLoaded {
+        request,
+        page: 0,
+        result: Ok((2, vec![conversation("a"), conversation("b")])),
+    });
+    assert_eq!(app.notice.as_deref(), Some("Saved in Drafts."));
+}
+
+#[test]
+fn an_answer_saved_in_drafts_shows_in_the_conversation_it_answers() {
+    let mut app = loaded();
+    let mut open = reading(1);
+    open.answer = Some(answerable());
+    app.reading = Some(open);
+    app.focus = Pane::Reader;
+    press(&mut app, KeyCode::Char('r'));
+    write(&mut app, "Count me in.");
+    press(&mut app, KeyCode::Esc);
+    let effects = press(&mut app, KeyCode::Char('s'));
+    assert!(
+        matches!(
+            &effects[..],
+            [Effect::SaveDraft(Outgoing {
+                kind: OutgoingKind::Reply { message_id, .. },
+                draft: None,
+                ..
+            })] if message_id == "m1"
+        ),
+        "{effects:?}"
+    );
+    // The reader shows the conversation again, now with the draft, and
+    // the status bar goes on saying it was saved.
+    let effects = app.update(Message::Saved(Ok(())));
+    let [
+        Effect::Places,
+        Effect::Conversations { .. },
+        Effect::Conversation { request, id },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(id, "b");
+    app.update(Message::ConversationLoaded {
+        request: *request,
+        result: Ok(with_draft()),
+    });
+    assert_eq!(app.reading.as_ref().unwrap().messages.len(), 2);
+    assert_eq!(app.notice.as_deref(), Some("Saved in Drafts."));
+}
+
+#[test]
+fn enter_in_drafts_opens_the_draft_listed_to_go_on_writing_it() {
+    let mut app = loaded();
+    app.sender = "me@example.test".into();
+    let list = |app: &mut App, folder: char| {
+        press(app, KeyCode::Char('g'));
+        let effects = press(app, KeyCode::Char(folder));
+        let [Effect::Conversations { request, .. }] = effects[..] else {
+            panic!("{effects:?}");
+        };
+        app.update(Message::ConversationsLoaded {
+            request,
+            page: 0,
+            result: Ok((1, vec![conversation("b")])),
+        });
+    };
+    list(&mut app, 'd');
+    let opening = |request| Effect::Conversation {
+        request,
+        id: "b".into(),
+    };
+    assert_eq!(press(&mut app, KeyCode::Enter), [opening(1)]);
+    // Once the conversation shows, its newest draft is asked for.
+    let effects = app.update(Message::ConversationLoaded {
+        request: 1,
+        result: Ok(with_draft()),
+    });
+    let draft = Effect::Draft {
+        request: 1,
+        id: "d1".into(),
+    };
+    assert_eq!(effects, [draft]);
+    assert_eq!(app.notice.as_deref(), Some("Opening the draft…"));
+    // One asked for before comes too late.
+    app.update(Message::DraftOpened {
+        request: 0,
+        id: "d0".into(),
+        result: Ok(draft_content()),
+    });
+    assert!(app.compose.is_none());
+    app.update(Message::DraftOpened {
+        request: 1,
+        id: "d1".into(),
+        result: Ok(draft_content()),
+    });
+    let compose = app.compose.as_ref().unwrap();
+    assert_eq!(compose.draft.as_ref().unwrap().id, "d1");
+    assert_eq!(compose.from, "me@example.test");
+    assert_eq!(compose.to.text(), "sam@proton.me");
+    assert_eq!(compose.subject.text(), "Plans");
+    assert_eq!(compose.body.text(), "See you there.");
+    assert_eq!(app.notice, None);
+    // Unchanged, it closes at once, and nothing is written to Proton.
+    assert!(press(&mut app, KeyCode::Esc).is_empty());
+    assert!(app.compose.is_none() && app.question.is_none());
+    // In any other folder, Enter opens the conversation and no more.
+    list(&mut app, 'i');
+    assert_eq!(press(&mut app, KeyCode::Enter), [opening(2)]);
+    let effects = app.update(Message::ConversationLoaded {
+        request: 2,
+        result: Ok(with_draft()),
+    });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(app.compose.is_none());
+}
+
+#[test]
+fn shift_e_opens_the_draft_of_the_conversation_the_reader_shows() {
+    let mut app = loaded();
+    assert!(press(&mut app, KeyCode::Char('E')).is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Open a conversation to go on writing its draft.")
+    );
+    app.reading = Some(with_messages(&[false, false]));
+    assert!(press(&mut app, KeyCode::Char('E')).is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("This conversation has no draft to go on writing.")
+    );
+    // Its newest draft, unless the message at the reader's top is one.
+    let mut drafts = with_messages(&[false, false, false]);
+    drafts.messages[0].draft = Some("d0".into());
+    drafts.messages[2].draft = Some("d2".into());
+    app.reading = Some(drafts);
+    let draft = |request, id: &str| Effect::Draft {
+        request,
+        id: id.into(),
+    };
+    app.in_view.set(Some(1));
+    assert_eq!(press(&mut app, KeyCode::Char('E')), [draft(1, "d2")]);
+    app.in_view.set(Some(0));
+    assert_eq!(command(&mut app, "edit"), [draft(2, "d0")]);
+    // A draft that opens late never replaces a message being written.
+    press(&mut app, KeyCode::Char('n'));
+    app.update(Message::DraftOpened {
+        request: 2,
+        id: "d0".into(),
+        result: Ok(draft_content()),
+    });
+    assert!(app.compose.as_ref().unwrap().draft.is_none());
+    press(&mut app, KeyCode::Esc);
+    // One that cannot be opened says why.
+    assert_eq!(press(&mut app, KeyCode::Char('E')), [draft(3, "d0")]);
+    app.update(Message::DraftOpened {
+        request: 3,
+        id: "d0".into(),
+        result: Err("d0 is not a draft; nothing was changed".into()),
+    });
+    assert!(app.compose.is_none());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Cannot open the draft: d0 is not a draft; nothing was changed")
+    );
+}
+
+#[test]
+fn a_draft_opened_takes_each_new_file_once_before_it_is_saved_or_sent() {
+    let mut app = loaded();
+    reopen(&mut app);
+    let files = [PathBuf::from("notes.txt"), PathBuf::from("more.txt")];
+    app.compose.as_mut().unwrap().attached = files.iter().map(|file| (file.clone(), 12)).collect();
+    let attach = |file: &PathBuf| {
+        vec![Effect::AttachToDraft {
+            id: "d1".into(),
+            file: file.clone(),
+        }]
+    };
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    assert_eq!(press(&mut app, KeyCode::Char('s')), attach(&files[0]));
+    // The first is the draft's own once Proton has it; the second fails.
+    assert_eq!(
+        app.update(Message::AttachedToDraft(Ok("a1".into()))),
+        attach(&files[1])
+    );
+    assert!(
+        app.update(Message::AttachedToDraft(Err("offline".into())))
+            .is_empty()
+    );
+    assert_eq!(said(&app), Some("Not saved: offline"));
+    let compose = app.compose.as_ref().unwrap();
+    assert_eq!(compose.attached, [(files[1].clone(), 12)]);
+    let held = &compose.draft.as_ref().unwrap().files;
+    let held: Vec<_> = held.iter().map(|file| (&*file.id, &*file.name)).collect();
+    assert_eq!(held, [("a1", "notes.txt")]);
+    // Saved again, only the file still missing is uploaded; then what it
+    // says is written over the same draft, with no file to add.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(press(&mut app, KeyCode::Char('s')), attach(&files[1]));
+    let effects = app.update(Message::AttachedToDraft(Ok("a2".into())));
+    let [Effect::SaveDraft(outgoing)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(outgoing.draft.as_deref(), Some("d1"));
+    assert!(outgoing.attachments.is_empty());
+    // Not saved, it is sent instead, and no file is uploaded again.
+    app.update(Message::Saved(Err("offline".into())));
+    assert_eq!(said(&app), Some("Not saved: offline"));
+    ctrl(&mut app, KeyCode::Char('s'));
+    let effects = press(&mut app, KeyCode::Char('y'));
+    assert!(
+        matches!(
+            &effects[..],
+            [Effect::Send(outgoing)]
+                if outgoing.draft.as_deref() == Some("d1") && outgoing.attachments.is_empty()
+        ),
+        "{effects:?}"
+    );
+    // Sent: the reader shows again the conversation that held it, and the
+    // status bar goes on saying it went.
+    let effects = app.update(Message::Sent(Ok(())));
+    let [
+        Effect::Places,
+        Effect::Conversations { .. },
+        Effect::Conversation { request, id },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(id, "b");
+    assert!(app.compose.is_none());
+    app.update(Message::ConversationLoaded {
+        request: *request,
+        result: Ok(reading(1)),
+    });
+    assert_eq!(app.notice.as_deref(), Some("Sent."));
+}
+
+#[test]
+fn sending_a_draft_opened_uploads_its_new_files_first() {
+    let mut app = loaded();
+    reopen(&mut app);
+    let file = PathBuf::from("notes.txt");
+    app.compose.as_mut().unwrap().attached = vec![(file.clone(), 12)];
+    let attach = [Effect::AttachToDraft {
+        id: "d1".into(),
+        file,
+    }];
+    let send = |app: &mut App| {
+        ctrl(app, KeyCode::Char('s'));
+        press(app, KeyCode::Char('y'))
+    };
+    assert_eq!(send(&mut app), attach);
+    assert_eq!(said(&app), Some("Sending…"));
+    // A file that does not get there leaves the draft unsent, to try again.
+    app.update(Message::AttachedToDraft(Err("offline".into())));
+    assert_eq!(said(&app), Some("Not sent: offline"));
+    assert_eq!(send(&mut app), attach);
+    let effects = app.update(Message::AttachedToDraft(Ok("a2".into())));
+    assert!(
+        matches!(
+            &effects[..],
+            [Effect::Send(outgoing)]
+                if outgoing.draft.as_deref() == Some("d1") && outgoing.attachments.is_empty()
+        ),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn discarding_the_changes_to_a_draft_leaves_it_in_drafts() {
+    let mut app = loaded();
+    reopen(&mut app);
+    write(&mut app, "One more thing. ");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    // Nothing is asked of Proton: the draft there is as it was.
+    assert!(press(&mut app, KeyCode::Char('d')).is_empty());
+    assert!(app.compose.is_none());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("The draft stays in Drafts as it was.")
+    );
+}
+
+#[test]
+fn a_draft_opened_loses_the_files_marked_one_at_a_time_before_it_is_saved() {
+    let mut app = loaded();
+    reopen_marking_its_files(&mut app);
+    let file = PathBuf::from("notes.txt");
+    app.compose.as_mut().unwrap().attached = vec![(file.clone(), 12)];
+    // A file to lose is a change: closing asks.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    assert_eq!(press(&mut app, KeyCode::Char('s')), remove("a1"));
+    assert_eq!(said(&app), Some("Saving in Drafts…"));
+    // The first is gone; the second stays when Proton does not take it off.
+    assert_eq!(app.update(Message::RemovedFromDraft(Ok(()))), remove("a2"));
+    assert!(
+        app.update(Message::RemovedFromDraft(Err("offline".into())))
+            .is_empty()
+    );
+    assert_eq!(said(&app), Some("Not saved: offline"));
+    // Saved again, only the file still there is removed; then the new one
+    // is uploaded, and what the draft says is written over it.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(press(&mut app, KeyCode::Char('s')), remove("a2"));
+    assert_eq!(
+        app.update(Message::RemovedFromDraft(Ok(()))),
+        [Effect::AttachToDraft {
+            id: "d1".into(),
+            file,
+        }]
+    );
+    let effects = app.update(Message::AttachedToDraft(Ok("a3".into())));
+    let [Effect::SaveDraft(outgoing)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(outgoing.draft.as_deref(), Some("d1"));
+    let draft = app.compose.as_ref().unwrap().draft.as_ref().unwrap();
+    let held: Vec<&str> = draft.files.iter().map(|file| &*file.id).collect();
+    assert_eq!(held, ["a3"]);
+}
+
+#[test]
+fn sending_a_draft_opened_removes_the_files_marked_first() {
+    let mut app = loaded();
+    reopen_marking_its_files(&mut app);
+    // Kept after all, the second goes with the message.
+    ctrl(&mut app, KeyCode::Char('a'));
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Delete);
+    press(&mut app, KeyCode::Esc);
+    ctrl(&mut app, KeyCode::Char('s'));
+    // The question names the files that go, not the one to remove.
+    let Some(Question::Send { files, .. }) = &app.question else {
+        panic!("{:?}", app.question);
+    };
+    assert_eq!(files, &["a2.pdf (12 bytes)"]);
+    let send = |app: &mut App| {
+        ctrl(app, KeyCode::Char('s'));
+        press(app, KeyCode::Char('y'))
+    };
+    assert_eq!(press(&mut app, KeyCode::Char('y')), remove("a1"));
+    assert_eq!(said(&app), Some("Sending…"));
+    // A file that is not taken off leaves the draft unsent, to try again.
+    app.update(Message::RemovedFromDraft(Err("offline".into())));
+    assert_eq!(said(&app), Some("Not sent: offline"));
+    assert_eq!(send(&mut app), remove("a1"));
+    let effects = app.update(Message::RemovedFromDraft(Ok(())));
+    assert!(
+        matches!(&effects[..], [Effect::Send(outgoing)] if outgoing.draft.as_deref() == Some("d1")),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn discarding_the_changes_to_a_draft_keeps_the_files_marked_on_it() {
+    let mut app = loaded();
+    reopen_marking_its_files(&mut app);
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    // Nothing is asked of Proton: the draft there holds them still.
+    assert!(press(&mut app, KeyCode::Char('d')).is_empty());
+    assert!(app.compose.is_none());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("The draft stays in Drafts as it was.")
+    );
+}
+
+#[test]
+fn discarding_the_changes_to_a_draft_takes_off_the_files_it_took_since() {
+    let mut app = loaded();
+    reopen(&mut app);
+    app.compose.as_mut().unwrap().attached = vec![(PathBuf::from("notes.txt"), 12)];
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('s'));
+    // Proton has the file, then does not save the draft.
+    app.update(Message::AttachedToDraft(Ok("a9".into())));
+    app.update(Message::Saved(Err("offline".into())));
+    // Nothing else changed, yet closing asks: the draft holds a file more.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    let discard = [Effect::DiscardAdded {
+        id: "d1".into(),
+        attachments: vec!["a9".into()],
+        removed: 0,
+    }];
+    assert_eq!(press(&mut app, KeyCode::Char('d')), discard);
+    assert!(app.compose.is_none());
+    // The draft is said to be as it was only once it is.
+    assert_eq!(app.notice.as_deref(), Some("Discarding the changes…"));
+    let failed = Message::AddedDiscarded {
+        removed: 0,
+        result: Err("offline".into()),
+    };
+    assert!(app.update(failed).is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Cannot take the files added off the draft: offline")
+    );
+    let done = Message::AddedDiscarded {
+        removed: 0,
+        result: Ok(()),
+    };
+    assert!(app.update(done).is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("The draft stays in Drafts as it was.")
+    );
+}
+
+#[test]
+fn a_draft_discarded_after_it_lost_a_file_is_not_said_to_be_as_it_was() {
+    let mut app = loaded();
+    reopen_marking_its_files(&mut app);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('s'));
+    app.update(Message::RemovedFromDraft(Ok(())));
+    app.update(Message::RemovedFromDraft(Err("offline".into())));
+    press(&mut app, KeyCode::Esc);
+    // The file still marked stays; the one removed is gone for good.
+    assert!(press(&mut app, KeyCode::Char('d')).is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("The draft stays in Drafts, without the file already removed from it.")
+    );
+    let both = Message::AddedDiscarded {
+        removed: 2,
+        result: Ok(()),
+    };
+    app.update(both);
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("The draft stays in Drafts, without the 2 files already removed from it.")
     );
 }
 

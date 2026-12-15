@@ -12,7 +12,7 @@ use super::widgets::{self, detail};
 use super::{UiState, theme};
 use crate::app::{
     AnswerKind, ConversationReader, Deletion, InlineImage, Mailbox, Message, MessagePictures,
-    PendingLink, ReaderState,
+    NewFolderFor, PendingLink, ReaderState,
 };
 use crate::downloads::SaveError;
 use crate::mail::{
@@ -22,6 +22,7 @@ use crate::mail::{
 };
 use crate::settings::Reading;
 use ruston_core::html::rich::TableRow;
+use ruston_core::local_labels::LocalLabels;
 
 const SUBJECT_SIZE: f32 = 21.0;
 /// A sender's address beside their name.
@@ -57,6 +58,8 @@ pub(super) struct ReaderView<'a> {
     pub(super) mailbox: &'a Mailbox,
     /// The folders and labels a conversation can be moved to or given.
     pub(super) places: &'a [Folder],
+    /// The labels of this device, and the conversations that carry them.
+    pub(super) local: &'a LocalLabels,
     pub(super) actions_available: bool,
     pub(super) saves: AttachmentSaves<'a>,
     pub(super) reading: Reading,
@@ -242,7 +245,7 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
     // Keep scrolling and message expansion attached to the reader when its
     // parent changes between a side-by-side layout and a compact central pane.
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-reader-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-reader-content")),
         |ui| {
             ui.spacing_mut().scroll = theme::panel_scroll_style();
             let mut scroll = egui::ScrollArea::vertical()
@@ -251,7 +254,7 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
             if std::mem::take(&mut state.scroll_reader_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            let shown = scroll.show(ui, |ui| {
+            scroll.show(ui, |ui| {
                 let (gap, width) = reading_column_place(ui.available_width());
                 ui.horizontal_top(|ui| {
                     ui.add_space(gap);
@@ -260,16 +263,15 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
                         content(ui);
                     });
                 });
-                text_selection_scroll(ui)
+                let down = text_selection_scroll(ui);
+                if down != 0.0 {
+                    ui.scroll_with_delta_animation(
+                        egui::vec2(0.0, -down),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                    ui.ctx().request_repaint();
+                }
             });
-            // Moved as egui's own wheel moves it, so the next frame shows it.
-            if shown.inner != 0.0 {
-                let mut scrolled = shown.state;
-                let most = (shown.content_size.y - shown.inner_rect.height()).max(0.0);
-                scrolled.offset.y = (scrolled.offset.y + shown.inner).clamp(0.0, most);
-                scrolled.store(ui.ctx(), shown.id);
-                ui.ctx().request_repaint();
-            }
         },
     );
 }
@@ -284,12 +286,12 @@ const SELECTION_SCROLL_MOST: f32 = 3000.0;
 
 /// What marks, for a frame, that text of the reader is being selected.
 fn text_drag_id() -> egui::Id {
-    egui::Id::new("reader-text-drag")
+    egui::Id::unique("reader-text-drag")
 }
 
-/// How far down to scroll the reader while its text is being selected: the
-/// wheel's turn, which egui's scroll areas refuse during any drag, and a
-/// pointer held at or past its top or bottom edge, as text views scroll.
+/// How far down to scroll the reader while its text is being selected, for
+/// a pointer held at or past its top or bottom edge, as text views scroll.
+/// The wheel's turn is egui's own, during a drag too.
 fn text_selection_scroll(ui: &egui::Ui) -> f32 {
     let selecting = ui
         .data_mut(|data| data.remove_temp::<bool>(text_drag_id()))
@@ -297,18 +299,14 @@ fn text_selection_scroll(ui: &egui::Ui) -> f32 {
     if !selecting {
         return 0.0;
     }
-    let mut down = -ui.input(|input| input.smooth_scroll_delta.y);
-    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
-        let view = ui.clip_rect();
-        let past = (pointer.y - (view.bottom() - SELECTION_SCROLL_EDGE)).max(0.0)
-            - (view.top() + SELECTION_SCROLL_EDGE - pointer.y).max(0.0);
-        if past != 0.0 {
-            let speed =
-                (past * SELECTION_SCROLL_RATE).clamp(-SELECTION_SCROLL_MOST, SELECTION_SCROLL_MOST);
-            down += speed * ui.input(|input| input.stable_dt).min(0.1);
-        }
-    }
-    down
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return 0.0;
+    };
+    let view = ui.clip_rect();
+    let past = (pointer.y - (view.bottom() - SELECTION_SCROLL_EDGE)).max(0.0)
+        - (view.top() + SELECTION_SCROLL_EDGE - pointer.y).max(0.0);
+    let speed = (past * SELECTION_SCROLL_RATE).clamp(-SELECTION_SCROLL_MOST, SELECTION_SCROLL_MOST);
+    speed * ui.input(|input| input.stable_dt).min(0.1)
 }
 
 /// Text of the reader that can be selected, drawn as `egui::Label` draws
@@ -318,7 +316,7 @@ fn text_selection_scroll(ui: &egui::Ui) -> f32 {
 fn selectable_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
     let (position, galley, response) = label.selectable(true).layout_in_ui(ui);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+        egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text())
     });
     if response.dragged() {
         ui.data_mut(|data| data.insert_temp(text_drag_id(), true));
@@ -403,11 +401,7 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
         })
         .response;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::ProgressIndicator,
-            true,
-            "Loading conversation",
-        )
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Loading conversation")
     });
 }
 
@@ -556,16 +550,20 @@ fn reading_column(
     let summary = mailbox
         .selected_summary()
         .filter(|_| view.actions_available);
-    let newest = detail_data
-        .messages
-        .last()
-        .map(|message| message.id.as_str());
+    let newest = detail_data.messages.last().map(Answered::of);
     if let Some(summary) = summary {
+        // Besides the labels Proton says it carries, those of this device.
+        let local = mailbox
+            .row_conversation(summary)
+            .into_iter()
+            .flat_map(|conversation| view.local.carried_by(conversation))
+            .map(str::to_owned);
+        let carried: Vec<String> = detail_data.labels.iter().cloned().chain(local).collect();
         let buttons = action_buttons(
             mailbox.selected_location(),
             mailbox.folder(),
             view.places,
-            labels_carried(view.places, &detail_data.labels),
+            labels_carried(view.places, &carried),
             flags(summary.unread, summary.starred),
         );
         // An action asked for while another is on its way waits its turn.
@@ -619,11 +617,13 @@ fn land_on(ui: &egui::Ui, top: f32) {
 }
 
 fn conversation_heading(ui: &mut egui::Ui, subject: Option<&str>, count: usize) {
+    let size = theme::text_size(ui, SUBJECT_SIZE);
+    ui.add_space(widgets::title_inset(ui, size));
     selectable_label(
         ui,
         egui::Label::new(
             egui::RichText::new(subject.unwrap_or("(No subject)"))
-                .size(theme::text_size(ui, SUBJECT_SIZE))
+                .size(size)
                 .strong(),
         )
         .wrap(),
@@ -657,7 +657,7 @@ fn action_toolbar(
     mailbox: &Mailbox,
     buttons: Vec<ActionButton<'_>>,
     enabled: bool,
-    newest: Option<&str>,
+    newest: Option<Answered<'_>>,
     messages: &mut Vec<Message>,
 ) {
     let deletes = mailbox.deletes_for_good();
@@ -684,11 +684,15 @@ fn toolbar_row(
     ui: &mut egui::Ui,
     left_width: f32,
     left: impl FnOnce(&mut egui::Ui, &mut Vec<Message>),
-    newest: Option<&str>,
+    newest: Option<Answered<'_>>,
     messages: &mut Vec<Message>,
 ) {
     let height = widgets::icon_button_size(ui).y;
-    let replies = widgets::segmented_width(ui, ANSWERS.len());
+    let replies = if newest.is_some_and(|message| message.draft) {
+        button_width(ui, EDIT_DRAFT)
+    } else {
+        widgets::segmented_width(ui, ANSWERS.len())
+    };
     let both = left_width + 2.0 * ui.spacing().item_spacing.x + replies <= ui.available_width();
     if both {
         ui.allocate_ui_with_layout(
@@ -705,14 +709,34 @@ fn toolbar_row(
     }
 }
 
-/// The replies to `message_id` at the end of what is left of the row.
-fn replies_at_end(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+/// The message the reader's row answers: by its ID, and whether it is a
+/// draft, which is gone on with rather than answered.
+#[derive(Clone, Copy)]
+struct Answered<'a> {
+    message_id: &'a str,
+    draft: bool,
+}
+
+impl<'a> Answered<'a> {
+    fn of(message: &'a MailMessage) -> Self {
+        Self {
+            message_id: &message.id,
+            draft: message.is_draft,
+        }
+    }
+}
+
+/// The replies to `message` at the end of what is left of the row.
+fn replies_at_end(ui: &mut egui::Ui, message: Option<Answered<'_>>, messages: &mut Vec<Message>) {
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
         Layout::right_to_left(Align::Center),
-        |ui| reply_group(ui, message_id, messages),
+        |ui| reply_group(ui, message, messages),
     );
 }
+
+/// What the button that opens a draft in the composer says.
+const EDIT_DRAFT: &str = "Edit draft";
 
 /// The ways to answer a message, as core addresses each from the message
 /// answered.
@@ -722,14 +746,26 @@ const ANSWERS: [(theme::Icon, &str, AnswerKind); 3] = [
     (theme::Icon::Forward, "Forward", AnswerKind::Forward),
 ];
 
-/// Reply, Reply all and Forward as one group, answering `message_id`; held
-/// off while it is not known yet.
-fn reply_group(ui: &mut egui::Ui, message_id: Option<&str>, messages: &mut Vec<Message>) {
+/// Reply, Reply all and Forward as one group, answering `message`; held
+/// off while it is not known yet. A draft has the way to go on writing it
+/// instead.
+fn reply_group(ui: &mut egui::Ui, message: Option<Answered<'_>>, messages: &mut Vec<Message>) {
+    if let Some(Answered {
+        message_id,
+        draft: true,
+    }) = message
+    {
+        let button = egui::Button::new(EDIT_DRAFT).wrap_mode(egui::TextWrapMode::Extend);
+        if ui.add(button).clicked() {
+            messages.push(Message::EditDraft(message_id.to_owned()));
+        }
+        return;
+    }
     let segments = ANSWERS.map(|(icon, label, _)| widgets::Segment::new(icon, label));
     let responses = ui
-        .add_enabled_ui(message_id.is_some(), |ui| widgets::segmented(ui, &segments))
+        .add_enabled_ui(message.is_some(), |ui| widgets::segmented(ui, &segments))
         .inner;
-    let Some(message_id) = message_id else {
+    let Some(Answered { message_id, .. }) = message else {
         return;
     };
     for ((_, _, kind), response) in ANSWERS.iter().zip(responses) {
@@ -809,16 +845,13 @@ fn action_buttons<'a>(
             does: Does::Apply(MailAction::MoveTo(button.destination)),
         })
         .collect();
-    let destinations = move_destinations(location, view, places);
-    if !destinations.is_empty() {
-        buttons.push(ActionButton {
-            icon: theme::Icon::MoveTo,
-            label: "Move to…".to_owned(),
-            selected: None,
-            danger: false,
-            does: Does::MoveTo(destinations),
-        });
-    }
+    buttons.push(ActionButton {
+        icon: theme::Icon::MoveTo,
+        label: "Move to…".to_owned(),
+        selected: None,
+        danger: false,
+        does: Does::MoveTo(move_destinations(location, view, places)),
+    });
     if !labels.is_empty() {
         // Filled, like the star, while the rows carry any.
         let applied = labels.iter().filter(|&&(_, carried)| carried).count();
@@ -878,8 +911,13 @@ fn actions_group(
             }
             Does::MoveTo(destinations) => {
                 widgets::menu_below(ui, &response, |ui| {
-                    if let Some(action) = destination_list(ui, &destinations) {
-                        messages.push(Message::ApplyAction(action));
+                    if let Some(destination) = destination_list(ui, &destinations) {
+                        messages.push(match destination {
+                            Destination::Place(folder) => {
+                                Message::ApplyAction(MailAction::MoveTo(folder))
+                            }
+                            Destination::NewFolder => Message::NewFolder(NewFolderFor::RowsActedOn),
+                        });
                         ui.close();
                     }
                 });
@@ -1000,7 +1038,7 @@ pub(super) fn conversation_menu(
         mailbox.location_of(&row.id),
         places,
         flags(row.unread, row.starred),
-        act,
+        NewFolderFor::Row(row.id.clone()),
         messages,
     );
     let labels = labels_carried(places, &row.labels);
@@ -1031,22 +1069,27 @@ pub(super) fn selection_menu(
         mailbox.selection_location(),
         places,
         group_flags(&mailbox.selected_rows()),
-        Message::ApplyAction,
+        NewFolderFor::RowsActedOn,
         messages,
     );
 }
 
 /// A list menu of the moves out of `location`, Move to among them, and of
-/// `flags`, each asking for the message `act` makes of its action.
+/// `flags`, each acting on `rows`: one row of the list, or those the reader's
+/// toolbar acts on.
 fn action_menu(
     ui: &mut egui::Ui,
     mailbox: &Mailbox,
     location: Option<&Folder>,
     places: &[Folder],
     flags: [FlagButton; 2],
-    act: impl Fn(MailAction) -> Message,
+    rows: NewFolderFor,
     messages: &mut Vec<Message>,
 ) {
+    let act = |action| match &rows {
+        NewFolderFor::Row(row) => Message::ApplyRowAction(row.clone(), action),
+        NewFolderFor::RowsActedOn | NewFolderFor::Itself => Message::ApplyAction(action),
+    };
     ui.set_min_width(200.0);
     // An action asked for while the rows on screen take none would not start.
     let enabled = mailbox.takes_actions();
@@ -1070,14 +1113,15 @@ fn action_menu(
         item(ui, messages, icon, label, MailAction::MoveTo(destination));
     }
     let destinations = move_destinations(location, mailbox.folder(), places);
-    if !destinations.is_empty() {
-        icon_submenu(ui, enabled, theme::Icon::Folder, "Move to…", |ui| {
-            if let Some(action) = destination_list(ui, &destinations) {
-                messages.push(act(action));
-                ui.close();
-            }
-        });
-    }
+    icon_submenu(ui, enabled, theme::Icon::Folder, "Move to…", |ui| {
+        if let Some(destination) = destination_list(ui, &destinations) {
+            messages.push(match destination {
+                Destination::Place(folder) => act(MailAction::MoveTo(folder)),
+                Destination::NewFolder => Message::NewFolder(rows.clone()),
+            });
+            ui.close();
+        }
+    });
     if mailbox.deletes_for_good() {
         let trash = theme::Icon::Trash;
         item(
@@ -1146,26 +1190,40 @@ pub(super) fn move_targets(
         .collect()
 }
 
-/// The places of a Move to menu, each with the icon the sidebar gives it:
-/// the move to the one clicked, if any.
-fn destination_list(ui: &mut egui::Ui, destinations: &[&Folder]) -> Option<MailAction> {
+/// Where a Move to menu was asked to take mail.
+enum Destination {
+    /// A place there is.
+    Place(Folder),
+    /// A folder to make first.
+    NewFolder,
+}
+
+/// The places of a Move to menu, each with the icon the sidebar gives it,
+/// then a folder to make, which stays in view however many they are: the
+/// one clicked, if any.
+fn destination_list(ui: &mut egui::Ui, destinations: &[&Folder]) -> Option<Destination> {
     ui.set_min_width(MENU_MIN_WIDTH);
-    egui::ScrollArea::vertical()
-        .max_height(MENU_MAX_HEIGHT)
-        .show(ui, |ui| {
-            let mut chosen = None;
-            for destination in destinations {
-                if icon_item(ui, folder_icon(destination), destination.name()).clicked() {
-                    chosen = Some(MailAction::MoveTo((*destination).clone()));
+    let mut chosen = None;
+    if !destinations.is_empty() {
+        egui::ScrollArea::vertical()
+            .max_height(MENU_MAX_HEIGHT)
+            .show(ui, |ui| {
+                for destination in destinations {
+                    if icon_item(ui, folder_icon(destination), destination.name()).clicked() {
+                        chosen = Some(Destination::Place((*destination).clone()));
+                    }
                 }
-            }
-            chosen
-        })
-        .inner
+            });
+        ui.separator();
+    }
+    if icon_item(ui, theme::Icon::Plus, "New folder…").clicked() {
+        chosen = Some(Destination::NewFolder);
+    }
+    chosen
 }
 
 /// A menu entry led by its icon.
-fn icon_item(ui: &mut egui::Ui, icon: theme::Icon, label: &str) -> egui::Response {
+pub(super) fn icon_item(ui: &mut egui::Ui, icon: theme::Icon, label: &str) -> egui::Response {
     let layout = egui::Button::new((theme::icon_atom(), label)).atom_ui(ui);
     let color = ui.style().interact(&layout.response).fg_stroke.color;
     theme::paint_atom_icon(ui, &layout, icon, color);
@@ -1191,15 +1249,15 @@ fn icon_submenu(
             ui.style_mut().visuals.widgets.inactive = ui.style().visuals.widgets.open;
         }
         let layout = egui::Button::new((theme::icon_atom(), label))
-            .right_text(SubMenuButton::RIGHT_ARROW)
+            .right_text(SubMenuButton::arrow_atom(None))
             .atom_ui(ui);
         let color = ui.style().interact(&layout.response).fg_stroke.color;
         theme::paint_atom_icon(ui, &layout, icon, color);
         ui.style_mut().visuals.widgets.inactive = resting;
         // Named by its words alone, not by the arrow drawn after them.
-        layout.response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-        });
+        layout
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         SubMenu::new().show(ui, &layout.response, content);
     });
 }
@@ -1230,7 +1288,7 @@ fn wrap_for(ui: &mut egui::Ui, width: f32) {
 fn labels_carried<'a>(places: &'a [Folder], carried: &[String]) -> Vec<(&'a Folder, bool)> {
     places
         .iter()
-        .filter(|place| place.kind() == Some(CustomKind::Label))
+        .filter(|place| matches!(place.kind(), Some(CustomKind::Label | CustomKind::Local)))
         .map(|label| {
             let on = label
                 .custom_id()
@@ -1248,7 +1306,14 @@ fn label_list(ui: &mut egui::Ui, labels: &[(&Folder, bool)]) -> Option<MailActio
         .max_height(MENU_MAX_HEIGHT)
         .show(ui, |ui| {
             let mut switched = None;
-            for &(label, carried) in labels {
+            for (at, &(label, carried)) in labels.iter().enumerate() {
+                // Those only this device keeps come last, under their name.
+                if label.is_local() && !labels[..at].iter().any(|(before, _)| before.is_local()) {
+                    if at > 0 {
+                        ui.separator();
+                    }
+                    widgets::detail(ui, "ON THIS DEVICE");
+                }
                 let mut on = carried;
                 if ui
                     .add(widgets::Checkbox::new(&mut on, label.name()))
@@ -1296,7 +1361,7 @@ fn message_card(
                 // A message alone is answered from the row over it; in a
                 // thread each open one is answered here too, where it is read.
                 if reader.detail().messages.len() > 1 {
-                    replies_at_end(ui, Some(&message.id), messages);
+                    replies_at_end(ui, Some(Answered::of(message)), messages);
                 }
                 ui.separator();
                 theme::selectable_text(ui, |ui| {
@@ -1443,7 +1508,7 @@ fn message_header(
     let identity = sender_identity(message, line);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::CollapsingHeader,
+            egui::Role::DisclosureTriangle,
             true,
             format!("{identity}, {status}"),
         )
@@ -1674,11 +1739,10 @@ fn paint_message_chevron(
     expanded: bool,
     response: Option<&egui::Response>,
 ) {
-    // On the sender's line, wherever text puts it.
-    let icon_center = egui::pos2(
-        rect.left() + 8.0,
-        rect.top() + 11.0 * theme::text_scale(ui.ctx()),
-    );
+    // In the middle of the sender's line, however tall text makes it.
+    let sender = FontId::proportional(theme::ROW_TEXT_SIZE * theme::text_scale(ui.ctx()));
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&sender));
+    let icon_center = egui::pos2(rect.left() + 8.0, rect.top() + line / 2.0);
     let points = chevron_points(icon_center, expanded);
     let color = if response.is_some_and(egui::Response::hovered) {
         ui.visuals().strong_text_color()
@@ -2305,7 +2369,7 @@ fn block(
                 // A picture the message carries, no wider than the pane.
                 Found::Picture(attachment, picture) => {
                     let texture = texture(ui, pictures.message_id, attachment, picture);
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let width = size.x.min(ui.available_width());
                     let shown = ui.add(
                         egui::Image::new(&texture)

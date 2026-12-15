@@ -40,6 +40,16 @@ discarded, or left behind by signing out, so undo cannot bring back another
 draft or a typed password. A message being written when Proton ends the
 session stays in memory, never on disk, for the same account's next sign-in:
 another account's sign-in, discarding it or closing Ruston drops it.
+A message leaves the device before it is sent only when you choose **Save
+draft**: it then goes to Proton's Drafts folder, encrypted to your own address
+like any draft, and the desktop keeps no copy of its own. **Always save
+drafts when closing**, under Settings › Writing and off by default, makes
+that choice for you when you close a written message; nothing goes to Proton
+while you write either way. A message password is
+held in memory while the message is written, wiped when the message is sent or
+closed, never saved with a draft and never shown unless you ask; its field
+keeps no undo history. The password hint is not encrypted: Proton and whoever
+opens the message's link can read it.
 
 Passwords and codes typed at sign-in are kept in buffers with room reserved
 for them, so typing does not move them and leave earlier copies behind, and
@@ -321,6 +331,22 @@ and the IDs of the messages that check found in Trash and Spam: Proton's own
 identifiers, with no subject, sender, address or content. Turning the choice
 off, signing out of the account, or another account signing in under its
 profile deletes the file. The demo never writes one.
+
+The labels an account keeps on this device (**On this device** in the
+sidebar, `local-labels` in the CLI) have a file of their own, in a
+`local-labels` folder beside the saved sessions, named with a SHA-256 digest
+of the account's Proton ID: each label's name and color, as you typed and
+chose them, and the IDs of the conversations that carry it, which are Proton's
+own identifiers, with no subject, sender, address or content. On Unix only
+your user can read the folder and the file, but the file is not encrypted, so
+a label's name is readable by whoever can read your files. None of it is sent
+to Proton: to list such a label, Ruston Mail asks Proton for those
+conversations by their IDs, as it would to open each of them. A file that
+cannot be read is renamed with `.unreadable` added instead of being written
+over. Signing out does not delete the file: the labels wait for the account,
+and both apps read them only for the account that is signed in, never for
+another one. To remove them, delete each label before signing out, or delete
+the file. The demo keeps its labels in memory only.
 
 Signing out first removes local session metadata and credentials, then tries
 to revoke the server session for up to 30 seconds. If the access token has

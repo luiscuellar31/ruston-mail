@@ -63,9 +63,9 @@ pub(super) fn show(
                     let body_height = measure.min_rect().height();
                     let centered_top = viewport_top + (viewport_height - body_height) * 0.5;
                     ui.add_space((centered_top - ui.cursor().top()).max(24.0));
-                    let response = body(ui, app, show_password, messages);
-                    ui.add_space(24.0);
-                    response
+                    // The panel's own margin is the room under the group: more
+                    // here would make a window scroll that the group fits in.
+                    body(ui, app, show_password, messages)
                 })
                 .inner
         })
@@ -75,7 +75,7 @@ pub(super) fn show(
 }
 
 fn version_overlay(context: &egui::Context) -> egui::Response {
-    egui::Area::new(egui::Id::new("login-version"))
+    egui::Area::new(egui::Id::unique("login-version"))
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -5.0))
         .interactable(false)
         .fade_in(false)
@@ -143,7 +143,7 @@ fn theme_toggle(
             Appearance::Dark,
         ),
     };
-    let response = icon_button(ui, icon, label);
+    let response = icon_button(ui, icon, label, theme::ICON_BUTTON_MIN_SIZE.y);
     if response.clicked() {
         messages.push(Message::SetAppearance(next));
     }
@@ -152,13 +152,20 @@ fn theme_toggle(
 
 /// A button that shows an icon and is announced by `label`; it is disabled
 /// inside a disabled `ui`.
-fn icon_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str) -> egui::Response {
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: egui::ImageSource<'static>,
+    label: &str,
+    height: f32,
+) -> egui::Response {
     let image = egui::Image::new(icon)
         .fit_to_exact_size(egui::Vec2::splat(16.0))
         .tint(theme::colors(ui).muted);
     let enabled = ui.is_enabled();
-    let response = ui.add(egui::Button::image(image).min_size(theme::ICON_BUTTON_MIN_SIZE));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let response = ui.add(
+        egui::Button::image(image).min_size(egui::vec2(theme::ICON_BUTTON_MIN_SIZE.x, height)),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response.on_hover_text(label)
 }
 
@@ -395,7 +402,7 @@ fn submit_button(ui: &mut egui::Ui, label: &str, busy: bool) -> bool {
             // screen readers still hear it as unavailable.
             widgets::busy_visuals(ui);
             ui.add(button.sense(egui::Sense::hover()))
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label));
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, label));
             false
         } else {
             ui.add(button).clicked()
@@ -439,8 +446,10 @@ fn edit_secret_field(
     messages: &mut Vec<Message>,
 ) -> egui::Response {
     let name = field_label(ui, label);
+    // The button is drawn wider than its least width: its icon between a
+    // button's padding. A row that kept less would end past the other fields.
     let width =
-        (ui.available_width() - theme::ICON_BUTTON_MIN_SIZE.x - ui.spacing().item_spacing.x)
+        (ui.available_width() - widgets::icon_button_width(ui) - ui.spacing().item_spacing.x)
             .max(1.0);
     let mut unseen = String::new();
     let response = ui
@@ -456,7 +465,7 @@ fn edit_secret_field(
                 .labelled_by(name.id);
             keep_no_history(ui.ctx(), response.id);
             submit_on_enter(ui, &response, busy, messages);
-            password_toggle(ui, show_password, busy);
+            password_toggle(ui, show_password, busy, response.rect.height());
             response
         })
         .inner;
@@ -482,7 +491,7 @@ const FOCUSED_STEP: &str = "sign-in-focused-step";
 /// Puts the cursor in the first empty field the first time a step shows, or
 /// in the last field when all are filled, so typing can start at once.
 fn focus_on_arrival(ui: &egui::Ui, step: SignInStep, fields: &[StepField]) {
-    let shown = egui::Id::new(FOCUSED_STEP);
+    let shown = egui::Id::unique(FOCUSED_STEP);
     if ui.is_sizing_pass() || ui.data(|data| data.get_temp::<SignInStep>(shown)) == Some(step) {
         return;
     }
@@ -497,7 +506,7 @@ fn focus_on_arrival(ui: &egui::Ui, step: SignInStep, fields: &[StepField]) {
 /// Lets the next step, or the same one shown again after an attempt or a
 /// visit to the mailbox, put the cursor in its fields.
 pub(super) fn forget_focus(context: &egui::Context) {
-    context.data_mut(|data| data.remove::<SignInStep>(egui::Id::new(FOCUSED_STEP)));
+    context.data_mut(|data| data.remove::<SignInStep>(egui::Id::unique(FOCUSED_STEP)));
 }
 
 /// What a field shows. The invisible measuring pass only needs its size, and
@@ -509,14 +518,20 @@ fn measured<'a>(ui: &egui::Ui, value: &'a mut String, unseen: &'a mut String) ->
 
 /// Sign-in fields keep no undo history: it would hold what was typed,
 /// passwords included, for anyone at the window after signing out.
-fn keep_no_history(context: &egui::Context, field: egui::Id) {
+pub(super) fn keep_no_history(context: &egui::Context, field: egui::Id) {
     if let Some(mut state) = egui::TextEdit::load_state(context, field) {
         state.clear_undoer();
         egui::TextEdit::store_state(context, field, state);
     }
 }
 
-fn password_toggle(ui: &mut egui::Ui, show_password: &mut bool, busy: bool) -> egui::Response {
+/// The button that shows or hides a password, as tall as the field it ends.
+pub(super) fn password_toggle(
+    ui: &mut egui::Ui,
+    show_password: &mut bool,
+    busy: bool,
+    height: f32,
+) -> egui::Response {
     let (icon, label) = if *show_password {
         (
             egui::include_image!("../../assets/icons/bootstrap/eye-slash.svg"),
@@ -529,7 +544,7 @@ fn password_toggle(ui: &mut egui::Ui, show_password: &mut bool, busy: bool) -> e
         )
     };
     let response = ui
-        .add_enabled_ui(!busy, |ui| icon_button(ui, icon, label))
+        .add_enabled_ui(!busy, |ui| icon_button(ui, icon, label, height))
         .inner;
     if response.clicked() {
         *show_password = !*show_password;
@@ -586,7 +601,7 @@ fn footer(ui: &mut egui::Ui) -> egui::Rect {
                 .color(color),
         );
         ui.add(
-            egui::AtomLayout::new((
+            egui::WidgetAtom::new((
                 egui::RichText::new("Made with")
                     .size(theme::text_size(ui, theme::FOOTNOTE_SIZE))
                     .color(color),

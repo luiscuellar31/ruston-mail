@@ -405,6 +405,7 @@ impl App {
             // The account added is open now.
             self.adding_account = None;
         }
+        self.open_local_labels();
         self.auth_state = AuthState::Authenticated { email };
         let draft = self.restore_parked_draft();
 

@@ -18,6 +18,8 @@ use std::collections::HashMap;
 const CONVERSATION_BODY_FETCH_CONCURRENCY: usize = 3;
 /// How many sender key lookups run at once when a conversation opens.
 const SENDER_KEY_CONCURRENCY: usize = 3;
+/// How many requests for conversations by their IDs run at once.
+const BY_ID_CONCURRENCY: usize = 3;
 /// How many messages a search finds when its options give no limit.
 const DEFAULT_SEARCH_LIMIT: u32 = 25;
 /// How many messages the search for a reference asks for: one is the
@@ -380,6 +382,37 @@ impl Client {
     ) -> Result<(u32, Vec<Conversation>)> {
         let q = folder_page(folder, page, page_size, options);
         api::conversations::list_conversations(self.http(), &q).await
+    }
+
+    /// The conversations among `ids` that `options` show, as All mail holds
+    /// them, asked for [`api::MAX_IDS_PER_REQUEST`] at a time, since a
+    /// request's address takes only so many. One that is gone is left out,
+    /// and so is any that was not asked for.
+    pub async fn conversations_by_id(
+        &self,
+        ids: &[String],
+        options: ListOptions,
+    ) -> Result<Vec<Conversation>> {
+        let parts: Vec<Vec<String>> = ids
+            .chunks(api::MAX_IDS_PER_REQUEST)
+            .map(<[String]>::to_vec)
+            .collect();
+        let found: Vec<Vec<Conversation>> = stream::iter(parts)
+            .map(|part| async move {
+                let size = u32::try_from(part.len()).unwrap_or(u32::MAX);
+                let q = ListQuery {
+                    ids: part,
+                    ..folder_page("all-mail", 0, size, options)
+                };
+                let (_, mut found) =
+                    api::conversations::list_conversations(self.http(), &q).await?;
+                found.retain(|conversation| q.ids.contains(&conversation.id));
+                Ok::<_, Error>(found)
+            })
+            .buffered(BY_ID_CONCURRENCY)
+            .try_collect()
+            .await?;
+        Ok(found.into_iter().flatten().collect())
     }
 
     fn search_query(&self, opts: &SearchOpts) -> Result<ListQuery> {

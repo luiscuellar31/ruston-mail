@@ -8,12 +8,12 @@ use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
     App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
-    MIN_READER_WIDTH, Mailbox, Message, Notice, SettingsSection, UndoMove, compact_layout,
-    panel_ratios, panel_widths, widths_beside_rail,
+    MIN_READER_WIDTH, Mailbox, Message, NewFolderFor, Notice, PlaceDialog, PlaceTask,
+    SettingsSection, UndoMove, compact_layout, panel_ratios, panel_widths, widths_beside_rail,
 };
 use crate::mail::{
-    ConversationSummary, CustomKind, Folder, ListFilter, ListOrder, MailFolder, MailboxError,
-    PlaceLook,
+    ConversationSummary, CustomKind, Folder, LABEL_COLORS, ListFilter, ListOrder, MailFolder,
+    MailboxError, PlaceLook,
 };
 use crate::settings::{ComposePlacement, Panels};
 
@@ -42,11 +42,17 @@ pub(super) enum CompactView {
     Reader,
 }
 
+/// Where egui keeps the state of a panel of the window's root `Ui`: under
+/// that `Ui`'s id, salted with the panel's name.
+pub(super) fn panel_id(name: &str) -> egui::Id {
+    egui::ViewportId::ROOT.root_ui_id().with(name)
+}
+
 pub(super) fn reset_panel_sizes(context: &egui::Context) {
     // egui's remembered widths take precedence over each panel's default_size.
     context.data_mut(|data| {
-        for id in [SIDEBAR_PANEL_ID, CONVERSATION_PANEL_ID] {
-            data.remove::<egui::containers::panel::PanelState>(egui::Id::new(id));
+        for name in [SIDEBAR_PANEL_ID, CONVERSATION_PANEL_ID] {
+            data.remove::<egui::containers::panel::PanelState>(panel_id(name));
         }
     });
 }
@@ -437,6 +443,7 @@ fn reading_pane(
         let view = reader::ReaderView {
             mailbox,
             places: app.folders(),
+            local: app.local_labels(),
             actions_available: app.mailbox_actions_available(),
             saves: reader::AttachmentSaves {
                 saving: app.saving_attachment(),
@@ -465,7 +472,7 @@ fn sidebar(
     messages: &mut Vec<Message>,
 ) -> egui::scroll_area::ScrollAreaOutput<()> {
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-folder-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-folder-content")),
         |ui| {
             let available = ui.available_rect_before_wrap();
             let account = egui::Panel::bottom("sidebar-account-actions")
@@ -479,7 +486,7 @@ fn sidebar(
             // but only while the height is new: a block too tall to fit at
             // all would otherwise ask for every frame.
             let height = account.response.rect.height();
-            let measured = ui.id().with("sidebar-account-height");
+            let measured = ui.scope_id().with("sidebar-account-height");
             let remeasured = ui.ctx().data_mut(|data| {
                 let changed = data.get_temp::<f32>(measured) != Some(height);
                 data.insert_temp(measured, height);
@@ -526,7 +533,7 @@ fn sidebar_content(
     place: SidebarPlace,
     messages: &mut Vec<Message>,
 ) {
-    let fold = widgets::icon_button_size(ui);
+    let fold = widgets::icon_button_width(ui);
     let title = ui
         .scope(|ui| {
             if place != SidebarPlace::Column {
@@ -536,7 +543,7 @@ fn sidebar_content(
             // sidebar its room at the right, in a row as tall as that button:
             // centered on a shorter title, its top would stick out above the
             // sidebar's scroll area, which cuts it off.
-            ui.set_max_width(ui.available_width() - fold.x - ui.spacing().item_spacing.x);
+            ui.set_max_width(ui.available_width() - fold - ui.spacing().item_spacing.x);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), title_row_height(ui)),
                 Layout::left_to_right(Align::Center),
@@ -545,23 +552,10 @@ fn sidebar_content(
             .inner
         })
         .inner;
-    if place == SidebarPlace::Column {
-        let button = egui::Rect::from_center_size(
-            egui::pos2(ui.max_rect().right() - fold.x / 2.0, title.rect.center().y),
-            fold,
-        );
-        // Placed by hand, in a child that takes no room from the sidebar: a
-        // button counted in its width would widen it on every frame.
-        if ui
-            .new_child(egui::UiBuilder::new().max_rect(button))
-            .add(widgets::IconButton::new(
-                theme::Icon::Sidebar,
-                "Hide sidebar",
-            ))
-            .clicked()
-        {
-            messages.push(Message::FoldSidebar(true));
-        }
+    if place == SidebarPlace::Column
+        && row_end_button(ui, title.rect, theme::Icon::Sidebar, "Hide sidebar").clicked()
+    {
+        messages.push(Message::FoldSidebar(true));
     }
     ui.add_space(12.0);
 
@@ -583,10 +577,12 @@ fn sidebar_content(
 
     // The account's own folders and labels each come under a heading, as
     // in Proton's web client, so a folder of its own is not read as one of
-    // Proton's.
+    // Proton's; the labels only this device keeps come under one that says
+    // so.
     for (heading, kind) in [
         ("FOLDERS", CustomKind::Folder),
         ("LABELS", CustomKind::Label),
+        ("ON THIS DEVICE", CustomKind::Local),
     ] {
         let places: Vec<_> = app
             .folders()
@@ -594,24 +590,258 @@ fn sidebar_content(
             .filter(|folder| folder.kind() == Some(kind))
             .cloned()
             .collect();
-        if !places.is_empty() {
-            ui.add_space(14.0);
-            widgets::detail(ui, heading);
-            for place in places {
-                let look = app.place_look(&place);
-                if look.depth == 0 {
-                    folder_button(ui, mailbox, current, place, look, messages);
-                } else {
-                    // A subfolder sits under its parent, indented a step
-                    // for each folder it is in.
-                    let mut row = ui.available_rect_before_wrap();
-                    row.min.x += f32::from(look.depth) * SUBFOLDER_INDENT;
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
-                        folder_button(ui, mailbox, current, place, look, messages);
-                    });
+        // Each heading stays without any place under it, for its button to
+        // make the first.
+        ui.add_space(PLACES_HEADING_GAP);
+        let row = places_heading(ui, heading);
+        let (new, make) = match kind {
+            CustomKind::Folder => ("New folder", Message::NewFolder(NewFolderFor::Itself)),
+            CustomKind::Label => ("New label", Message::NewLabel),
+            CustomKind::Local => ("New label on this device", Message::NewLocalLabel),
+        };
+        if row_end_button(ui, row, theme::Icon::Plus, new).clicked() {
+            messages.push(make);
+        }
+        for place in places {
+            let look = app.place_look(&place);
+            // A subfolder sits under its parent, indented a step for each
+            // folder it is in.
+            let mut row = ui.available_rect_before_wrap();
+            row.min.x += f32::from(look.depth) * SUBFOLDER_INDENT;
+            let button = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                    folder_button(ui, mailbox, current, place.clone(), look, messages)
+                })
+                .inner;
+            button.context_menu(|ui| place_menu(ui, app, &place, messages));
+        }
+    }
+}
+
+/// What can be done with a folder or a label of the account's own: the menu
+/// a right click opens on it in the sidebar, and the one the button beside
+/// its name opens over its list.
+fn place_menu(ui: &mut egui::Ui, app: &App, place: &Folder, messages: &mut Vec<Message>) {
+    ui.set_min_width(PLACE_MENU_WIDTH);
+    let folder = place.kind() == Some(CustomKind::Folder);
+    let mut chosen = None;
+    if app.takes_folder_inside(place)
+        && reader::icon_item(ui, theme::Icon::Plus, "New folder inside…").clicked()
+    {
+        chosen = Some(Message::NewFolderInside(place.clone()));
+    }
+    let edit = if folder { "Rename…" } else { "Edit…" };
+    if reader::icon_item(ui, theme::Icon::Rename, edit).clicked() {
+        chosen = Some(Message::EditPlace(place.clone()));
+    }
+    if reader::icon_item(ui, theme::Icon::Trash, "Delete…").clicked() {
+        chosen = Some(Message::DeletePlace(place.clone()));
+    }
+    if let Some(chosen) = chosen {
+        messages.push(chosen);
+        ui.close();
+    }
+}
+
+/// The button over the list of a folder or a label of the account's own
+/// that opens what can be done with it, for those who do not right-click.
+fn place_menu_button(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mut Vec<Message>) {
+    let place = mailbox.folder();
+    let name = match place.kind() {
+        Some(CustomKind::Folder) => "Folder options",
+        Some(CustomKind::Label | CustomKind::Local) => "Label options",
+        None => return,
+    };
+    if mailbox.shown_search_query().is_some() {
+        return;
+    }
+    let button = ui.add(widgets::IconButton::new(theme::Icon::More, name));
+    widgets::menu_below(ui, &button, |ui| place_menu(ui, app, place, messages));
+}
+
+/// A heading over the places the account made, in a row as tall as the
+/// button the folders' carries, so both headings sit alike.
+fn places_heading(ui: &mut egui::Ui, heading: &str) -> egui::Rect {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), widgets::icon_button_size(ui).y),
+        Layout::left_to_right(Align::Center),
+        |ui| widgets::detail(ui, heading),
+    )
+    .response
+    .rect
+}
+
+/// An icon button at the end of `row` of the sidebar, in its middle: the one
+/// that folds the sidebar beside its title, the one that makes a folder
+/// beside the folders' heading. It ends where the places do, so its icon ends
+/// where their unread counts do. Placed by hand, in a child that takes no
+/// room from the sidebar: a button counted in its width would widen it on
+/// every frame.
+fn row_end_button(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    icon: theme::Icon,
+    label: &str,
+) -> egui::Response {
+    let size = egui::vec2(
+        widgets::icon_button_width(ui),
+        widgets::icon_button_size(ui).y,
+    );
+    let place = egui::Rect::from_center_size(
+        egui::pos2(ui.max_rect().right() - size.x / 2.0, row.center().y),
+        size,
+    );
+    ui.new_child(egui::UiBuilder::new().max_rect(place))
+        .add(widgets::IconButton::new(icon, label))
+}
+
+/// The dialog of a folder or a label of the account's own: its name and a
+/// label's color, to make it or to change it, or whether to delete it; and
+/// why Proton left it as it was. It is the window's question, as the link's
+/// is.
+pub(super) fn place_dialog(
+    context: &egui::Context,
+    dialog: &PlaceDialog,
+    messages: &mut Vec<Message>,
+) {
+    let folder = dialog.kind() == CustomKind::Folder;
+    let local = dialog.kind() == CustomKind::Local;
+    let heading = match (&dialog.task, dialog.moving()) {
+        (
+            PlaceTask::Make {
+                inside: Some(parent),
+                ..
+            },
+            _,
+        ) => format!("New folder in {}", parent.name()),
+        (PlaceTask::Make { .. }, _) if local => "New label on this device".to_owned(),
+        (PlaceTask::Make { .. }, _) if !folder => "New label".to_owned(),
+        (PlaceTask::Make { .. }, 0) => "New folder".to_owned(),
+        (PlaceTask::Make { .. }, 1) => "Move to a new folder".to_owned(),
+        (PlaceTask::Make { .. }, rows) => format!("Move {rows} conversations to a new folder"),
+        (PlaceTask::Edit { .. }, _) if folder => "Rename folder".to_owned(),
+        (PlaceTask::Edit { .. }, _) => "Edit label".to_owned(),
+        (PlaceTask::Delete { place, .. }, _) => format!("Delete {}?", place.name()),
+    };
+    let (confirm, emphasis) = match (&dialog.task, dialog.busy, dialog.moving()) {
+        (PlaceTask::Make { .. }, true, _) => ("Creating…", widgets::Emphasis::Primary),
+        (PlaceTask::Make { .. }, false, 0) => ("Create", widgets::Emphasis::Primary),
+        (PlaceTask::Make { .. }, false, _) => ("Create and move", widgets::Emphasis::Primary),
+        (PlaceTask::Edit { .. }, true, _) => ("Saving…", widgets::Emphasis::Primary),
+        (PlaceTask::Edit { .. }, false, _) => ("Save", widgets::Emphasis::Primary),
+        (PlaceTask::Delete { .. }, true, _) => ("Deleting…", widgets::Emphasis::Danger),
+        (PlaceTask::Delete { .. }, false, _) => ("Delete", widgets::Emphasis::Danger),
+    };
+    let closed = widgets::dialog(context, "place-prompt", &heading, |ui| {
+        let entered = match &dialog.task {
+            PlaceTask::Delete { inside, .. } => {
+                ui.label(deletion_detail(folder, *inside));
+                false
+            }
+            PlaceTask::Make { .. } | PlaceTask::Edit { .. } => {
+                let entered = place_name_field(ui, dialog, messages);
+                if let Some(chosen) = dialog.color {
+                    ui.add_enabled_ui(!dialog.busy, |ui| color_choice(ui, chosen, messages));
+                }
+                if local {
+                    widgets::detail(ui, LOCAL_LABEL_NOTE);
+                }
+                entered
+            }
+        };
+        if let Some(error) = &dialog.error {
+            ui.label(egui::RichText::new(error.message()).color(theme::colors(ui).danger));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let cancel = widgets::dialog_button("Cancel", widgets::Emphasis::Secondary);
+            if ui.add_enabled(!dialog.busy, cancel).clicked() {
+                messages.push(Message::CancelPlace);
+            }
+            let confirm = widgets::dialog_button(confirm, emphasis);
+            if ui.add_enabled(dialog.can_confirm(), confirm).clicked() || entered {
+                messages.push(Message::ConfirmPlace);
+            }
+        });
+    });
+    if closed {
+        messages.push(Message::CancelPlace);
+    }
+}
+
+/// The field for the name of a folder or a label: whether Enter was pressed
+/// in it.
+fn place_name_field(ui: &mut egui::Ui, dialog: &PlaceDialog, messages: &mut Vec<Message>) -> bool {
+    let hint = match dialog.kind() {
+        CustomKind::Folder => "Folder name",
+        CustomKind::Label | CustomKind::Local => "Label name",
+    };
+    let mut name = dialog.name.clone();
+    let field = ui.add_enabled(
+        !dialog.busy,
+        widgets::text_field(ui, &mut name)
+            .id(egui::Id::unique(PLACE_NAME_FIELD))
+            .hint_text(hint)
+            .desired_width(f32::INFINITY),
+    );
+    // The hint is only a placeholder, so the field gets a name of its own.
+    ui.ctx()
+        .accesskit_node_builder(field.id, |node| node.set_label(hint));
+    if field.changed() {
+        messages.push(Message::PlaceName(name));
+    }
+    // Asked before the field takes the focus back, which Enter took.
+    let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    // It opens ready to be typed in, and is again after a try that failed.
+    if !dialog.busy && ui.memory(|memory| memory.focused().is_none()) {
+        field.request_focus();
+    }
+    entered
+}
+
+/// What deleting a folder, with `inside` folders in it, or a label does.
+fn deletion_detail(folder: bool, inside: usize) -> String {
+    if !folder {
+        return "The label comes off every conversation that carries it. The conversations stay \
+            where they are."
+            .to_owned();
+    }
+    let with_it = match inside {
+        0 => String::new(),
+        1 => " The folder inside it is deleted with it.".to_owned(),
+        inside => format!(" The {inside} folders inside it are deleted with it."),
+    };
+    format!("{FOLDER_DELETION}{with_it}")
+}
+
+/// The colors Proton takes for a label, as dots, the chosen one ringed.
+fn color_choice(ui: &mut egui::Ui, chosen: [u8; 3], messages: &mut Vec<Message>) {
+    let size = theme::text_size(ui, COLOR_DOT_SIZE);
+    // Two rows of ten where the dialog is wide enough, the darker of each
+    // color under it.
+    for row in LABEL_COLORS.chunks(LABEL_COLORS.len() / 2) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(COLOR_DOT_GAP, COLOR_DOT_GAP);
+            for &(color, name) in row {
+                let on = color == chosen;
+                let (rect, dot) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
+                let [r, g, b] = color;
+                let fill = Color32::from_rgb(r, g, b);
+                let ring = ui.visuals().widgets.inactive.fg_stroke.color;
+                let painter = ui.painter();
+                painter.circle_filled(rect.center(), size / 2.0 - 4.0, fill);
+                if on {
+                    painter.circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(2.0, ring));
+                } else if dot.hovered() && ui.is_enabled() {
+                    painter.circle_stroke(rect.center(), size / 2.0 - 1.0, Stroke::new(1.0, ring));
+                }
+                dot.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), on, name)
+                });
+                if dot.on_hover_text(name).clicked() && !on {
+                    messages.push(Message::PlaceColor(color));
                 }
             }
-        }
+        });
     }
 }
 
@@ -660,7 +890,14 @@ fn sidebar_account(ui: &mut egui::Ui, app: &App, messages: &mut Vec<Message>) {
             )),
         );
         if sending {
-            logout = logout.on_disabled_hover_text("Available once the message is sent");
+            let saving = app
+                .compose()
+                .is_some_and(|draft| draft.sending() == crate::app::Sending::Saving);
+            logout = logout.on_disabled_hover_text(if saving {
+                "Available once the draft is saved"
+            } else {
+                "Available once the message is sent"
+            });
         }
         if logout.clicked() {
             messages.push(Message::Logout);
@@ -677,7 +914,7 @@ fn accounts_menu(
     messages: &mut Vec<Message>,
 ) -> egui::Response {
     let chevron = egui::Atom::custom(
-        egui::Id::new(ACCOUNT_CHEVRON_ATOM_ID),
+        egui::IdSalt::new(ACCOUNT_CHEVRON_ATOM_ID),
         egui::Vec2::splat(ACCOUNT_CHEVRON_SIZE),
     );
     let button = egui::Button::new((label, chevron))
@@ -781,7 +1018,7 @@ const ACCOUNT_CHEVRON_ATOM_ID: &str = "account-chevron";
 /// The room the accounts menu's chevron takes after the address.
 const ACCOUNT_CHEVRON_SIZE: f32 = 12.0;
 
-fn new_message_button(ui: &mut egui::Ui) -> egui::AtomLayoutResponse {
+fn new_message_button(ui: &mut egui::Ui) -> egui::WidgetAtomResponse {
     let width = ui.available_width();
     ui.scope(|ui| {
         widgets::primary_visuals(ui);
@@ -790,7 +1027,7 @@ fn new_message_button(ui: &mut egui::Ui) -> egui::AtomLayoutResponse {
             egui::RichText::new("New message")
                 .size(theme::text_size(ui, theme::BODY_SIZE))
                 .color(theme::ON_ACCENT)
-                .atom_id(egui::Id::new(NEW_MESSAGE_LABEL_ID)),
+                .atom_id(egui::IdSalt::new(NEW_MESSAGE_LABEL_ID)),
             egui::Atom::grow(),
         ))
         .min_size(egui::vec2(width, theme::text_size(ui, NEW_MESSAGE_HEIGHT)))
@@ -809,7 +1046,7 @@ fn folder_button(
     folder: Folder,
     look: PlaceLook,
     messages: &mut Vec<Message>,
-) {
+) -> egui::Response {
     let icon = folder_icon(&folder);
     let unread = mailbox
         .counts()
@@ -823,6 +1060,7 @@ fn folder_button(
     if response.clicked() {
         messages.push(Message::SelectFolder(folder));
     }
+    response
 }
 
 /// One place of the sidebar: its icon, in `icon_color` or else its text's,
@@ -837,7 +1075,7 @@ fn place_button(
     unread: Option<u32>,
     selected: bool,
 ) -> egui::Response {
-    let text = place_text(ui, name, selected).atom_id(egui::Id::new(FOLDER_NAME_ATOM_ID));
+    let text = place_text(ui, name, selected).atom_id(egui::IdSalt::new(FOLDER_NAME_ATOM_ID));
     let mut button = egui::Button::new((theme::icon_atom(), text))
         .gap(ui.spacing().icon_spacing + 3.0)
         .wrap_mode(egui::TextWrapMode::Truncate)
@@ -862,7 +1100,7 @@ fn place_button(
     theme::paint_atom_icon(ui, &layout, icon, icon_color);
     if selected
         && super::fonts::single_weight(ui.ctx())
-        && let Some(rect) = layout.rect(egui::Id::new(FOLDER_NAME_ATOM_ID))
+        && let Some(rect) = layout.rect(egui::IdSalt::new(FOLDER_NAME_ATOM_ID))
     {
         // The bundled font has one weight. A second pass one physical pixel
         // to the right reads as bold at every display density; the system's
@@ -885,7 +1123,7 @@ fn place_button(
             || name.to_owned(),
             |count| format!("{name}, {count} unread"),
         );
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
     });
     response
 }
@@ -893,7 +1131,7 @@ fn place_button(
 /// Lays out a place of the sidebar. egui's grey hover is brighter than the
 /// soft violet of the selection; a place under the pointer gets a quieter
 /// tint of it.
-fn place_layout(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::AtomLayoutResponse {
+fn place_layout(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::WidgetAtomResponse {
     ui.scope(|ui| {
         let colors = theme::colors(ui);
         let widgets = &mut ui.visuals_mut().widgets;
@@ -938,8 +1176,7 @@ fn back_to_mail_button(ui: &mut egui::Ui) -> egui::Response {
     let color = ui.style().interact(&layout.response).fg_stroke.color;
     theme::paint_atom_icon(ui, &layout, theme::Icon::Back, color);
     let response = layout.response;
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Back to mail"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back to mail"));
     response
 }
 
@@ -1059,6 +1296,11 @@ fn folded_sidebar(ui: &mut egui::Ui, app: &App, mailbox: &Mailbox, messages: &mu
             for (kind, icon, name) in [
                 (CustomKind::Folder, theme::Icon::Folder, "Folders"),
                 (CustomKind::Label, theme::Icon::Label, "Labels"),
+                (
+                    CustomKind::Local,
+                    theme::Icon::Device,
+                    "Labels on this device",
+                ),
             ] {
                 let places: Vec<&Folder> = app
                     .folders()
@@ -1164,8 +1406,7 @@ fn rail_button(
             theme::ACCENT,
         );
     }
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, chosen, name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
     response.on_hover_text(name)
 }
 
@@ -1184,8 +1425,7 @@ fn rail_new_message(ui: &mut egui::Ui) -> egui::Response {
         .inner;
     theme::paint_atom_icon(ui, &layout, theme::Icon::Compose, theme::ON_ACCENT);
     let response = layout.response;
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New message"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New message"));
     response.on_hover_text("New message")
 }
 
@@ -1210,7 +1450,7 @@ pub(super) fn folder_icon(folder: &Folder) -> theme::Icon {
             ..
         } => theme::Icon::Folder,
         Folder::Custom {
-            kind: CustomKind::Label,
+            kind: CustomKind::Label | CustomKind::Local,
             ..
         } => theme::Icon::Label,
     }
@@ -1304,6 +1544,7 @@ fn conversation_pane(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             refresh_button(ui, app, mailbox, messages);
             empty_button(ui, app, mailbox, messages);
+            place_menu_button(ui, app, mailbox, messages);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::Label::new(list_title(ui, title)).truncate());
             });
@@ -1343,7 +1584,7 @@ fn conversation_pane(
         ));
         let response = ui.add(
             widgets::text_field(ui, &mut query)
-                .id(egui::Id::new(SEARCH_FIELD))
+                .id(egui::Id::unique(SEARCH_FIELD))
                 .hint_text("Search mail…")
                 .frame(frame)
                 .desired_width(f32::INFINITY),
@@ -1652,7 +1893,7 @@ fn bottom_notice(
             return;
         }
     };
-    let id = egui::Id::new("bottom-notice");
+    let id = egui::Id::unique("bottom-notice");
     let now = context.input(|input| input.time);
     // The notice is where it was laid out last frame.
     let pointer = match (
@@ -1718,6 +1959,31 @@ fn notice_content(
         }
         BottomNotice::Confirmation(Notice::Sent) => {
             notice_words(ui, "Message sent.");
+        }
+        BottomNotice::Confirmation(Notice::DraftSaved {
+            send_options_dropped,
+        }) => {
+            notice_words(
+                ui,
+                if *send_options_dropped {
+                    "Saved in Drafts, without its password or expiration: set them again when you send it."
+                } else {
+                    "Saved in Drafts."
+                },
+            );
+        }
+        BottomNotice::Confirmation(Notice::DraftNotOpened) => {
+            notice_words(ui, "Could not open the draft. Try again.");
+        }
+        BottomNotice::Confirmation(Notice::DraftLeftBehind { whole }) => {
+            notice_words(
+                ui,
+                if *whole {
+                    "The discarded message could not be deleted from Drafts. Delete it there."
+                } else {
+                    "Files added to the draft could not be taken off it. Open it from Drafts to remove them."
+                },
+            );
         }
         BottomNotice::Confirmation(Notice::AutoDeleted(1)) => {
             notice_words(ui, "Automatically deleted 1 message from Trash and Spam.");
@@ -1808,6 +2074,24 @@ const FOLDER_HEIGHT: f32 = 31.0;
 const NEW_MESSAGE_HEIGHT: f32 = 34.0;
 /// How far each folder a subfolder sits in moves it right.
 const SUBFOLDER_INDENT: f32 = 14.0;
+/// The room above the heading of the folders or of the labels. Its row is
+/// taller than its words, which sit as far from the place above as before
+/// the row took the folders' button.
+const PLACES_HEADING_GAP: f32 = 7.0;
+/// The field a new folder is named in.
+const PLACE_NAME_FIELD: &str = "place-name";
+/// Wide enough for the longest thing to do with a folder beside its icon.
+const PLACE_MENU_WIDTH: f32 = 190.0;
+/// A color of a label to choose, the ring of the chosen one included, and
+/// the room between two.
+const COLOR_DOT_SIZE: f32 = 26.0;
+const COLOR_DOT_GAP: f32 = 6.0;
+/// What sets a label of this device apart from one of Proton's.
+const LOCAL_LABEL_NOTE: &str = "Kept on this device only: Proton and your other devices do not \
+    show it.";
+/// What deleting a folder does with its mail.
+const FOLDER_DELETION: &str = "Its conversations are not deleted: they stay in your account, \
+    out of any folder, where a search finds them.";
 /// Virtualized rows must draw at this height, times the scale text is drawn
 /// at, to stay aligned with scrolling.
 const ROW_HEIGHT: f32 = 60.0;
@@ -1829,6 +2113,8 @@ const LABEL_DOT_RADIUS: f32 = 3.5;
 const LABEL_DOT_GAP: f32 = 3.0;
 /// How far the paperclip reaches either side of its middle.
 const CLIP_HALF_WIDTH: f32 = 2.5;
+/// The side of the star that marks a starred conversation in its row.
+const STAR_SIDE: f32 = 10.0;
 /// The room between the marks at the end of a subject line, and before them.
 const MARK_GAP: f32 = 6.0;
 /// The width of the search field's outline, inside its padding.
@@ -1959,7 +2245,7 @@ fn conversation_list(
     let total = visible_count + usize::from(ends_with_load_more(mailbox));
 
     ui.scope_builder(
-        egui::UiBuilder::new().id(egui::Id::new("mailbox-list-content")),
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-list-content")),
         |ui| {
             // Read by `show_rows` to work out where each row goes, so it is set
             // on this `Ui` and not inside the closure.
@@ -1992,6 +2278,10 @@ fn conversation_list(
                     scroll = scroll.vertical_scroll_offset(0.0);
                 } else if let Some(offset) = saved.offset_after_update(mailbox, scroll_id) {
                     scroll = scroll.vertical_scroll_offset(offset);
+                    // egui springs an offset back toward the end the list had a
+                    // frame ago, and the rows that came in may have moved it:
+                    // this frame takes the offset as given.
+                    ui.spacing_mut().scroll.kinetic.rubber_band = false;
                 }
             }
 
@@ -2012,7 +2302,7 @@ fn conversation_list(
             state.conversation_scroll = Some(ConversationScroll::capture(
                 mailbox,
                 output.id,
-                output.state.offset.y,
+                output.state.unclamped_offset().y,
                 row_pitch(scale),
                 state.conversation_scroll.as_ref(),
             ));
@@ -2053,6 +2343,7 @@ fn list_row(
     now: &ZonedDateTime,
     messages: &mut Vec<Message>,
 ) {
+    let conversation = &*with_local_labels(mailbox, conversation, labels);
     let selected = mailbox.is_chosen(&conversation.id);
     let response = ui
         .push_id(&conversation.id, |ui| {
@@ -2146,6 +2437,9 @@ struct RowLabel<'a> {
     id: &'a str,
     name: &'a str,
     color: Color32,
+    /// The conversations that carry it, for a label of this device: a row
+    /// does not come from Proton saying so itself.
+    carried_by: &'a [String],
 }
 
 /// The account's labels, in the sidebar's order, as rows mark them.
@@ -2156,15 +2450,40 @@ fn row_labels(app: &App) -> Vec<RowLabel<'_>> {
             Folder::Custom {
                 id,
                 name,
-                kind: CustomKind::Label,
+                kind: CustomKind::Label | CustomKind::Local,
             } => Some(RowLabel {
                 id,
                 name,
                 color: label_color(app.place_look(folder)),
+                carried_by: app.local_labels().conversations(id),
             }),
             _ => None,
         })
         .collect()
+}
+
+/// `row` as its marks and its menu read it: carrying, besides what Proton
+/// says, the labels of this device its conversation was given. A message
+/// listed on its own is part of the conversation that carries them.
+fn with_local_labels<'a>(
+    mailbox: &Mailbox,
+    row: &'a ConversationSummary,
+    labels: &[RowLabel],
+) -> std::borrow::Cow<'a, ConversationSummary> {
+    let conversation = mailbox.row_conversation(row);
+    let local: Vec<String> = labels
+        .iter()
+        .filter(|label| {
+            conversation.is_some_and(|id| label.carried_by.iter().any(|known| known == id))
+        })
+        .map(|label| label.id.to_owned())
+        .collect();
+    if local.is_empty() {
+        return std::borrow::Cow::Borrowed(row);
+    }
+    let mut marked = row.clone();
+    marked.labels.extend(local);
+    std::borrow::Cow::Owned(marked)
 }
 
 /// Paints a dot in each label's color, the first ones up to
@@ -2291,18 +2610,29 @@ fn conversation_row(
         theme::colors(ui).muted,
     );
 
-    let mut facts = Vec::new();
+    let mut facts = String::new();
     if conversation.message_count > 1 {
-        facts.push(conversation.message_count.to_string());
+        facts = conversation.message_count.to_string();
     }
+    let mut facts_right = lines.meta_right;
     if conversation.starred {
-        facts.push(theme::STAR.to_owned());
+        let star = egui::Rect::from_center_size(
+            egui::pos2(lines.meta_right - STAR_SIDE * scale / 2.0, lines.subject_y),
+            egui::Vec2::splat(STAR_SIDE * scale),
+        );
+        egui::Image::new(theme::Icon::StarFill.source())
+            .tint(theme::colors(ui).muted)
+            .paint_at(ui, star);
+        facts_right = star.left();
+        if !facts.is_empty() {
+            facts = format!("{facts} {} ", theme::DOT);
+        }
     }
     let facts_left = painter
         .text(
-            egui::pos2(lines.meta_right, lines.subject_y),
+            egui::pos2(facts_right, lines.subject_y),
             Align2::RIGHT_CENTER,
-            facts.join(&format!(" {} ", theme::DOT)),
+            facts,
             meta_font,
             theme::colors(ui).muted,
         )
@@ -2338,7 +2668,7 @@ fn conversation_row(
     let label_names: Vec<&str> = marks.iter().map(|label| label.name).collect();
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             true,
             selected,
             row_description(conversation, correspondents, subject, &time, &label_names),
@@ -2403,11 +2733,7 @@ fn conversation_skeleton(ui: &mut egui::Ui) {
         })
         .response;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::ProgressIndicator,
-            true,
-            "Loading conversations",
-        )
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Loading conversations")
     });
 }
 
@@ -2472,7 +2798,7 @@ fn load_more(ui: &mut egui::Ui, mailbox: &Mailbox, messages: &mut Vec<Message>) 
         let response = skeleton_conversation_row(ui, 0, fill);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::ProgressIndicator,
+                egui::Role::ProgressIndicator,
                 true,
                 "Loading more conversations",
             )
@@ -2546,7 +2872,7 @@ const SEARCH_FIELD: &str = "mail-search";
 /// searched for, so that it reaches no session after the one that closed.
 pub(super) fn forget_search(context: &egui::Context) {
     context.data_mut(|data| {
-        data.remove::<egui::text_edit::TextEditState>(egui::Id::new(SEARCH_FIELD));
+        data.remove::<egui::text_edit::TextEditState>(egui::Id::unique(SEARCH_FIELD));
     });
 }
 

@@ -333,3 +333,356 @@ fn oldest_first_the_demo_lists_the_inbox_the_other_way_and_keeps_it_so_after_a_c
     ));
     assert_eq!(ids(&app), oldest_first);
 }
+
+/// Names the folder being made and asks for it.
+fn create_folder_named(app: &mut App, name: &str) {
+    let _ = app.update(Message::PlaceName(name.to_owned()));
+    let _ = app.update(Message::ConfirmPlace);
+}
+
+#[test]
+fn a_folder_made_from_the_sidebar_shows_there() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let naming = app.place_dialog().expect("the folder waits for its name");
+    assert!(!naming.can_confirm(), "nothing to make it with yet");
+    // Nothing is asked of Proton for a name of spaces.
+    create_folder_named(&mut app, "   ");
+    assert!(app.place_dialog().is_some());
+    assert!(demo_service(&app).own_places().folders.len() == demo::own_places().folders.len());
+
+    create_folder_named(&mut app, "  Taxes ");
+
+    assert_eq!(app.place_dialog(), None);
+    let made = app
+        .folders()
+        .iter()
+        .find(|place| place.name() == "Taxes")
+        .expect("the folder shows at once");
+    assert_eq!(made.kind(), Some(crate::mail::CustomKind::Folder));
+    // The list asked for next has it among the folders, before the labels.
+    let listed = demo_service(&app).own_places().folders;
+    assert_eq!(
+        listed.iter().map(Folder::name).collect::<Vec<_>>(),
+        ["Receipts", "Taxes", "Work", "Family", "Travel"]
+    );
+}
+
+#[test]
+fn a_name_proton_refuses_stays_to_be_changed() {
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    // The demo account already has a folder and a label by these names.
+    for taken in ["receipts", "Work"] {
+        create_folder_named(&mut app, taken);
+        let refused = app.place_dialog().expect("the name stays to be changed");
+        assert_eq!(refused.name, taken);
+        assert!(!refused.busy);
+        assert!(matches!(refused.error, Some(FolderError::Refused(_))));
+    }
+
+    // Another name is another try, and Escape gives the folder up.
+    let _ = app.update(Message::PlaceName("Taxes".into()));
+    assert_eq!(app.place_dialog().unwrap().error, None);
+    press(&mut app, Key::Escape);
+    assert_eq!(app.place_dialog(), None);
+    assert!(app.folders().iter().all(|place| place.name() != "Taxes"));
+}
+
+#[test]
+fn a_folder_made_for_mail_takes_it() {
+    let mut app = loaded_demo_app();
+    assert!(is_listed(&app, "demo-3"));
+    let _ = app.update(Message::NewFolder(NewFolderFor::Row("demo-3".into())));
+    assert_eq!(app.place_dialog().map(PlaceDialog::moving), Some(1));
+
+    create_folder_named(&mut app, "Taxes");
+
+    let made = app
+        .folders()
+        .iter()
+        .find(|place| place.name() == "Taxes")
+        .cloned()
+        .expect("the folder is made");
+    assert!(!is_listed(&app, "demo-3"), "the row left the Inbox");
+    let moved = demo_service(&app)
+        .list_conversations(&made, 0, demo::PAGE_SIZE, NOW)
+        .unwrap();
+    assert_eq!(
+        moved
+            .conversations
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["demo-3"]
+    );
+
+    // With no row to act on, no folder is asked for.
+    let mut app = loaded_demo_app();
+    let _ = app.update(Message::NewFolder(NewFolderFor::RowsActedOn));
+    assert_eq!(app.place_dialog(), None);
+}
+
+#[test]
+fn what_proton_answers_about_a_new_folder_reaches_only_its_session() {
+    let mut app = authenticated_app();
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let _ = app.update(Message::PlaceName("Taxes".into()));
+
+    // A failure keeps the name, with the reason, for another try.
+    let lost = FolderError::Mailbox(MailboxError::Connection);
+    let _ = app.update(Message::PlaceDone(epoch, Err(lost.clone())));
+    let failed = app.place_dialog().expect("the name stays");
+    assert_eq!((failed.name.as_str(), failed.busy), ("Taxes", false));
+    assert_eq!(failed.error, Some(lost));
+
+    // An answer for a session since closed makes nothing here.
+    let folder = Folder::custom("f1", "Taxes");
+    let _ = app.update(Message::PlaceDone(epoch + 1, Ok(folder.clone())));
+    assert!(app.folders().is_empty());
+
+    let _ = app.update(Message::PlaceDone(epoch, Ok(folder.clone())));
+    assert_eq!(app.folders(), [folder]);
+    assert_eq!(app.place_dialog(), None);
+
+    // A session Proton no longer takes ends, as for anything else.
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let expired = FolderError::Mailbox(MailboxError::SessionExpired);
+    let _ = app.update(Message::PlaceDone(epoch, Err(expired)));
+    assert!(!app.auth_state().is_authenticated());
+    assert_eq!(app.place_dialog(), None);
+}
+
+/// The demo, loaded, with its folders and labels in the sidebar, as they
+/// are once the list asked for on opening arrives.
+fn demo_app_with_places() -> App {
+    let mut app = loaded_demo_app();
+    let places = demo_service(&app).own_places();
+    let _ = app.update(Message::FoldersLoaded(app.session_epoch, Ok(places)));
+    app
+}
+
+/// The place of the account's own named `name`, as the sidebar lists it.
+fn place_named(app: &App, name: &str) -> Folder {
+    app.folders()
+        .iter()
+        .find(|place| place.name() == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no place named {name}: {:?}", app.folders()))
+}
+
+/// The names of the account's own places, in the sidebar's order.
+fn place_names(app: &App) -> Vec<&str> {
+    app.folders().iter().map(Folder::name).collect()
+}
+
+#[test]
+fn a_label_made_from_the_sidebar_takes_the_color_chosen() {
+    use crate::mail::{CustomKind, LABEL_COLORS};
+
+    let mut app = demo_app_with_places();
+    let _ = app.update(Message::NewLabel);
+    let naming = app.place_dialog().expect("the label waits for its name");
+    assert_eq!(naming.kind(), CustomKind::Label);
+    assert_eq!(naming.color, Some(LABEL_COLORS[0].0), "the first color");
+
+    let teal = LABEL_COLORS[7].0;
+    let _ = app.update(Message::PlaceColor(teal));
+    create_folder_named(&mut app, "Bills");
+
+    assert_eq!(app.place_dialog(), None);
+    let made = place_named(&app, "Bills");
+    assert_eq!(made.kind(), Some(CustomKind::Label));
+    assert_eq!(app.place_look(&made).color, Some(teal));
+    // After the other labels, and so in the list asked for next.
+    assert_eq!(
+        place_names(&app),
+        ["Receipts", "Work", "Family", "Travel", "Bills"]
+    );
+    assert_eq!(demo_service(&app).own_places().folders, app.folders());
+
+    // A folder has no color to choose.
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    let _ = app.update(Message::PlaceColor(teal));
+    assert_eq!(app.place_dialog().unwrap().color, None);
+}
+
+#[test]
+fn a_folder_made_inside_another_sits_under_it_as_deep_as_proton_lets() {
+    let mut app = demo_app_with_places();
+    let receipts = place_named(&app, "Receipts");
+    assert!(app.takes_folder_inside(&receipts));
+    assert!(!app.takes_folder_inside(&place_named(&app, "Work")));
+    assert!(!app.takes_folder_inside(&Folder::INBOX));
+
+    let _ = app.update(Message::NewFolder(NewFolderFor::Itself));
+    create_folder_named(&mut app, "Taxes");
+    let _ = app.update(Message::NewFolderInside(receipts));
+    create_folder_named(&mut app, "2026");
+    let year = place_named(&app, "2026");
+    let _ = app.update(Message::NewFolderInside(year.clone()));
+    create_folder_named(&mut app, "March");
+    let month = place_named(&app, "March");
+
+    // Each right after the folder it is in, a step deeper.
+    assert_eq!(
+        place_names(&app),
+        [
+            "Receipts", "2026", "March", "Taxes", "Work", "Family", "Travel"
+        ]
+    );
+    assert_eq!(
+        [&year, &month].map(|place| app.place_look(place).depth),
+        [1, 2]
+    );
+    assert_eq!(demo_service(&app).own_places().folders, app.folders());
+
+    // Proton takes three levels, so the third takes none inside it.
+    assert!(!app.takes_folder_inside(&month));
+    let _ = app.update(Message::NewFolderInside(month));
+    assert_eq!(app.place_dialog(), None);
+}
+
+#[test]
+fn a_renamed_folder_stays_open_with_its_mail() {
+    let mut app = demo_app_with_places();
+    let receipts = place_named(&app, "Receipts");
+    let _ = app.update(Message::SelectFolder(receipts.clone()));
+    deliver_latest_demo_page(&mut app, 0);
+    let rows = app.mailbox().unwrap().conversations().len();
+    assert!(rows > 0, "the demo's folder holds mail");
+
+    let _ = app.update(Message::EditPlace(receipts));
+    let editing = app.place_dialog().expect("the folder waits for its name");
+    assert_eq!(editing.name, "Receipts");
+    assert!(!editing.can_confirm(), "the name it has changes nothing");
+
+    // A name a label has is refused, and stays to be changed.
+    create_folder_named(&mut app, "work");
+    let refused = app.place_dialog().expect("the name stays to be changed");
+    assert!(matches!(refused.error, Some(FolderError::Refused(_))));
+
+    create_folder_named(&mut app, " Invoices ");
+    assert_eq!(app.place_dialog(), None);
+    assert_eq!(place_names(&app), ["Invoices", "Work", "Family", "Travel"]);
+    let open = app.mailbox().unwrap();
+    assert_eq!(open.folder().name(), "Invoices");
+    assert_eq!(open.conversations().len(), rows);
+    // The list asked for next has it by its new name, with its mail.
+    let listed = demo_service(&app)
+        .list_conversations(&place_named(&app, "Invoices"), 0, demo::PAGE_SIZE, NOW)
+        .unwrap();
+    assert_eq!(listed.conversations.len(), rows);
+}
+
+#[test]
+fn a_label_takes_another_color_under_the_name_it_has() {
+    use crate::mail::LABEL_COLORS;
+
+    let mut app = demo_app_with_places();
+    let work = place_named(&app, "Work");
+    let before = app.place_look(&work).color;
+    let _ = app.update(Message::EditPlace(work.clone()));
+    assert_eq!(app.place_dialog().unwrap().color, before);
+    assert!(!app.place_dialog().unwrap().can_confirm());
+
+    let green = LABEL_COLORS[8].0;
+    let _ = app.update(Message::PlaceColor(green));
+    assert!(app.place_dialog().unwrap().can_confirm());
+    let _ = app.update(Message::ConfirmPlace);
+
+    assert_eq!(app.place_dialog(), None);
+    assert_eq!(app.place_look(&work).color, Some(green));
+    assert_eq!(
+        demo_service(&app).own_places().looks[work.custom_id().unwrap()].color,
+        Some(green)
+    );
+}
+
+#[test]
+fn a_deleted_folder_goes_with_those_inside_it_and_gives_way_to_the_inbox() {
+    let mut app = demo_app_with_places();
+    let receipts = place_named(&app, "Receipts");
+    let _ = app.update(Message::NewFolderInside(receipts.clone()));
+    create_folder_named(&mut app, "2026");
+    let year = place_named(&app, "2026");
+    let _ = app.update(Message::SelectFolder(year.clone()));
+    assert_eq!(app.mailbox().unwrap().folder(), &year);
+
+    let _ = app.update(Message::DeletePlace(receipts.clone()));
+    let asked = app.place_dialog().expect("deleting waits for an answer");
+    assert_eq!(
+        asked.task,
+        PlaceTask::Delete {
+            place: receipts.clone(),
+            inside: 1
+        }
+    );
+    // Escape leaves everything as it was.
+    press(&mut app, Key::Escape);
+    assert_eq!(app.place_dialog(), None);
+    assert_eq!(app.folders().len(), 5);
+
+    let _ = app.update(Message::DeletePlace(receipts));
+    let _ = app.update(Message::ConfirmPlace);
+    assert_eq!(app.place_dialog(), None);
+    assert_eq!(place_names(&app), ["Work", "Family", "Travel"]);
+    assert_eq!(app.place_look(&year), crate::mail::PlaceLook::default());
+    assert_eq!(app.mailbox().unwrap().folder(), &Folder::INBOX);
+    assert_eq!(demo_service(&app).own_places().folders, app.folders());
+
+    // A label goes alone.
+    let _ = app.update(Message::DeletePlace(place_named(&app, "Family")));
+    let _ = app.update(Message::ConfirmPlace);
+    assert_eq!(place_names(&app), ["Work", "Travel"]);
+}
+
+#[test]
+fn what_proton_answers_about_a_place_changes_only_what_it_was_asked() {
+    let mut app = authenticated_app();
+    let epoch = app.session_epoch;
+    let (invoices, year, work) = (
+        Folder::custom("f1", "Invoices"),
+        Folder::custom("f2", "2026"),
+        Folder::label("l1", "Work"),
+    );
+    let looks = [(
+        "f2".to_owned(),
+        crate::mail::PlaceLook {
+            depth: 1,
+            color: None,
+        },
+    )]
+    .into();
+    let _ = app.update(Message::FoldersLoaded(
+        epoch,
+        Ok(crate::mail::OwnPlaces {
+            folders: vec![invoices.clone(), year.clone(), work.clone()],
+            looks,
+        }),
+    ));
+
+    // A refusal changes nothing, and stays to be read.
+    let _ = app.update(Message::EditPlace(invoices.clone()));
+    let _ = app.update(Message::PlaceName("Bills".into()));
+    let taken = FolderError::Refused("taken".into());
+    let _ = app.update(Message::PlaceDone(epoch, Err(taken.clone())));
+    assert_eq!(app.place_dialog().unwrap().error, Some(taken));
+    assert_eq!(app.folders()[0], invoices);
+
+    let bills = Folder::custom("f1", "Bills");
+    let _ = app.update(Message::PlaceDone(epoch, Ok(bills.clone())));
+    assert_eq!(app.place_dialog(), None);
+    assert_eq!(app.folders(), [bills.clone(), year.clone(), work.clone()]);
+    assert_eq!(
+        app.place_look(&year).depth,
+        1,
+        "what is inside stays inside"
+    );
+
+    // A folder deleted takes those inside it, and nothing else.
+    let _ = app.update(Message::DeletePlace(bills.clone()));
+    let _ = app.update(Message::PlaceDone(epoch, Ok(bills)));
+    assert_eq!(app.folders(), [work]);
+}

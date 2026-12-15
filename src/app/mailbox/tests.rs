@@ -61,6 +61,7 @@ fn detail(id: &str, message_ids: &[&str]) -> ConversationDetail {
             .iter()
             .enumerate()
             .map(|(time, message_id)| MailMessage {
+                is_draft: false,
                 time: Some(time as i64),
                 ..message(message_id)
             })

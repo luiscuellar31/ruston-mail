@@ -18,6 +18,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nothing here reads debug information, and without it the checks compile
+  # and link sooner and their cache is smaller. A failed test still says
+  # where it panicked.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   check:
@@ -38,10 +42,13 @@ jobs:
         include:
           # Linux images are named rather than -latest, so a new Ubuntu
           # reaches CI only when this file says so.
+          # Formatting and the documentation's lints read the same sources on
+          # both architectures of a system, so one of the two checks them.
           - name: Ubuntu (x86_64)
             os: ubuntu-24.04
             arch: x86_64
             cache-key: ubuntu-x86_64
+            sources: true
           - name: Ubuntu (arm64)
             os: ubuntu-24.04-arm
             arch: arm64
@@ -50,6 +57,7 @@ jobs:
             os: macos-latest
             arch: arm64
             cache-key: macos-arm64
+            sources: true
           - name: macOS (x86_64)
             os: macos-15-intel
             arch: x86_64
@@ -58,6 +66,7 @@ jobs:
             os: windows-2025
             arch: x86_64
             cache-key: windows-x86_64
+            sources: true
           - name: Windows (arm64)
             os: windows-11-arm
             arch: arm64
@@ -81,17 +90,25 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/add-clang-cl-to-path.ps1
 
+      # Only main saves its cache. A pull request reads main's and its own,
+      # and no other run can read the one it would save. The seven of a run
+      # take half of what GitHub keeps for the whole repository: saving them
+      # took minutes, and a second set pushed out main's, which every run
+      # can read.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: ${{ matrix.cache-key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Formatting
+        if: matrix.sources
         run: cargo fmt --all -- --check
 
       - name: Lints
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Documentation
+        if: matrix.sources
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked --workspace --no-deps --all-features
@@ -154,6 +171,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
         run: cargo check --locked --workspace --all-targets --all-features

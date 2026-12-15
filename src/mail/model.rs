@@ -54,6 +54,9 @@ pub enum CustomKind {
     Folder,
     /// A label: mail keeps its folder and carries this name as well.
     Label,
+    /// A label kept on this device alone: Proton does not know it, and its
+    /// ID is never sent there.
+    Local,
 }
 
 /// A system folder or account-owned folder/label.
@@ -89,6 +92,20 @@ impl Folder {
             name: name.into(),
             kind: CustomKind::Label,
         }
+    }
+
+    /// A label this device keeps for the account.
+    pub fn local(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::Custom {
+            id: id.into(),
+            name: name.into(),
+            kind: CustomKind::Local,
+        }
+    }
+
+    /// Whether this is a label only this device keeps.
+    pub fn is_local(&self) -> bool {
+        self.kind() == Some(CustomKind::Local)
     }
 
     pub fn name(&self) -> &str {
@@ -140,6 +157,35 @@ impl Folder {
         }
     }
 }
+
+/// How many levels Proton lets folders nest: a folder, one inside it, and one
+/// inside that.
+pub const FOLDER_LEVELS: u8 = 3;
+
+/// The colors Proton takes for a label, as `[r, g, b]`, each with a name to
+/// say it by. It refuses any other.
+pub const LABEL_COLORS: [([u8; 3], &str); 20] = [
+    ([0x80, 0x80, 0xFF], "Purple"),
+    ([0xDB, 0x60, 0xD6], "Pink"),
+    ([0xEC, 0x3E, 0x7C], "Red"),
+    ([0xF7, 0x84, 0x00], "Orange"),
+    ([0x93, 0x6D, 0x58], "Brown"),
+    ([0x41, 0x5D, 0xF0], "Blue"),
+    ([0x17, 0x9F, 0xD9], "Sky blue"),
+    ([0x1D, 0xA5, 0x83], "Teal"),
+    ([0x3C, 0xBB, 0x3A], "Green"),
+    ([0xB4, 0xA4, 0x0E], "Olive"),
+    ([0x52, 0x52, 0xCC], "Dark purple"),
+    ([0xA8, 0x39, 0xA4], "Dark pink"),
+    ([0xBA, 0x1E, 0x55], "Dark red"),
+    ([0xC4, 0x48, 0x00], "Dark orange"),
+    ([0x54, 0x47, 0x3F], "Dark brown"),
+    ([0x27, 0x3E, 0xB2], "Dark blue"),
+    ([0x0A, 0x77, 0xA6], "Dark sky blue"),
+    ([0x0F, 0x73, 0x5A], "Dark teal"),
+    ([0x25, 0x87, 0x23], "Dark green"),
+    ([0x80, 0x73, 0x04], "Dark olive"),
+];
 
 /// How the sidebar shows a place the account made, kept apart from its
 /// [`Folder`], whose equality and saved form name only the place.
@@ -279,6 +325,8 @@ pub struct MailMessage {
     pub time: Option<i64>,
     /// Whether Proton still counts this message as unread.
     pub unread: bool,
+    /// Whether it is a draft: written, and not sent yet.
+    pub is_draft: bool,
     pub body: MessageBody,
     /// Core's signature verification result for this body, before rendering.
     pub verdict: super::Verdict,
@@ -460,6 +508,24 @@ pub enum MailboxError {
     AttachmentVerificationFailed,
 }
 
+/// Why a folder or a label was not made, changed or deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderError {
+    /// Proton refused it and says why: a name already taken, or as many
+    /// folders as the plan allows.
+    Refused(String),
+    Mailbox(MailboxError),
+}
+
+impl FolderError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Refused(why) => why,
+            Self::Mailbox(error) => error.place_message(),
+        }
+    }
+}
+
 /// A session Proton no longer accepts, whatever was being done.
 pub(crate) const SESSION_EXPIRED: &str = "Your Proton session has expired. Sign in again.";
 
@@ -489,6 +555,18 @@ impl MailboxError {
             Self::SessionUnavailable => SESSION_UNAVAILABLE,
             Self::Service => "Proton Mail could not load this conversation. Try again later.",
             Self::Unavailable => "Ruston Mail could not load this conversation. Try again.",
+            Self::AttachmentVerificationFailed => ATTACHMENT_UNVERIFIED,
+        }
+    }
+
+    /// Why a folder or a label stays as it was.
+    pub fn place_message(self) -> &'static str {
+        match self {
+            Self::Connection => "Ruston Mail could not connect to Proton.",
+            Self::SessionExpired => SESSION_EXPIRED,
+            Self::SessionUnavailable => SESSION_UNAVAILABLE,
+            Self::Service => "Proton Mail could not make this change. Try again later.",
+            Self::Unavailable => "Ruston Mail could not make this change. Try again.",
             Self::AttachmentVerificationFailed => ATTACHMENT_UNVERIFIED,
         }
     }

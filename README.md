@@ -26,9 +26,10 @@ rough edges.
 - **Accounts:** sign in to up to five Proton accounts and switch between them.
   Two-factor codes, a separate mailbox password, and Proton's human
   verification all work.
-- **Finding mail:** folders and labels with unread counts, filters for unread
-  or read mail and mail with attachments, newest or oldest first, a field that
-  narrows the list as you type, and search across the whole mailbox.
+- **Finding mail:** folders and labels with unread counts, labels of your own
+  kept on this device alone, filters for unread or read mail and mail with
+  attachments, newest or oldest first, a field that narrows the list as you
+  type, and search across the whole mailbox.
 - **Reading:** plain-text and HTML mail, with threads, quoted replies, tables,
   and the pictures a message carries. Save attachments wherever you like.
 - **Writing:** new messages, replies, and forwards, with attachments. Ruston
@@ -62,8 +63,9 @@ rough edges.
 
 ## Limitations
 
-The desktop app can't save drafts or sign in with a security key yet, and it
-can't create, rename, or delete folders and labels. The
+The desktop app can't sign in with a security key yet. It
+makes, renames and deletes folders and labels, but can't move a folder into
+another. The
 [user guide](docs/USAGE.md) has the details, and the [roadmap](#roadmap) says
 what comes first.
 
@@ -159,7 +161,7 @@ ruston-cli --help
 
 Run `ruston-cli` with no command, or `ruston-cli tui`, to open the terminal
 interface, or `ruston-cli --demo tui` to try it with fictional mail. It writes
-plain text and keeps the message you're writing in memory, never as a draft.
+plain text, and saves a message in Proton's Drafts when you ask it to.
 The [user guide](docs/USAGE.md#terminal-interface) lists its keys.
 
 Its optional local search index keeps decrypted message bodies on disk,
@@ -193,8 +195,7 @@ covers PowerShell, Linux launchers, Windows builds, packaging, and releases.
 
 ## Roadmap
 
-- Save drafts in the desktop app.
-- Create, rename, and delete folders and labels.
+- Move a folder into another.
 - Sign in with a security key.
 
 ## Contributing

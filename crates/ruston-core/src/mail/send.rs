@@ -7,8 +7,7 @@ mod packages;
 mod recipients;
 mod reply;
 
-pub(super) use attachments::upload_attachments;
-use attachments::{HeldFile, upload_held_and_attachments};
+pub(super) use attachments::{HeldFile, upload_attachments, upload_held_and_attachments};
 pub use attachments::{
     MAX_OUTGOING_ATTACHMENT_BYTES, MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES, validate_attachments,
 };
@@ -28,11 +27,12 @@ use crate::model::MimeType;
 use crate::model::enums::message_action;
 use crate::model::message::Message;
 use packages::{
-    AttachmentKey, Delivery, EncryptedBody, EncryptedOutside, SAVE_RECIPIENTS_AS_CONTACTS,
-    build_packages, cleanup_failed_draft, password_entry, submit_send,
+    AttachmentKey, Delivery, EncryptedBody, SAVE_RECIPIENTS_AS_CONTACTS, build_packages,
+    cleanup_failed_draft, password_entry, submit_send,
 };
 use recipients::{RecipientKey, dedupe, look_up_recipients};
-use reply::{Answering, Carried, quote_block};
+pub(super) use reply::Answering;
+use reply::{Carried, quote_block};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -45,6 +45,31 @@ pub enum Quote {
     Original,
     /// The answer goes without the original.
     Omitted,
+}
+
+/// What opens a message's copies for recipients with no key of their own: a
+/// password the sender gives them some other way, and a hint to recall it by.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MessagePassword {
+    password: Zeroizing<String>,
+    hint: String,
+}
+
+impl MessagePassword {
+    /// `password`, with `hint` to recall it by, which may be empty.
+    pub fn new(password: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            password: Zeroizing::new(password.into()),
+            hint: hint.into(),
+        }
+    }
+}
+
+/// Says nothing of the password, nor of the hint that helps to guess it.
+impl std::fmt::Debug for MessagePassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MessagePassword(..)")
+    }
 }
 
 /// A message as it is written: to send, or to keep as a draft.
@@ -73,6 +98,9 @@ pub struct SendOptions {
     pub send_at: Option<i64>,
     /// How many seconds it lasts once sent, before it deletes itself.
     pub expires_in: Option<i64>,
+    /// What opens the copies for recipients without a key. Recipients with
+    /// one still get copies encrypted to it.
+    pub password: Option<MessagePassword>,
     /// For a reply or a forward, whether the original goes under the text; a
     /// new message answers nothing.
     pub quote: Quote,
@@ -102,7 +130,7 @@ impl Client {
 
     /// Sends a new message, which answers none, and returns its ID.
     pub async fn send(&self, opts: &SendOptions) -> Result<String> {
-        self.send_with_parent(opts, None, None).await
+        self.send_with_parent(opts, None).await
     }
 
     /// Sends a new message as [`Client::send`] does, except that the copies
@@ -115,17 +143,37 @@ impl Client {
         password: &str,
         hint: Option<&str>,
     ) -> Result<String> {
-        let protection = EncryptedOutside {
-            password,
-            hint: hint.unwrap_or_default(),
+        let opts = SendOptions {
+            password: Some(MessagePassword::new(password, hint.unwrap_or_default())),
+            ..opts.clone()
         };
-        self.send_with_parent(opts, None, Some(protection)).await
+        self.send_with_parent(&opts, None).await
     }
 
     /// Reply to a message. It goes to the recipients `opts` names, when it
     /// names any, as its writer chose them; otherwise to whoever
     /// [`reply_recipients`] picks, with its Cc too when `all`.
     pub async fn reply(&self, reference: &str, all: bool, opts: &SendOptions) -> Result<String> {
+        let (answer, answering) = self.reply_to(reference, all, opts).await?;
+        self.send_with_parent(&answer, Some(answering)).await
+    }
+
+    /// Forward a message, with the original's attachments except those
+    /// `opts` leaves out.
+    pub async fn forward(&self, reference: &str, opts: &SendOptions) -> Result<String> {
+        let (answer, answering) = self.forward_of(reference, opts).await?;
+        self.send_with_parent(&answer, Some(answering)).await
+    }
+
+    /// A reply to the message `reference` names, as [`Client::reply`] sends
+    /// it and [`Client::save_reply_draft`] keeps it: what it says, and what
+    /// it answers.
+    pub(super) async fn reply_to(
+        &self,
+        reference: &str,
+        all: bool,
+        opts: &SendOptions,
+    ) -> Result<(SendOptions, Answering)> {
         let (parent_id, parent) = self.fetch_parent(reference).await?;
         let mut answer = self.answer_options(&parent, opts).await;
         if opts.to.is_empty() && opts.cc.is_empty() && opts.bcc.is_empty() {
@@ -143,7 +191,7 @@ impl Client {
         }
         answer.subject = reply_subject(&parent.meta.subject);
         let answering = Answering {
-            parent_id: &parent_id,
+            parent_id,
             action: if all {
                 message_action::REPLY_ALL
             } else {
@@ -151,12 +199,48 @@ impl Client {
             },
             carried: None,
         };
-        self.send_with_parent(&answer, Some(answering), None).await
+        Ok((answer, answering))
     }
 
-    /// Forward a message, with the original's attachments except those
-    /// `opts` leaves out.
-    pub async fn forward(&self, reference: &str, opts: &SendOptions) -> Result<String> {
+    /// What a reply to the message `reference` names says, as
+    /// [`Client::save_reply_draft`] keeps it: its subject, and its text with
+    /// the original quoted under it, addressed to the recipients given
+    /// alone. [`Client::update_draft`] and [`Client::send_draft`] take it to
+    /// write that reply's draft again.
+    pub async fn reply_content(
+        &self,
+        reference: &str,
+        all: bool,
+        opts: &SendOptions,
+    ) -> Result<SendOptions> {
+        let (mut answer, _) = self.reply_to(reference, all, opts).await?;
+        answer.to.clone_from(&opts.to);
+        answer.cc.clone_from(&opts.cc);
+        Ok(answer)
+    }
+
+    /// What a forward of the message `reference` names says, as
+    /// [`Client::save_forward_draft`] keeps it, to write that forward's
+    /// draft again. The files it carries from the original are on the draft
+    /// since it was saved, and are not carried again.
+    pub async fn forward_content(
+        &self,
+        reference: &str,
+        opts: &SendOptions,
+    ) -> Result<SendOptions> {
+        let (_, parent) = self.fetch_parent(reference).await?;
+        let mut answer = self.answer_options(&parent, opts).await;
+        answer.subject = forward_subject(&parent.meta.subject);
+        Ok(answer)
+    }
+
+    /// A forward of the message `reference` names, as [`Client::forward`]
+    /// sends it and [`Client::save_forward_draft`] keeps it.
+    pub(super) async fn forward_of(
+        &self,
+        reference: &str,
+        opts: &SendOptions,
+    ) -> Result<(SendOptions, Answering)> {
         let (parent_id, parent) = self.fetch_parent(reference).await?;
         let mut answer = self.answer_options(&parent, opts).await;
         answer.subject = forward_subject(&parent.meta.subject);
@@ -171,11 +255,11 @@ impl Client {
             inside: self.files_inside(&parent, &opts.leave_out).await,
         };
         let answering = Answering {
-            parent_id: &parent_id,
+            parent_id,
             action: message_action::FORWARD,
             carried: Some(carried),
         };
-        self.send_with_parent(&answer, Some(answering), None).await
+        Ok((answer, answering))
     }
 
     /// The files inside a PGP/MIME `parent`, as reading it lists them, except
@@ -260,48 +344,29 @@ impl Client {
     }
 
     /// Sends `opts` as an answer to what `answering` names, or as a new
-    /// message without it; `eo` is the message password and its hint, for
-    /// recipients without a key.
+    /// message without it.
     async fn send_with_parent(
         &self,
         opts: &SendOptions,
-        answering: Option<Answering<'_>>,
-        eo: Option<EncryptedOutside<'_>>,
+        answering: Option<Answering>,
     ) -> Result<String> {
         validate_attachments(&opts.attachments).await?;
-        let provider = crypto::provider();
         let addr = self.sender_keys(opts.from.as_deref())?;
         tracing::info!(target: "ruston_core::send", from = %addr.email, to = opts.to.len(), cc = opts.cc.len(), bcc = opts.bcc.len(), attachments = opts.attachments.len(), mime = opts.body_mime_type(), "send: starting pipeline");
 
         // 1. every recipient's keys before anything is created or uploaded,
         // so a recipient Proton refuses leaves no draft to clean up.
-        let recipients = dedupe(&[&opts.to, &opts.cc, &opts.bcc]);
-        tracing::debug!(target: "ruston_core::send", recipients = recipients.len(), "send step 1: looking up recipient keys");
-        let recipients = look_up_recipients(self.http(), recipients).await?;
+        let recipients = self.recipient_keys(opts).await?;
 
         // 2. create draft (self-encrypted body).
         tracing::debug!(target: "ruston_core::send", "send step 2: creating encrypted draft (POST /mail/v4/messages)");
-        let mut draft = draft_message_json(addr, self.sender_name(addr), opts)?;
-        let mut inside = Vec::new();
-        if let Some(answering) = answering {
-            draft["ParentID"] = json!(answering.parent_id);
-            draft["Action"] = json!(answering.action);
-            if let Some(carried) = answering.carried {
-                if !carried.key_packets.is_empty() {
-                    draft["AttachmentKeyPackets"] =
-                        carried.rekeyed(&provider, self.keys(), addr)?;
-                }
-                inside = carried.inside;
-            }
-        }
-
-        let created = api::messages::create_draft(self.http(), draft).await?;
+        let (created, inside) = self.create_draft(addr, opts, answering).await?;
         let message_id = created.meta.id.clone();
         tracing::debug!(target: "ruston_core::send", message_id = %message_id, "send: draft created");
 
         // Clean up only when the failure proves the message was not sent.
         match self
-            .finish_send(addr, &created, &recipients, opts, inside, eo)
+            .finish_send(addr, &created, &recipients, opts, inside)
             .await
         {
             Ok(()) => {
@@ -315,6 +380,63 @@ impl Client {
         }
     }
 
+    /// The keys of everyone `opts` is addressed to, each asked for once.
+    async fn recipient_keys(
+        &self,
+        opts: &SendOptions,
+    ) -> Result<Vec<(String, api::keys::RecipientKeys)>> {
+        let recipients = dedupe(&[&opts.to, &opts.cc, &opts.bcc]);
+        tracing::debug!(target: "ruston_core::send", recipients = recipients.len(), "send step 1: looking up recipient keys");
+        look_up_recipients(self.http(), recipients).await
+    }
+
+    /// Makes the draft of `opts`, written from `addr`, which names what it
+    /// answers and takes over the attachments it carries from there: the
+    /// draft as Proton made it, and the files still to upload to it, which
+    /// Proton could not copy.
+    pub(super) async fn create_draft(
+        &self,
+        addr: &AddressKeys,
+        opts: &SendOptions,
+        answering: Option<Answering>,
+    ) -> Result<(Message, Vec<HeldFile>)> {
+        let mut draft = draft_message_json(addr, self.sender_name(addr), opts)?;
+        let mut inside = Vec::new();
+        if let Some(answering) = answering {
+            draft["ParentID"] = json!(answering.parent_id);
+            draft["Action"] = json!(answering.action);
+            if let Some(carried) = answering.carried {
+                if !carried.key_packets.is_empty() {
+                    draft["AttachmentKeyPackets"] =
+                        carried.rekeyed(&crypto::provider(), self.keys(), addr)?;
+                }
+                inside = carried.inside;
+            }
+        }
+        let created = api::messages::create_draft(self.http(), draft).await?;
+        Ok((created, inside))
+    }
+
+    /// Sends the draft `id` as `opts` writes it: its content is replaced,
+    /// `opts.attachments` join the files it has, and it goes as a new
+    /// message does. What it answers stays as it was saved. Any other
+    /// message is refused, and a draft whose send fails stays in Drafts.
+    pub async fn send_draft(&self, id: &str, opts: &SendOptions) -> Result<String> {
+        validate_attachments(&opts.attachments).await?;
+        // Before the draft changes, so a refused recipient leaves it as it was.
+        let recipients = self.recipient_keys(opts).await?;
+        let (addr, mut draft) = self.write_draft(id, opts).await?;
+        // Every file it holds is keyed for its recipients, so it is read
+        // again should the answer to writing it list fewer than it has.
+        if (draft.attachments.len() as i64) < draft.meta.num_attachments {
+            draft = api::messages::get_message(self.http(), id).await?;
+        }
+        tracing::info!(target: "ruston_core::send", message_id = %id, attachments = opts.attachments.len(), "send: sending a saved draft");
+        self.finish_send(addr, &draft, &recipients, opts, Vec::new())
+            .await?;
+        Ok(id.to_owned())
+    }
+
     async fn finish_send(
         &self,
         addr: &AddressKeys,
@@ -322,7 +444,6 @@ impl Client {
         recipients: &[(String, api::keys::RecipientKeys)],
         opts: &SendOptions,
         inside: Vec<HeldFile>,
-        eo: Option<EncryptedOutside<'_>>,
     ) -> Result<()> {
         let provider = &crypto::provider();
         let message_id = draft.meta.id.as_str();
@@ -364,7 +485,7 @@ impl Client {
                 recipients,
                 &transport_body.session_key,
                 &attachment_keys,
-                eo,
+                opts.password.as_ref(),
             )
             .await?;
         let packages = build_packages(
@@ -400,7 +521,7 @@ impl Client {
         recipients: &'a [(String, api::keys::RecipientKeys)],
         body_key: &SessionKeyMaterial,
         attachment_keys: &[AttachmentKey],
-        eo: Option<EncryptedOutside<'_>>,
+        eo: Option<&MessagePassword>,
     ) -> Result<Vec<(&'a str, Delivery<'a>)>> {
         let mut modulus_cache: Option<api::keys::SrpModulus> = None;
         let mut deliveries = Vec::with_capacity(recipients.len());
@@ -426,8 +547,8 @@ impl Client {
                     };
                     // Up to seconds of key derivation per recipient: keep it
                     // off the async workers.
-                    let password = Zeroizing::new(eo.password.to_owned());
-                    let hint = eo.hint.to_owned();
+                    let password = eo.password.clone();
+                    let hint = eo.hint.clone();
                     let body_key = body_key.clone();
                     let attachments = attachment_keys.to_vec();
                     let entry = tokio::task::spawn_blocking(move || {

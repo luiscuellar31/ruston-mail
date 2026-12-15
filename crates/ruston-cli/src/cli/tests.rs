@@ -760,3 +760,64 @@ fn a_new_label_has_a_default_color_and_no_parent() {
     assert!(folder);
     assert_eq!(parent.as_deref(), Some("folder-taxes"));
 }
+
+#[test]
+fn a_label_of_this_device_takes_a_color_only_as_rrggbb() {
+    let Command::LocalLabels {
+        cmd: LocalLabelsCmd::Create { name, color },
+    } = parse(&["ruston-cli", "local-labels", "create", "--name", "Bills"]).cmd()
+    else {
+        panic!("not a create");
+    };
+    assert_eq!((name.as_str(), color), ("Bills", [0x80, 0x80, 0xFF]));
+
+    let Command::LocalLabels {
+        cmd: LocalLabelsCmd::Update { label, name, color },
+    } = parse(&[
+        "ruston-cli",
+        "local-labels",
+        "update",
+        "Bills",
+        "--color",
+        "#1da583",
+    ])
+    .cmd()
+    else {
+        panic!("not an update");
+    };
+    assert_eq!(
+        (label.as_str(), name, color),
+        ("Bills", None, Some([0x1d, 0xa5, 0x83]))
+    );
+
+    for color in ["1DA583", "#1DA58", "#1DA58G", "#ñ1234", "teal"] {
+        let args = [
+            "ruston-cli",
+            "local-labels",
+            "create",
+            "--name",
+            "x",
+            "--color",
+            color,
+        ];
+        let error = Cli::try_parse_from(args).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::ValueValidation,
+            "{color}"
+        );
+    }
+    // A change names what it changes, and giving a label names whom to.
+    for args in [
+        &["ruston-cli", "local-labels", "update", "Bills"][..],
+        &["ruston-cli", "local-labels", "add", "Bills"],
+        &["ruston-cli", "local-labels", "delete"],
+    ] {
+        let error = Cli::try_parse_from(args).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+            "{args:?}"
+        );
+    }
+}

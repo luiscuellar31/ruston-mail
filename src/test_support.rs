@@ -46,6 +46,7 @@ pub(crate) fn summary(id: &str) -> ConversationSummary {
 /// needs over it.
 pub(crate) fn message(id: &str) -> MailMessage {
     MailMessage {
+        is_draft: false,
         id: id.to_owned(),
         address_id: String::new(),
         sender: MailAddress::default(),

@@ -266,6 +266,8 @@ async fn the_demo_keeps_what_it_sends_in_sent_and_protects_proton_mail_alone() {
         subject: "Plans".into(),
         body: "See you there.".into(),
         attachments: Vec::new(),
+        draft: None,
+        html: false,
     };
     mailbox.send(&outgoing).await.unwrap();
     // The newest, so the first in Sent.
@@ -291,6 +293,8 @@ async fn a_demo_answer_joins_its_conversation_with_core_s_subject_and_quote() {
         subject: String::new(),
         body: body.into(),
         attachments: Vec::new(),
+        draft: None,
+        html: false,
     };
     let reply = OutgoingKind::Reply {
         message_id: "msg-demo-04".into(),
@@ -347,6 +351,8 @@ async fn the_demo_sends_files_and_forwards_the_original_s_but_those_left_out() {
         subject: String::new(),
         body: "FYI".into(),
         attachments: vec![file.clone()],
+        draft: None,
+        html: false,
     };
     let names = |messages: &[ConversationMessage]| -> Vec<(String, u64)> {
         let Some(ConversationMessage::Opened(sent)) = messages.last() else {
@@ -371,6 +377,195 @@ async fn the_demo_sends_files_and_forwards_the_original_s_but_those_left_out() {
     let (_, messages) = mailbox.conversation("conv-demo-02").await.unwrap();
     assert_eq!(names(&messages), [(file_name, 12)]);
     std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn the_demo_keeps_a_draft_to_go_on_writing_it_until_it_is_sent() {
+    let mailbox = Mailbox::demo();
+    let message = |subject: &str, draft: Option<String>| Outgoing {
+        kind: OutgoingKind::New,
+        to: vec!["sam@proton.me".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: subject.into(),
+        body: "See you there.".into(),
+        attachments: Vec::new(),
+        draft,
+        html: false,
+    };
+    let (before, _) = mailbox.conversations(label_ids::DRAFTS, 0).await.unwrap();
+    mailbox.save(&message("Plans", None)).await.unwrap();
+    // The newest, so the first in Drafts, and nothing went.
+    let (total, drafts) = mailbox.conversations(label_ids::DRAFTS, 0).await.unwrap();
+    assert_eq!(total, before + 1);
+    assert_eq!(drafts[0].subject, "Plans");
+    let (_, sent) = mailbox.conversations(label_ids::SENT, 0).await.unwrap();
+    assert!(
+        sent.iter()
+            .all(|conversation| conversation.subject != "Plans")
+    );
+    let (_, messages) = mailbox.conversation(&drafts[0].id).await.unwrap();
+    let [ConversationMessage::Opened(saved)] = &messages[..] else {
+        panic!("{messages:?}");
+    };
+    let id = saved.meta.id.clone();
+    // It opens as it was saved.
+    let content = mailbox.draft(&id).await.unwrap();
+    assert_eq!(content.from.as_deref(), Some(demo::DEMO_EMAIL));
+    assert_eq!(content.to, ["sam@proton.me"]);
+    assert_eq!(content.subject, "Plans");
+    assert_eq!(content.text, "See you there.");
+    assert_eq!(content.html, None);
+    // A file joins it, and saving it again writes over it, making no other.
+    let file =
+        std::env::temp_dir().join(format!("ruston-tui-demo-draft-{}.txt", std::process::id()));
+    std::fs::write(&file, b"twelve bytes").unwrap();
+    mailbox.attach_to_draft(&id, &file).await.unwrap();
+    let formatted = Outgoing {
+        body: "<p>See you <b>there</b>.</p>".into(),
+        html: true,
+        ..message("Plans for May", Some(id.clone()))
+    };
+    mailbox.save(&formatted).await.unwrap();
+    let (total, drafts) = mailbox.conversations(label_ids::DRAFTS, 0).await.unwrap();
+    assert_eq!(total, before + 1);
+    assert_eq!(drafts[0].subject, "Plans for May");
+    assert_eq!(drafts[0].num_attachments, 1);
+    // Written as HTML, it opens with its HTML and what that reads as.
+    let content = mailbox.draft(&id).await.unwrap();
+    assert_eq!(
+        content.html.as_deref(),
+        Some("<p>See you <b>there</b>.</p>")
+    );
+    assert!(
+        content.text.contains("See you") && !content.text.contains("<p>"),
+        "{}",
+        content.text
+    );
+    let files: Vec<(&str, u64)> = content
+        .attachments
+        .iter()
+        .map(|attachment| (attachment.name.as_str(), attachment.size))
+        .collect();
+    let file_name = file.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(files, [(file_name.as_str(), 12)]);
+    // Sent, it leaves Drafts for Sent with its file, and is a draft no more.
+    mailbox
+        .send(&message("Plans for May", Some(id.clone())))
+        .await
+        .unwrap();
+    let (total, _) = mailbox.conversations(label_ids::DRAFTS, 0).await.unwrap();
+    assert_eq!(total, before);
+    let (_, sent) = mailbox.conversations(label_ids::SENT, 0).await.unwrap();
+    assert_eq!(sent[0].subject, "Plans for May");
+    assert_eq!(sent[0].num_attachments, 1);
+    assert!(mailbox.draft(&id).await.is_err());
+    assert!(mailbox.attach_to_draft(&id, &file).await.is_err());
+    assert!(
+        mailbox
+            .save(&message("Again", Some(id.clone())))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        mailbox.send(&message("Again", Some(id.clone()))).await,
+        Err(SendFailure::Failed(format!(
+            "{id} is not a draft; nothing was changed"
+        )))
+    );
+    // Mail that never was a draft does not open as one.
+    assert!(mailbox.draft("msg-demo-04").await.is_err());
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn the_demo_takes_a_file_off_a_draft_by_its_id_and_refuses_one_it_lacks() {
+    let mailbox = Mailbox::demo();
+    // The draft among the demo's fixtures, which holds no file.
+    let id = "msg-demo-08";
+    let file =
+        std::env::temp_dir().join(format!("ruston-tui-demo-remove-{}.txt", std::process::id()));
+    std::fs::write(&file, b"twelve bytes").unwrap();
+    let first = mailbox.attach_to_draft(id, &file).await.unwrap();
+    let second = mailbox.attach_to_draft(id, &file).await.unwrap();
+    assert_ne!(first, second);
+    let held = || async {
+        let files = mailbox.draft(id).await.unwrap().attachments;
+        files.into_iter().map(|file| file.id).collect::<Vec<_>>()
+    };
+    assert_eq!(held().await, [first.clone(), second.clone()]);
+    // With one it does not hold among them, nothing is removed.
+    let mixed = [first.clone(), "elsewhere".to_owned()];
+    assert!(mailbox.remove_from_draft(id, &mixed).await.is_err());
+    assert_eq!(held().await, [first.clone(), second.clone()]);
+    // One goes by its ID, and the conversation counts a file fewer.
+    let gone = std::slice::from_ref(&first);
+    mailbox.remove_from_draft(id, gone).await.unwrap();
+    assert_eq!(held().await, std::slice::from_ref(&second));
+    let (conversation, _) = mailbox.conversation("conv-demo-07").await.unwrap();
+    assert_eq!(conversation.num_attachments, 1);
+    // Gone, it is not removed twice, and a file that joins the draft after
+    // it gets an ID no other has.
+    assert!(mailbox.remove_from_draft(id, gone).await.is_err());
+    let third = mailbox.attach_to_draft(id, &file).await.unwrap();
+    assert_eq!(held().await, [second.clone(), third.clone()]);
+    assert_ne!(second, third);
+    // Several go at once, as when the changes to a draft are discarded.
+    let rest = [second.clone(), third];
+    mailbox.remove_from_draft(id, &rest).await.unwrap();
+    assert!(held().await.is_empty());
+    let (conversation, _) = mailbox.conversation("conv-demo-07").await.unwrap();
+    assert_eq!(conversation.num_attachments, 0);
+    // Mail that is no draft keeps its files.
+    let received = mailbox.remove_from_draft("msg-demo-04", &[second]).await;
+    assert_eq!(
+        received.unwrap_err().to_string(),
+        "msg-demo-04 is not a draft; nothing was changed"
+    );
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn a_demo_answer_saved_waits_in_its_conversation_as_core_would_send_it() {
+    let mailbox = Mailbox::demo();
+    let reply = Outgoing {
+        kind: OutgoingKind::Reply {
+            message_id: "msg-demo-04".into(),
+            everyone: false,
+            quote: Quote::Original,
+        },
+        to: vec!["sam.chen@example.com".into()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: String::new(),
+        body: "Count me in.".into(),
+        attachments: Vec::new(),
+        draft: None,
+        html: false,
+    };
+    mailbox.save(&reply).await.unwrap();
+    let (conversation, messages) = mailbox.conversation("conv-demo-03").await.unwrap();
+    assert_eq!(conversation.num_messages, 2);
+    let Some(ConversationMessage::Opened(saved)) = messages.last() else {
+        panic!("{messages:?}");
+    };
+    assert_eq!(saved.meta.subject, "Re: Offsite planning and agenda");
+    assert!(
+        saved
+            .body
+            .starts_with("Count me in.\n\n------- Original Message -------\nOn Sam Chen <"),
+        "{}",
+        saved.body
+    );
+    // Drafts lists the conversation it answers, and Sent does not.
+    let (_, drafts) = mailbox.conversations(label_ids::DRAFTS, 0).await.unwrap();
+    assert_eq!(drafts[0].id, "conv-demo-03");
+    let (_, sent) = mailbox.conversations(label_ids::SENT, 0).await.unwrap();
+    assert!(sent.iter().all(|listed| listed.id != "conv-demo-03"));
+    // It opens with its subject and with what it quotes in its text.
+    let content = mailbox.draft(&saved.meta.id).await.unwrap();
+    assert_eq!(content.subject, "Re: Offsite planning and agenda");
+    assert!(content.text.contains("\n> "), "{}", content.text);
 }
 
 #[tokio::test]

@@ -73,7 +73,10 @@ fn conversation_actions_share_one_compact_toolbar() {
                 &mailbox,
                 buttons,
                 true,
-                Some("message"),
+                Some(Answered {
+                    message_id: "message",
+                    draft: false,
+                }),
                 &mut Vec::new(),
             );
             height = ui.min_rect().height();
@@ -81,6 +84,53 @@ fn conversation_actions_share_one_compact_toolbar() {
         .drop_without_applying_deltas();
 
     assert!(height <= 32.0, "toolbar wrapped to {height} points");
+}
+
+#[test]
+fn a_draft_is_gone_on_with_where_other_mail_is_answered() {
+    let context = egui::Context::default();
+    let draw = |draft: bool, events: Vec<egui::Event>| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(680.0);
+                let message = Answered {
+                    message_id: "message",
+                    draft,
+                };
+                replies_at_end(ui, Some(message), &mut messages);
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+
+    let (shapes, _) = draw(true, Vec::new());
+    let button = crate::ui::test_support::text_rect(&shapes, EDIT_DRAFT);
+    let click =
+        crate::ui::test_support::click_events(button.center(), egui::PointerButton::Primary);
+    let (_, messages) = draw(true, click);
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::EditDraft(id) if id == "message")),
+        "the button did not open the draft"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, Message::Answer { .. })),
+        "a draft was answered"
+    );
+
+    // Any other message keeps its replies, and has no such button.
+    let (shapes, _) = draw(false, Vec::new());
+    assert!(crate::ui::test_support::visible_text_rect(&shapes, EDIT_DRAFT).is_none());
 }
 
 #[test]
@@ -300,6 +350,131 @@ fn the_move_menu_moves_the_conversation_into_a_folder() {
         ),
         "the menu did not move the conversation into Invoices"
     );
+}
+
+#[test]
+fn the_move_menus_offer_a_folder_to_make_for_their_rows() {
+    let (mut mailbox, request, detail) = loading_reader("Message", Folder::INBOX, 1);
+    mailbox.finish_conversation(&request, Ok(detail));
+    let row = mailbox.conversations()[0].clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(540.0, 950.0),
+        )),
+        ..Default::default()
+    };
+
+    // The toolbar's, with no folder yet to move to.
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let (_, _, buttons) = named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
+    let mut frame = |input: egui::RawInput| {
+        reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            Reading::default(),
+            &mut state,
+            input,
+        )
+    };
+    frame(click_at(&input, named(&buttons, "Move to…").center()));
+    // A new popup is measured on its first frame and shown on the next.
+    frame(input.clone());
+    let (shapes, _) = frame(input.clone());
+    let (_, messages) = frame(click_at(&input, text_rect(&shapes, "New folder…").center()));
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [Message::NewFolder(NewFolderFor::RowsActedOn)]
+        ),
+        "the toolbar's menu did not ask for a folder for its rows"
+    );
+
+    // A row's, under the folders there are.
+    let context = egui::Context::default();
+    theme::install(&context);
+    let places = [Folder::custom("kZ9", "Invoices")];
+    let frame = |input: egui::RawInput| {
+        let mut messages = Vec::new();
+        let output = context.run_ui(input, |ui| {
+            conversation_menu(ui, &mailbox, &row, &places, &mut messages);
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, messages)
+    };
+    let (shapes, _) = frame(input.clone());
+    frame(click_at(&input, text_rect(&shapes, "Move to…").center()));
+    frame(input.clone());
+    let (shapes, _) = frame(input.clone());
+    let (folder, new) = (
+        text_rect(&shapes, "Invoices"),
+        text_rect(&shapes, "New folder…"),
+    );
+    assert!(folder.bottom() <= new.top(), "{folder:?} {new:?}");
+    let (_, messages) = frame(click_at(&input, new.center()));
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [Message::NewFolder(NewFolderFor::Row(id))] if *id == row.id
+        ),
+        "the row's menu did not ask for a folder for the row"
+    );
+}
+
+#[test]
+fn the_labels_of_this_device_come_last_in_a_label_menu_under_their_name() {
+    let places = [
+        Folder::custom("f1", "Invoices"),
+        Folder::label("work", "Work"),
+        Folder::local("local-1", "Bills"),
+    ];
+    let bills = &places[2];
+    let labels = labels_carried(&places, &["local-1".to_owned()]);
+    let listed: Vec<(&str, bool)> = labels
+        .iter()
+        .map(|(label, on)| (label.name(), *on))
+        .collect();
+    assert_eq!(listed, [("Work", false), ("Bills", true)]);
+
+    let context = egui::Context::default();
+    theme::install(&context);
+    let input = egui::RawInput::default();
+    let frame = |input: egui::RawInput| {
+        let mut switched = None;
+        let output = context.run_ui(input, |ui| switched = label_list(ui, &labels));
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, switched)
+    };
+    let (shapes, _) = frame(input.clone());
+    let (work, heading, device) = (
+        text_rect(&shapes, "Work"),
+        text_rect(&shapes, "ON THIS DEVICE"),
+        text_rect(&shapes, "Bills"),
+    );
+    assert!(
+        work.bottom() <= heading.top() && heading.bottom() <= device.top(),
+        "{work:?} {heading:?} {device:?}"
+    );
+    let (_, switched) = frame(click_at(&input, device.center()));
+    assert_eq!(
+        switched,
+        Some(MailAction::SetLabel {
+            label: bills.clone(),
+            on: false,
+        })
+    );
+
+    // With no label of Proton's, the name alone says whose they are.
+    let only = [(bills, false)];
+    let output = context.run_ui(input, |ui| {
+        label_list(ui, &only);
+    });
+    assert!(visible_text_rect(&output.shapes, "ON THIS DEVICE").is_some());
 }
 
 #[test]
@@ -1356,6 +1531,7 @@ fn loading_reader(
         labels: Vec::new(),
         messages: (0..count)
             .map(|index| MailMessage {
+                is_draft: false,
                 address_id: String::new(),
                 id: format!("message-{index}"),
                 verdict: Verdict::Unverified,
@@ -1401,6 +1577,7 @@ fn named_reader_frame(
         let view = ReaderView {
             mailbox,
             places,
+            local: &ruston_core::local_labels::LocalLabels::default(),
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading: Reading::default(),
@@ -1472,6 +1649,7 @@ fn reader_frame(
         let view = ReaderView {
             mailbox,
             places,
+            local: &ruston_core::local_labels::LocalLabels::default(),
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading,
@@ -1835,6 +2013,7 @@ fn an_unreadable_message_shows_a_notice_and_can_still_be_answered() {
 #[test]
 fn a_collapsed_card_shows_the_real_address_beside_the_lock() {
     let message = MailMessage {
+        is_draft: false,
         verdict: Verdict::Verified,
         sender: address(Some("PayPal <service@paypal.com>"), "phish@proton.me"),
         body: MessageBody::PlainText("Preview".into()),
@@ -1907,6 +2086,7 @@ fn header_shapes_at(
 
 fn header_message(name: Option<&str>) -> MailMessage {
     MailMessage {
+        is_draft: false,
         sender: address(name, "alex@example.com"),
         to: vec![address(None, "team@example.org")],
         time: Some(1_791_327_600),
@@ -2185,6 +2365,7 @@ fn each_sender_line_has_its_height_spoken_label_and_tooltips() {
         ),
     ] {
         let message = MailMessage {
+            is_draft: false,
             sender: sender.clone(),
             body: MessageBody::PlainText("Preview".into()),
             ..message("message")
@@ -2253,6 +2434,7 @@ fn the_reader_actions_say_which_move_is_risky_and_which_flags_are_on() {
 #[test]
 fn message_header_is_one_full_width_click_target() {
     let message = MailMessage {
+        is_draft: false,
         sender: address(Some("Alex Rivera"), "alex@example.com"),
         body: MessageBody::PlainText("Preview".into()),
         ..message("message")
@@ -2336,6 +2518,7 @@ fn an_expanded_message_card_only_uses_its_content_height() {
         subject: Some("Short message".into()),
         labels: Vec::new(),
         messages: vec![MailMessage {
+            is_draft: false,
             sender: address(Some("Alex Rivera"), "alex@example.com"),
             to: vec![address(None, "team@example.org")],
             body: MessageBody::PlainText("Hello.".into()),
@@ -2579,6 +2762,7 @@ fn body_verdict_is_visible_in_expanded_and_collapsed_message_cards() {
                         "sender@proton.me"
                     };
                     let message = MailMessage {
+                        is_draft: false,
                         sender: address(name, sender),
                         body: MessageBody::PlainText("Body".into()),
                         verdict,
@@ -3511,9 +3695,10 @@ fn rows_chosen_together_show_how_many_and_what_can_be_done_to_all() {
         named_reader_frame(&context, &mailbox, &[], &mut state, input.clone());
 
     assert!(visible_text_rect(&shapes, "2 conversations selected").is_some());
-    // Archive, Spam and Trash, then read and star, as for one conversation;
-    // the labels menu shows only for one, and nothing answers several.
-    assert_eq!(buttons.len(), 5, "{buttons:?}");
+    // Archive, Spam, Trash and Move to, then read and star, as for one
+    // conversation; the labels menu shows only for one, and nothing answers
+    // several.
+    assert_eq!(buttons.len(), 6, "{buttons:?}");
     let toolbar = [named(&buttons, "Archive")];
     let (_, messages) = reader_frame(
         &context,
@@ -3711,6 +3896,7 @@ fn selecting_frame(
             let view = ReaderView {
                 mailbox,
                 places: &[],
+                local: &ruston_core::local_labels::LocalLabels::default(),
                 actions_available: true,
                 saves: AttachmentSaves::default(),
                 reading: Reading::default(),
@@ -3749,6 +3935,7 @@ fn wheel(down: f32) -> Vec<egui::Event> {
             delta: egui::vec2(0.0, -5.0 * down.signum()),
             phase: egui::TouchPhase::Move,
             modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
         })
         .collect()
 }
@@ -3938,5 +4125,31 @@ fn the_row_over_a_thread_answers_its_newest_message_and_each_open_one_answers_it
             })
             .collect();
         assert_eq!(answers, [(answered, AnswerKind::Reply)]);
+    }
+}
+
+#[test]
+fn a_headers_chevron_is_centered_on_the_senders_line() {
+    let message = header_message(Some("Alex Rivera"));
+    for scale in [1.0, 1.5] {
+        for expanded in [false, true] {
+            let (_, shapes) = header_shapes_at(&message, expanded, 420.0, scale);
+            let sender = text_rect(&shapes, "Alex Rivera");
+            // The chevron is the header's only strokes: two short lines.
+            let chevron = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::LineSegment { points, .. } => {
+                        Some(egui::Rect::from_two_pos(points[0], points[1]))
+                    }
+                    _ => None,
+                })
+                .reduce(egui::Rect::union)
+                .expect("the header draws its chevron");
+            assert!(
+                (chevron.center().y - sender.center().y).abs() < 0.5,
+                "at {scale}, expanded {expanded}: chevron {chevron:?}, sender {sender:?}"
+            );
+        }
     }
 }

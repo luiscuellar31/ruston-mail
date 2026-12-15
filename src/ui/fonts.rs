@@ -66,18 +66,18 @@ pub(super) fn apply(context: &egui::Context, typeface: Typeface) {
         primary_ready: system && PRIMARY.get().is_some(),
         fallbacks_ready: FALLBACKS.get().is_some(),
     };
-    if context.data(|data| data.get_temp::<Applied>(egui::Id::new(APPLIED))) == Some(applied) {
+    if context.data(|data| data.get_temp::<Applied>(egui::Id::unique(APPLIED))) == Some(applied) {
         return;
     }
     context.set_fonts(definitions(typeface));
-    context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), applied));
+    context.data_mut(|data| data.insert_temp(egui::Id::unique(APPLIED), applied));
 }
 
 /// Whether text is drawn in the bundled typeface, which has one weight:
 /// the system's was not chosen, or has not loaded yet.
 pub(super) fn single_weight(context: &egui::Context) -> bool {
     context
-        .data(|data| data.get_temp::<Applied>(egui::Id::new(APPLIED)))
+        .data(|data| data.get_temp::<Applied>(egui::Id::unique(APPLIED)))
         .is_none_or(|applied| applied.typeface == Typeface::Bundled || !applied.primary_ready)
 }
 
@@ -90,7 +90,7 @@ pub(super) fn mark_applied(context: &egui::Context, typeface: Typeface) {
         primary_ready: typeface == Typeface::System,
         fallbacks_ready: true,
     };
-    context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), applied));
+    context.data_mut(|data| data.insert_temp(egui::Id::unique(APPLIED), applied));
 }
 
 /// Tests read the fonts in place, so every test sees the same set.
@@ -140,7 +140,7 @@ fn load_primary() -> Option<Arc<FontData>> {
     primary_candidates()
         .iter()
         .find_map(|path| load(path))
-        .map(retain)
+        .map(Arc::new)
 }
 
 /// The bundled fonts, plus whichever installed fonts have loaded so far.
@@ -204,22 +204,15 @@ fn load(path: &Path) -> Option<FontData> {
     Some(data)
 }
 
-fn retain(mut data: FontData) -> Arc<FontData> {
-    // This process-lifetime cache is bounded before insertion. Borrowing its
-    // bytes avoids egui 0.36 cloning an entire owned font per context/scale.
-    data.font = std::borrow::Cow::Borrowed(Box::leak(data.font.into_owned().into_boxed_slice()));
-    Arc::new(data)
-}
-
 fn load_fallbacks() -> Vec<Arc<FontData>> {
     let mut fonts = Vec::new();
     let mut bytes = 0;
     for group in fallback_candidates() {
         if let Some(font) = group.iter().find_map(|path| load(path))
-            && bytes + font.font.len() <= MAX_FALLBACK_BYTES
+            && bytes + font.bytes().len() <= MAX_FALLBACK_BYTES
         {
-            bytes += font.font.len();
-            fonts.push(retain(font));
+            bytes += font.bytes().len();
+            fonts.push(Arc::new(font));
         }
     }
     fonts
@@ -380,7 +373,7 @@ mod tests {
             primary_ready: false,
             fallbacks_ready: false,
         };
-        context.data_mut(|data| data.insert_temp(egui::Id::new(APPLIED), waiting));
+        context.data_mut(|data| data.insert_temp(egui::Id::unique(APPLIED), waiting));
         assert!(single_weight(&context));
     }
 
@@ -421,7 +414,7 @@ mod tests {
             .drop_without_applying_deltas();
         for glyph in ['王', 'あ', '김', 'क', 'ส', 'Ж', 'א', 'م'] {
             let available = definitions.font_data.values().any(|data| {
-                FontRef::from_index(data.font.as_ref(), data.index)
+                FontRef::from_index(data.bytes(), data.index)
                     .is_ok_and(|font| font.charmap().map(glyph).is_some())
             });
             if available {
@@ -454,7 +447,7 @@ mod tests {
         let definitions = loaded_definitions(Typeface::Bundled);
         let covered = |glyph: char| {
             definitions.font_data.values().any(|data| {
-                FontRef::from_index(data.font.as_ref(), data.index)
+                FontRef::from_index(data.bytes(), data.index)
                     .is_ok_and(|font| font.charmap().map(glyph).is_some())
             })
         };

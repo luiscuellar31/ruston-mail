@@ -87,10 +87,44 @@ in the color it has in Proton. Unread counts update as mail changes. If your fol
 cannot be loaded, the open folder stays open and the next refresh tries again.
 Folders and labels scroll independently when they do not fit. The account,
 Settings, and sign-out actions remain at the bottom of the sidebar.
+The **+** at the end of the **Folders** heading makes a folder: type its name
+and choose **Create**, or press `Enter`, and it joins the sidebar once Proton
+has made it. The **+** at the end of the **Labels** heading makes a label the
+same way, in the color you choose from the ones Proton takes. If Proton
+refuses it, as it does a name a folder or a label already has, or one more
+than your plan allows, the dialog says why in Proton's words and stays open;
+**Cancel** or `Esc` gives it up.
+A right click on one of your folders or labels opens what can be done with
+it, and so does the button with three dots beside its name over its list:
+- **New folder inside…** makes a folder in that folder. Proton takes three
+  levels, so a folder of the third level does not offer it.
+- **Rename…** gives a folder another name, and **Edit…** a label another name
+  or color. The folder stays open, with its mail, under its new name.
+- **Delete…** asks first. A deleted folder takes the folders inside it with
+  it; its conversations are not deleted, and stay in your account out of any
+  folder, where a search finds them. A deleted label comes off every
+  conversation that carries it. If the folder was open, the Inbox opens.
+
+Under **On this device** are labels Ruston Mail keeps for the account on this
+computer alone, as many as you like whatever your plan: Proton is never told
+of them, so Proton's own apps and your other devices do not show them. The
+**+** at the end of that heading makes one, with a name and a color; it is
+given to a conversation and taken away from the same **Labels** menus as
+Proton's labels, where these come last under **On this device**, marks its
+rows with a dot in its color, and opens from the sidebar as a list of the
+conversations that carry it, wherever each one is. It is renamed, recolored
+and deleted from the same menu as Proton's. Such a label goes on a whole
+conversation, not on one of its messages, and shows no unread count; an
+account last read in one opens in its Inbox the next time. These labels are
+the account's own: signing out leaves them on this computer, and they show
+again only once that same account is signed in, whichever of your accounts'
+places it takes; another account never sees them. The command line works on
+the same labels (`ruston-cli local-labels`), and what it changes while the
+app is open shows in the app the next time the account opens.
 The button beside **Ruston Mail** folds the sidebar into a strip of icons and
 gives its room to the reader: **New message**, Proton's folders, each with a
-dot while it holds unread mail, your folders and your labels behind a menu
-each, and **Settings** at the foot; each says its name when the pointer rests
+dot while it holds unread mail, your folders, your labels and the labels of
+this device behind a menu each, and **Settings** at the foot; each says its name when the pointer rests
 on it. The strip's top button unfolds it again, as does **View > Show
 Sidebar** (`Ctrl+Cmd+S`) on macOS; on Linux and Windows `F9` folds and
 unfolds it. Ruston Mail remembers the choice, and
@@ -98,9 +132,7 @@ unfolds it. Ruston Mail remembers the choice, and
 column always shows the whole sidebar.
 While the desktop has focus, it checks for new mail about once a minute. While
 open without focus, it checks about every three minutes, including minimized
-windows. On Linux under Wayland, a window that is minimized or hidden checks
-nothing, and announces no new mail, until it shows again; it then checks at
-once. Returning after at least 30 seconds can trigger an earlier check,
+windows. Returning after at least 30 seconds can trigger an earlier check,
 unless one just succeeded or a failure is still backing off. Busy operations
 delay automatic checks; failed folder refreshes increase the wait to at most five minutes.
 Closing the app or signing out stops these checks. The demo does not poll Proton.
@@ -270,7 +302,8 @@ The reader can:
 - Move it back to the Inbox. In Archive and Trash this is the first button; in
   Spam it is **Not spam**.
 - Move it into one of your folders, or back to the Inbox, with **Move to…**, the
-  folder with an arrow.
+  folder with an arrow. Its list ends in **New folder…**, which asks for a
+  name, makes the folder and moves the conversation into it.
 - Add or remove a custom label from the tag button, which is filled while the
   conversation carries one. In the list, a conversation shows a dot in the
   color of each of your labels it carries, up to three and a count of the
@@ -334,8 +367,8 @@ good, from the reader's toolbar or a row's menu, and with several chosen it
 deletes all of them; **Empty Trash** or **Empty Spam**, beside **Refresh**,
 deletes everything there. Each asks first, and nothing it deletes can be
 brought back, so no undo is offered. Search results never offer it, since they
-can come from any folder. Ruston Mail cannot create, rename, or remove folders
-and labels yet.
+can come from any folder. Ruston Mail cannot move a folder into another, or
+out of the one it is in, yet.
 
 To have Trash and Spam emptied of old mail on their own, choose how long mail
 may stay there in **Delete mail in Trash and Spam**, under Settings ›
@@ -504,6 +537,22 @@ one of their fields, since the link comes from outside. Turn off **Check
 recipient encryption while writing** under Settings → Advanced to ask Proton
 nothing until you send; the notice is not shown then.
 
+**More options**, under the recipients, also holds two choices for how the
+message goes; folded again, the composer says in a line each which are set.
+**Message password** protects the copy of every recipient without end-to-end
+encryption: instead of the message, they get a link that opens it with the
+password, which you tell them some other way. The recipients' notice then names
+who opens it with the password, and nobody gets a copy Proton could read.
+**Password hint**, shown once a password is typed, is shown to whoever opens
+that link and is not encrypted, so write nothing in it that gives the password
+away. The
+password is typed hidden, with a button to show it, and keeps no undo history.
+**Expiration** makes the message delete itself an hour, a day, three days or
+seven days after it is sent. Proton removes it from Proton mailboxes and from
+copies opened with the message password; a copy that reaches another provider
+stays there, and the composer names in red the recipients it will not expire
+for. A new message, a reply and a forward all take both.
+
 The composer opens in the reading pane by default, so folders and conversations
 stay visible. Settings can open it in a separate window instead. The same choice
 applies to new messages, replies, and forwards. One message is written at a
@@ -517,15 +566,59 @@ list meanwhile shows in the reader, with the draft folded into a strip above it;
 the draft is folded, the list keys and `Esc` act on the conversation shown.
 The composer scrolls vertically when its fields or attachments exceed the
 available height, in either placement. Closing it with something written asks
-first, in a dialog over its window: **Keep writing** or **Discard**. Once a
-message is sent, the composer closes and the foot of the list says so; when a
-send fails, the reason shows right under **Send**.
+first, in a dialog over its window: **Keep writing**, **Save draft** or
+**Discard**. Once a message is sent, the composer closes and the foot of the
+list says so; when a send fails, the reason shows right under **Send**.
+
+**Save draft** keeps what you wrote in Proton's Drafts folder and closes the
+composer, so the message can be finished later, here or in any Proton app.
+Nothing is saved while you write: a message is in Drafts only once you save
+it. A
+draft needs no recipient, only something written and no half-typed address. A
+reply or a forward is saved with the original quoted under it and, for a
+forward, the original's files. A draft keeps no message password or
+expiration: saving says so when either was set, and you set them again when
+you send it. If Proton cannot be reached the reason shows under the buttons
+and the message stays open; when the answer never came, check Drafts before
+saving again.
+
+With **Always save drafts when closing** turned on under Settings › Writing,
+which it is not by default, closing a message you wrote without sending it
+saves it in Drafts and closes, without the question. It still asks when a
+half-typed address would be dropped, and when the message cannot be saved it
+stays open and says why. **Discard** asks first, as before, and never saves.
+
+To go on with a draft, open it in Drafts and choose **Edit draft**, which
+stands where other mail has **Reply**, **Reply all** and **Forward**. The
+composer opens with its recipients, subject, text and the address it was
+written from, and lists its files under **Saved with the draft**. **Send**
+sends that same draft, which leaves Drafts; **Save draft** writes your changes
+over it; **Close** leaves it in Drafts, asking first when you changed
+something: **Keep writing**, **Save changes** or **Discard changes**. Files
+you attach now join the draft one at a time before it is saved or sent, so a
+file that fails leaves the ones before it on the draft. **Remove** beside a
+file under **Saved with the draft** takes it off the draft the next time the
+draft is saved or sent, for good; until then Proton still holds it, and
+**Discard changes** keeps it. **Discard changes** leaves the draft as it was
+last saved: files that joined it since, before a save or a send that failed,
+are taken off it again, and the foot of the list says so if they could not
+be. A draft that has files cannot change the address it is sent from, since
+they are encrypted to that one. Pictures set in the text of a draft written
+elsewhere are listed among its files. A draft written with formatting in
+another app shows as plain text:
+left as it is, it is saved and sent with its formatting; once you change its
+text, what you see is what goes, and the composer says so.
 
 Closing the main window asks before discarding a written message, whether the
 composer is in the reading pane or a separate window. Choose **Keep writing**
-to cancel or **Discard and close** to exit. Repeating the close request does not
-discard the draft. Closing is blocked while a message is being sent or a native
-file dialog is open.
+to cancel, **Save draft and close** to keep the message in Drafts and then
+exit, or **Discard and close** to exit without it. Signing out and changing
+account ask the same. If the message cannot be saved, the window stays open
+and the composer says why. With **Always save drafts when closing** on, the
+message is saved and the window closes without the question. Repeating the close
+request does not
+discard the draft. Closing is blocked while a message is being sent or saved,
+or a native file dialog is open.
 If changes you just made, such as moves or stars, are still on their way to
 Proton, the window says so and closes once they arrive. **Close now** closes at
 once and loses them, as closing again does; **Keep open** stays. Signing out
@@ -533,7 +626,8 @@ waits for them the same way, with **Sign out now** and **Stay signed in**. And
 closing while signing out waits until this device has forgotten the session.
 On macOS, **Quit Ruston Mail** in the application menu and `Cmd+Q` use the same
 confirmation. Direct termination, including **Quit** from the Dock or system
-shutdown, can bypass it; drafts are not saved to disk.
+shutdown, can bypass it; a message you did not save as a draft is lost, and
+nothing you write is saved to disk.
 
 On macOS, **File > New Message** (`Cmd+N`) uses the same composer and preserves
 an existing draft. **Ruston Mail > Settings…** (`Cmd+,`) opens preferences;
@@ -574,8 +668,8 @@ markup. Recipients outside Proton who receive PGP-encrypted mail through a
 published key get an HTML message as plain text, since that kind of PGP mail
 carries text only; links keep their address in angle brackets.
 
-Ruston Mail does not save drafts, schedule messages, or offer self-destructing
-messages yet.
+The desktop app does not schedule messages, ask for read receipts, or write
+formatted text yet.
 
 ## Settings
 
@@ -618,6 +712,8 @@ Settings control:
 - Which signature ends what you write, none by default: your own text, or
   each address's signature from Proton, for the account open (Writing).
 - Plain-text or HTML sending.
+- Whether closing a message you wrote saves it in Drafts without asking, which
+  it does not by default (Writing).
 - Whether the composer checks recipient encryption while you write (Advanced).
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
@@ -663,7 +759,8 @@ tries San Francisco, Windows Segoe UI, and Linux the configured Fontconfig
 sans-serif family; unavailable fonts fall back to Ruston's.
 Installed language fonts also provide missing characters in either mode. They
 load in the background after the window opens, so text in other scripts can
-show placeholder boxes for a moment at startup.
+show placeholder boxes for a moment at startup. What none of those has, emoji
+included, comes from whichever font the system has for it, emoji in color.
 Coverage depends on local fonts; there are no font downloads. This expands
 glyph coverage but does not provide complete bidirectional/RTL text layout.
 
@@ -948,17 +1045,51 @@ Proton, or Ctrl+S, for terminals that send Ctrl+Enter as Enter, such as WSL in
 Windows Terminal. First a question names who gets it and how Proton will
 protect it for each of them, and only `y` sends it. When Proton may have
 taken it without confirming so, the message stays open and says to check Sent
-before sending it again. Esc or Ctrl+C closes it, first asking when something
-is written. On Linux and macOS, what you paste comes whole: its lines stay
-lines in the text, and in To, Cc, Bcc or Subject they are joined, addresses
-by commas. A message being written is kept only in memory, never on disk,
-and goes as plain text; the demo puts what it sends in its Sent.
+before sending it again. On Linux and macOS, what you paste comes whole: its
+lines stay lines in the text, and in To, Cc, Bcc or Subject they are joined,
+addresses by commas. A message goes as plain text.
+
+Esc or Ctrl+C closes the message, at once when nothing was written. Otherwise
+a question offers to keep it: `s` saves it in Proton's Drafts folder and
+closes it, so you can finish it later, here or in any Proton app; `d` discards
+it; any other key goes back to it. Nothing is saved on its own, and nothing
+you write is kept on disk: a message is in Drafts only once you save it. A
+draft needs nobody to go to yet, only addresses that read as addresses. A
+reply or a forward is saved as it would be sent, with Proton's subject, the
+original quoted under your text unless left out, and a forward's files. When
+it cannot be saved, the message stays open and says why; when Proton did not
+answer in time, check Drafts before saving it again, since it may be there.
+
+To go on writing a draft, press Enter on it in Drafts (`g` then `d`), or, with
+a conversation that holds one open in the reader, `E` (Shift+E) or `:edit`:
+the draft at the reader's top, or else the conversation's newest, which the
+reader marks with a *Draft* line under its headers. It opens with its
+recipients, its subject, its text and the address it was written from, as a
+message of its own: what it answers and the original it quotes are already in
+it, so Ctrl+Q does nothing there, and Proton still threads it when it goes.
+Ctrl+Enter or Ctrl+S sends that same draft, which leaves Drafts, or stays
+there when it does not go. Esc or Ctrl+C closes it at once when you changed
+nothing, and else asks: `s` writes your changes over it, `d` discards them and
+leaves the draft in Drafts as it was. The files saved with a draft are listed
+with their sizes: Delete on one marks it to be removed, and Delete again keeps
+it. Nothing is removed until you save or send: then the files marked leave the
+draft for good, one at a time, and those you attach now join it one at a time,
+so after a failure none is removed or uploaded twice. Discarding the changes
+leaves the files marked on the draft, and takes off it again the files it took
+before a save or a send that failed; a file already removed stays removed, and
+the status bar says so.
+A draft written with formatting, as Proton's own apps write them, shows
+as plain text under a line that says so: left as it is, it is saved and sent
+with its formatting; once you change its text, what you see is what goes,
+without the formatting. After a message is saved or sent, the folders and the
+list load again. The demo keeps what it sends in its Sent and what it saves in
+its Drafts until the interface closes.
 
 | Key | Action |
 | --- | --- |
 | Tab, Shift+Tab | Next or previous pane |
 | `j`, `k`, Up, Down | Move, or scroll the reader |
-| Enter, Right | Open the folder or conversation |
+| Enter, Right | Open the folder or conversation; in Drafts, open the draft to go on writing it |
 | Enter, in the reader | Fold the message at its top, or open it |
 | Left | Go back a pane |
 | Click | Select a folder or conversation, open the one selected, or open a folded message |
@@ -980,6 +1111,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | `l`, `L`, `m` | Label it, remove a label, or move it to a folder |
 | `n`, Ctrl+N | Write a new message |
 | `r`, `R`, `F` | In the reader: reply, reply to all, or forward |
+| `E` | Go on writing the draft of the open conversation |
 | Space, `x` | Mark it, for an action on all marked |
 | Ctrl+A | Mark them all, or none |
 | `/`, Ctrl+F | Search all mail |
@@ -998,7 +1130,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | Ctrl+Enter, Ctrl+S | Send it, once you answer `y` |
 | Ctrl+Q | In an answer, leave the original out, or put it back |
 | Ctrl+A | List the files it carries, to attach one or take one away |
-| Esc, Ctrl+C | Close it, asking first when something is written |
+| Esc, Ctrl+C | Close it; when something is written, `s` then saves it in Drafts, `d` discards it, and any other key goes back to it |
 
 | Command | Action |
 | --- | --- |
@@ -1012,6 +1144,7 @@ and goes as plain text; the demo puts what it sends in its Sent.
 | `:label LABEL`, `:unlabel LABEL` | Put one of your labels on it, or take it off |
 | `:compose` | Write a new message |
 | `:reply`, `:replyall`, `:forward` | Reply to the open conversation, reply to all, or forward it |
+| `:edit` | Go on writing the draft of the open conversation |
 | `:delete` | Delete it forever, in Trash or Spam, once you answer `y` |
 | `:empty` | Delete everything in Trash or Spam forever, once you answer `y` |
 | `:search WORDS` | Search all mail for the words, narrowed by `from:`, `to:`, `after:`, `before:` or `in:` beside them |
@@ -1057,6 +1190,16 @@ or one of your folders or labels by its name or path (`Taxes/2024`), ignoring
 case, or by its ID. A name two folders share is refused; give its path. Reading
 the local cache with `messages list --cached` works offline, so it takes only
 system folders and IDs.
+
+`local-labels` works on the labels kept on this device alone, the ones the
+desktop app lists under **On this device**: `list`, `create --name NAME`,
+`update LABEL` with `--name` or `--color`, `delete LABEL…`, `add LABEL ID…`
+and `rm LABEL ID…` to give a label to conversations or take it off, and
+`show LABEL` to list the conversations that carry it. A label is named by its
+name, ignoring case, or by its ID, and a conversation by its ID, as
+`conversations list` prints it. The labels are the signed-in account's, so
+the profile must be signed in. Proton is told nothing of them: only `show`
+asks it for anything, the conversations by their IDs.
 
 Output can be piped into tools that stop reading early, such as `head`: the
 CLI then ends quietly with exit status 0. A script can tell a refused or

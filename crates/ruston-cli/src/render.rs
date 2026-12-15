@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::cli::{EmptyFolder, ReadFormat};
+use ruston_core::local_labels::LocalLabel;
 use ruston_core::model::enums::label_ids;
 use ruston_core::{
     AddressInfo, Attachment, Contact, ContactEmail, Conversation, ConversationMessage, Filter,
@@ -520,6 +521,47 @@ pub fn label_created(output: Output, label: &Label) {
         return;
     }
     terminal::println!("Created '{}' (id {})", label.name, label.id);
+}
+
+/// A label of this device as `--json` writes it, its color as `#RRGGBB`.
+fn local_label_json(label: &LocalLabel) -> serde_json::Value {
+    let [red, green, blue] = label.color;
+    json!({
+        "id": label.id,
+        "name": label.name,
+        "color": format!("#{red:02X}{green:02X}{blue:02X}"),
+        "conversations": label.conversations,
+    })
+}
+
+pub fn local_labels_list(output: Output, labels: &[LocalLabel]) {
+    let listed: Vec<serde_json::Value> = labels.iter().map(local_label_json).collect();
+    if output.is_json() {
+        json_out(&json!({ "local_labels": listed }));
+        return;
+    }
+    terminal::println!("{} label(s) on this device", labels.len());
+    for (label, json) in labels.iter().zip(&listed) {
+        terminal::println!(
+            "  {} {}  ({})  {} conversation(s)",
+            label.id,
+            screen_line(&label.name),
+            json["color"].as_str().unwrap_or_default(),
+            label.conversations.len()
+        );
+    }
+}
+
+pub fn local_label_created(output: Output, label: &LocalLabel) {
+    if output.is_json() {
+        json_out(&local_label_json(label));
+        return;
+    }
+    terminal::println!(
+        "Created '{}' on this device (id {})",
+        screen_line(&label.name),
+        label.id
+    );
 }
 
 pub fn attachments_list(output: Output, atts: &[Attachment]) {

@@ -98,6 +98,15 @@ fn an_answer_answers_the_last_message_that_is_not_a_draft() {
         error: Error::Other("a draft".into()),
     });
     let reading = Reading::new(&Conversation::default(), &[answered, draft], &own);
+    // The draft, and it alone, opens to go on writing it, and says how.
+    let drafts: Vec<Option<&str>> = reading
+        .messages
+        .iter()
+        .map(|message| message.draft.as_deref())
+        .collect();
+    assert_eq!(drafts, [None, Some("m2")]);
+    let says = |line: &&String| line.as_str() == "Draft:   E goes on writing it";
+    assert_eq!(reading.lines.iter().filter(says).count(), 1);
     let answer = reading.answer.unwrap();
     assert_eq!(answer.message_id, "m1");
     // From the address it reached, to whom it asks replies to go, and

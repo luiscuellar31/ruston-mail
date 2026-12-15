@@ -14,14 +14,15 @@ pub(crate) const INSPECTION_CONCURRENCY: usize = 4;
 
 pub use auth::{AuthError, LoginRequest};
 pub use model::{
-    BlockKind, ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder,
-    IncomingMail, ListFilter, ListOrder, MailAction, MailAddress, MailAttachment, MailFolder,
-    MailMessage, MailboxCounts, MailboxError, MessageBody, OwnPlaces, PlaceLook, RichBlock,
-    RichBody, RichSpan, SummaryKind, UNREADABLE_NOTICE,
+    BlockKind, ConversationDetail, ConversationPage, ConversationSummary, CustomKind,
+    FOLDER_LEVELS, Folder, FolderError, IncomingMail, LABEL_COLORS, ListFilter, ListOrder,
+    MailAction, MailAddress, MailAttachment, MailFolder, MailMessage, MailboxCounts, MailboxError,
+    MessageBody, OwnPlaces, PlaceLook, RichBlock, RichBody, RichSpan, SummaryKind,
+    UNREADABLE_NOTICE,
 };
 pub use outgoing::{
-    BodyFormat, Outgoing, OutgoingKind, Protection, ProtectionCheck, SendError,
-    validate_attachments,
+    BodyFormat, OpenDraft, Outgoing, OutgoingKind, Protection, ProtectionCheck, SavedFile,
+    SendError, reads_as, validate_attachments,
 };
 #[cfg(test)]
 pub use proton::PromptAnswer;
@@ -136,6 +137,28 @@ impl MailBackend {
         }
     }
 
+    /// One page of those of the conversations `ids` that `filter` shows, in
+    /// `order`, wherever they are: what a label of this device lists.
+    pub async fn list_by_id(
+        &self,
+        ids: &[String],
+        filter: ListFilter,
+        order: ListOrder,
+        page: u32,
+        page_size: u32,
+    ) -> Result<ConversationPage, MailboxError> {
+        match self {
+            Self::Proton(service) => {
+                service
+                    .list_by_id(ids, filter, order, page, page_size)
+                    .await
+            }
+            Self::Demo(service) => {
+                Ok(service.list_by_id(ids, filter, order, page, page_size, demo::now()))
+            }
+        }
+    }
+
     /// Checks whether an ambiguous multi-message conversation is only repeated
     /// inbound mail. Returns `Some(split_rows)` if proven independent inbound messages,
     /// or `None` if grouping should be kept or inspection failed/timed out.
@@ -162,6 +185,65 @@ impl MailBackend {
         }
     }
 
+    /// Keeps what the message says in Drafts, or writes it over the draft it
+    /// continues, and sends nothing: the draft's ID. Its new files join it
+    /// through [`Self::attach_to_draft`]. The demo's drafts stay in memory.
+    pub async fn save_draft(&self, outgoing: &Outgoing) -> Result<String, SendError> {
+        match self {
+            Self::Proton(service) => service.save_draft(outgoing).await,
+            Self::Demo(service) => service.save_draft(outgoing, demo::now()),
+        }
+    }
+
+    /// Adds the files at `paths` to the draft `id`, one after another: the
+    /// ID of each that joined it, in their order, and what stopped the
+    /// rest. The demo keeps no file, and makes the IDs up.
+    pub async fn attach_to_draft(
+        &self,
+        id: &str,
+        paths: &[std::path::PathBuf],
+    ) -> (Vec<String>, Result<(), SendError>) {
+        match self {
+            Self::Proton(service) => service.attach_to_draft(id, paths).await,
+            Self::Demo(service) => match validate_attachments(paths).await {
+                Ok(()) => (service.file_ids(paths.len()), Ok(())),
+                Err(error) => (Vec::new(), Err(error)),
+            },
+        }
+    }
+
+    /// Takes the files `attachments` names off the draft `id`, one after
+    /// another: how many are gone, and what stopped the rest.
+    pub async fn remove_from_draft(
+        &self,
+        id: &str,
+        attachments: &[String],
+    ) -> (usize, Result<(), SendError>) {
+        match self {
+            Self::Proton(service) => service.remove_from_draft(id, attachments).await,
+            Self::Demo(_) => (attachments.len(), Ok(())),
+        }
+    }
+
+    /// Deletes the draft `id` for good.
+    pub async fn delete_draft(&self, id: &str) -> Result<(), MailboxError> {
+        match self {
+            Self::Proton(service) => service.delete_draft(id).await,
+            Self::Demo(service) => service
+                .delete_draft(id)
+                .then_some(())
+                .ok_or(MailboxError::Unavailable),
+        }
+    }
+
+    /// Opens the draft `id` to go on writing it.
+    pub async fn open_draft(&self, id: &str) -> Result<OpenDraft, MailboxError> {
+        match self {
+            Self::Proton(service) => service.open_draft(id).await,
+            Self::Demo(service) => service.open_draft(id).ok_or(MailboxError::Unavailable),
+        }
+    }
+
     /// Looks up how a new message would be protected for each address. The
     /// demo answers from the address alone and contacts nobody.
     pub async fn protection(&self, addresses: &[String]) -> Vec<ProtectionCheck> {
@@ -178,7 +260,45 @@ impl MailBackend {
     pub async fn list_folders(&self) -> Result<OwnPlaces, MailboxError> {
         match self {
             Self::Proton(service) => service.list_folders().await,
-            Self::Demo(_) => Ok(demo::own_places()),
+            Self::Demo(service) => Ok(service.own_places()),
+        }
+    }
+
+    /// Makes a folder or a label named `name`: a label in `color`, a folder
+    /// inside `inside` or at the top. What the demo makes or changes lasts
+    /// until the demo closes.
+    pub async fn create_place(
+        &self,
+        kind: CustomKind,
+        name: &str,
+        color: Option<[u8; 3]>,
+        inside: Option<&Folder>,
+    ) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.create_place(kind, name, color, inside).await,
+            Self::Demo(service) => service.create_place(kind, name, color, inside),
+        }
+    }
+
+    /// Names `place` `name`, in `color` when one is given: the place as it
+    /// is then.
+    pub async fn edit_place(
+        &self,
+        place: &Folder,
+        name: &str,
+        color: Option<[u8; 3]>,
+    ) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.edit_place(place, name, color).await,
+            Self::Demo(service) => service.edit_place(place, name, color),
+        }
+    }
+
+    /// Deletes `place`, with the folders inside it: the place deleted.
+    pub async fn delete_place(&self, place: &Folder) -> Result<Folder, FolderError> {
+        match self {
+            Self::Proton(service) => service.delete_place(place).await,
+            Self::Demo(service) => service.delete_place(place),
         }
     }
 

@@ -205,6 +205,39 @@ fn api_error(http_status: u16) -> Error {
 }
 
 #[test]
+fn a_folder_proton_refuses_is_told_in_its_words_and_other_failures_in_ours() {
+    let refused = |http_status, code| {
+        folder_error(Error::Api(ApiError {
+            http_status,
+            code,
+            message: "A label or folder with this name already exists".into(),
+            raw_body: String::new(),
+        }))
+    };
+    for status in [409, 403] {
+        assert_eq!(
+            refused(status, 2500),
+            FolderError::Refused("A label or folder with this name already exists".into())
+        );
+    }
+    // Without a code the words are not Proton's, and a session it refuses
+    // or a busy server is no word on the folder.
+    assert_eq!(refused(422, 0), FolderError::Mailbox(MailboxError::Service));
+    assert_eq!(
+        refused(401, 401),
+        FolderError::Mailbox(MailboxError::SessionExpired)
+    );
+    assert_eq!(
+        refused(503, 2500),
+        FolderError::Mailbox(MailboxError::Service)
+    );
+    assert_eq!(
+        folder_error(Error::Other("unexpected".into())),
+        FolderError::Mailbox(MailboxError::Unavailable)
+    );
+}
+
+#[test]
 fn decrypted_messages_map_to_reader_models() {
     let meta = MessageMetadata {
         id: "message".into(),
@@ -1250,6 +1283,7 @@ fn the_address_chosen_to_send_from_reaches_core() {
         body: "See you then.".into(),
         format: super::super::BodyFormat::PlainText,
         attachments: Vec::new(),
+        ..Outgoing::default()
     };
     assert_eq!(
         send_options(&outgoing).from.as_deref(),
@@ -1261,6 +1295,40 @@ fn the_address_chosen_to_send_from_reaches_core() {
         ..outgoing
     };
     assert_eq!(send_options(&unchosen).from, None);
+}
+
+#[test]
+fn a_password_and_an_expiration_reach_core_with_the_message() {
+    let outgoing = Outgoing {
+        to: vec!["ana@example.org".into()],
+        expires_in: Some(3_600),
+        password: Some(ruston_core::MessagePassword::new(
+            "correct horse",
+            "our film",
+        )),
+        ..Outgoing::default()
+    };
+
+    let options = send_options(&outgoing);
+
+    assert_eq!(options.expires_in, Some(3_600));
+    assert_eq!(options.password, outgoing.password);
+}
+
+#[test]
+fn a_draft_that_was_not_saved_never_says_a_message_was_not_sent() {
+    for error in [
+        SendError::Unconfirmed,
+        SendError::Mailbox(MailboxError::Connection),
+        SendError::Mailbox(MailboxError::SessionExpired),
+        SendError::Mailbox(MailboxError::SessionUnavailable),
+        SendError::Mailbox(MailboxError::Service),
+        SendError::AttachmentTooLarge { limit: 1024 * 1024 },
+        SendError::AttachmentTotalTooLarge { limit: 1024 * 1024 },
+    ] {
+        let said = error.save_message();
+        assert!(!said.contains("sent") && !said.contains("Sent"), "{said}");
+    }
 }
 
 #[test]
@@ -1289,4 +1357,12 @@ fn a_filter_and_an_order_become_what_core_asks_proton_for() {
         asked(ListFilter::Read, ListOrder::OldestFirst),
         (Some(false), false, true)
     );
+}
+
+#[test]
+fn a_label_of_this_device_is_never_named_to_proton() {
+    let bills = Folder::local("local-1", "Bills");
+    // What is read or done under it is read or done in All mail.
+    assert_eq!(label_id(&bills), label_ids::ALL_MAIL);
+    assert_eq!(context_label(Some(&bills)), label_ids::ALL_MAIL);
 }

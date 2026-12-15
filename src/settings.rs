@@ -83,6 +83,11 @@ pub struct Settings {
     /// sending. Settings saved before this choice existed keep it on.
     #[serde(default = "enabled")]
     pub check_recipient_protection: bool,
+    /// Save a written message in Proton's Drafts when it is closed unsent,
+    /// without asking. Off by default, and for settings saved before this
+    /// choice existed: closing then asks whether to save or discard it.
+    #[serde(default)]
+    pub save_drafts_on_close: bool,
     /// Take recipient domains written in another script, sent in their ASCII
     /// `xn--` form. Off, only ASCII domains are taken, and settings saved
     /// before this choice existed keep it off.
@@ -174,6 +179,7 @@ impl Default for Settings {
             compose_format: BodyFormat::PlainText,
             compose_placement: ComposePlacement::ReadingPane,
             check_recipient_protection: true,
+            save_drafts_on_close: false,
             accept_international_domains: false,
             search_device_offline: false,
             appearance: Appearance::Dark,
