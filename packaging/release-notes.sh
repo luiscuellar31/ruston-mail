@@ -3,8 +3,9 @@
 # Ruston Mail - release notes
 # Writes the draft notes for a tagged release from its Conventional Commits
 # since the previous tag: new features, fixes and performance work under the
-# areas in release-note-areas.tsv, and everything users do not see in a short
-# Maintenance list before the download instructions.
+# areas in release-note-areas.tsv, thanks to the people who reported or sent
+# them, and everything users do not see in a short Maintenance list before the
+# download instructions.
 #
 # The release workflow runs it with Ubuntu's bash 5, and a Mac with the bash
 # 3.2 it ships, so it keeps to what bash 3.2 has: no associative arrays, no
@@ -69,6 +70,9 @@ MAINTENANCE_COUNT=0
 # The scopes filed under Other, between spaces.
 UNLISTED_SCOPES=" "
 
+# Who to thank, an item a line.
+PEOPLE=""
+
 usage() {
   cat <<'EOF'
 Usage:
@@ -77,7 +81,8 @@ Usage:
 Options:
   --tag <tag>          Tag to generate notes for (e.g. vX.Y.Z). Required.
   --version <version>  Version used in artifact names (default: tag without leading v).
-  --repo <owner/repo>  GitHub repository for compare links and attestations (optional).
+  --repo <owner/repo>  GitHub repository for compare links, attestations and thanks,
+                       which the GitHub CLI asks for (optional).
   --range <A..B>       Explicit git range. If omitted, uses previous tag..tag.
   --output <file>      Output markdown path. If omitted, prints to stdout.
 EOF
@@ -421,6 +426,58 @@ add_change() {
   AREA_TOTALS[area]=$((AREA_TOTALS[area] + 1))
 }
 
+# --- People -------------------------------------------------------------------
+
+# Prints the question for GitHub: which pull request brought each commit of
+# the range, who sent it, and which issues it closes.
+people_query() {
+  printf 'query { repository(owner: "%s", name: "%s") {\n' "${REPO%%/*}" "${REPO#*/}"
+  printf 'nameWithOwner owner { login }\n'
+  git rev-list "$RANGE" |
+    awk '{ printf "c%d: object(oid: \"%s\") { ...change }\n", NR, $1 }'
+  cat <<'EOF'
+} }
+fragment change on Commit {
+  associatedPullRequests(first: 5) {
+    nodes {
+      number
+      author { __typename login }
+      closingIssuesReferences(first: 50) {
+        nodes { number repository { nameWithOwner } author { __typename login } }
+      }
+    }
+  }
+}
+EOF
+}
+
+# Lists who opened the issues the release resolves and who sent its pull
+# requests, each person once with the numbers of theirs. Bots and the owner
+# of the repository are left out, and so are the co-authors a commit names,
+# which can be tools. These are the only mentions the notes make: GitHub
+# notifies each person once the release is published.
+collect_people() {
+  [[ -n "$REPO" ]] || return 0
+  PEOPLE="$(
+    people_query | gh api graphql -F query=@- --jq '
+      .data.repository
+      | .nameWithOwner as $here
+      | .owner.login as $owner
+      | [.[] | objects | .associatedPullRequests | values | .nodes[]
+          | ., (.closingIssuesReferences.nodes[]
+              | select(.repository.nameWithOwner == $here))
+          | select(.author.__typename == "User" and .author.login != $owner)
+          | {login: .author.login, number}]
+      | unique
+      | group_by(.login)[]
+      | "- @\(.[0].login) (\(map("#\(.number)") | join(", ")))"'
+  )" || {
+    # The files are built by now, so the draft goes on without them.
+    warn "GitHub did not say who to thank; the notes leave a line to fill in"
+    PEOPLE="_GitHub did not say who: name them here, or take this section out._"
+  }
+}
+
 # --- Notes --------------------------------------------------------------------
 
 print_notes() {
@@ -428,6 +485,7 @@ print_notes() {
   print_summary
   print_breaking_changes
   print_changes
+  print_people
   print_maintenance
   print_download_instructions
   print_comparison
@@ -435,7 +493,7 @@ print_notes() {
 
 print_overview() {
   cat <<EOF
-<!-- RELEASE OVERVIEW: write the release name and a short introduction before publishing. Everything below is generated from the commits. -->
+<!-- RELEASE OVERVIEW: write the release name and a short introduction before publishing. Everything below is generated from the commits and their pull requests. -->
 # Release name (${TAG})
 
 _Add a short introduction for this release._
@@ -522,6 +580,18 @@ print_by_area() {
     [[ -n "$items" ]] || continue
     printf '### %s\n\n%s\n' "${AREA_NAMES[$index]}" "$items"
   done
+}
+
+print_people() {
+  [[ -n "$PEOPLE" ]] || return 0
+  cat <<EOF
+## Thank you
+
+To everyone who reported a problem, asked for a feature or sent a change that is in this release:
+
+${PEOPLE}
+
+EOF
 }
 
 print_maintenance() {
@@ -636,6 +706,7 @@ main() {
   resolve_release
   load_areas
   collect_commits
+  collect_people
   print_notes >"${OUTPUT:-/dev/stdout}"
 }
 

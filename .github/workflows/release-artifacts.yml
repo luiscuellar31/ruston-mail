@@ -392,6 +392,9 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      # The release notes thank who opened the issues and pull requests.
+      issues: read
+      pull-requests: read
     env:
       TAG: ${{ needs.verify-source.outputs.tag_name }}
       TAG_COMMIT: ${{ needs.verify-source.outputs.tag_commit }}
@@ -465,6 +468,7 @@ jobs:
 
       - name: Generate draft release notes
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
