@@ -1564,7 +1564,7 @@ fn opening_a_saved_session_shows_the_columns_it_opens_into_and_waits_alike() {
     };
 
     let (sidebar, conversations, focused) = frame(1200.0, true);
-    let widths = crate::app::panel_widths(app.panels(), 1200.0);
+    let widths = crate::app::panel_widths(app.panels(), 1200.0, crate::app::MIN_READER_WIDTH);
     // As stored, to the pixel egui rounds them to.
     let near = |width: Option<f32>, stored: f32| width.is_some_and(|w| (w - stored).abs() < 0.5);
     assert!(near(sidebar, widths.sidebar), "{sidebar:?} {widths:?}");

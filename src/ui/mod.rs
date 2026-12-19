@@ -67,6 +67,7 @@ pub(super) struct UiState {
     reveal_conversation: Option<String>,
     conversation_scroll: Option<mailbox::ConversationScroll>,
     compact_view: mailbox::CompactView,
+    list_room: mailbox::ListRoom,
     bottom_notice: Option<mailbox::TimedNotice>,
     notification_status: notifications::Status,
 }
