@@ -18,6 +18,7 @@ mod notifications;
 mod pictures;
 mod reader;
 mod reads;
+mod unsubscribe;
 mod updates;
 
 use std::collections::HashMap;
@@ -173,6 +174,15 @@ pub enum Message {
     ConfirmDeletion,
     /// Keeps what the person was asked about.
     CancelDeletion,
+    /// Takes the first step to leave the mailing list the open message with
+    /// this ID came from, the way the list offers.
+    Unsubscribe(String),
+    /// Leaves the list the person was asked about.
+    ConfirmUnsubscribe,
+    /// Stays on the list the person was asked about.
+    CancelUnsubscribe,
+    /// What came of leaving the list of the message with this ID.
+    Unsubscribed(SessionEpoch, String, Result<(), MailboxError>),
     /// What Proton made of emptying a folder.
     FolderEmptied(SessionEpoch, Folder, Result<(), MailboxError>),
     /// What a check of Trash and Spam for mail to delete on its own did.
@@ -473,6 +483,10 @@ pub enum Notice {
     AutoDeleted(usize),
     /// Deleting what was due in Trash and Spam failed, for some of it or all.
     AutoDeleteFailed,
+    /// The mailing list was asked to stop writing.
+    Unsubscribed,
+    /// It could not be asked.
+    NotUnsubscribed,
 }
 
 /// What a session gathers and no other may see: all of it goes when the
@@ -483,6 +497,8 @@ struct SessionState {
     pending_link: Option<PendingLink>,
     /// Mail waiting for the user to confirm it is deleted for good.
     pending_deletion: Option<Deletion>,
+    /// A mailing list the user is leaving, asked about or on its way.
+    unsubscribing: Option<unsubscribe::Unsubscribing>,
     /// Emptying Trash or Spam, on its way or refused.
     emptying: Option<Emptying>,
     pending_mailto: std::collections::VecDeque<crate::mailto::Request>,
@@ -997,6 +1013,14 @@ impl App {
             Message::EmptyFolder => self.ask_to_empty(),
             Message::ConfirmDeletion => return self.confirm_deletion(),
             Message::CancelDeletion => self.cancel_deletion(),
+            Message::Unsubscribe(message_id) => return self.ask_to_unsubscribe(&message_id),
+            Message::ConfirmUnsubscribe => return self.confirm_unsubscribe(),
+            Message::CancelUnsubscribe => {
+                self.cancel_unsubscribe();
+            }
+            Message::Unsubscribed(epoch, message_id, result) => {
+                self.finish_unsubscribe(epoch, &message_id, result);
+            }
             Message::FolderEmptied(epoch, folder, result) => {
                 return self.finish_emptying(epoch, folder, result);
             }

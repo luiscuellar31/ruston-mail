@@ -768,6 +768,12 @@ impl ProtonMailService {
         timed(self.client.empty_folder(label_id(folder))).await
     }
 
+    /// Has Proton ask the mailing list the message `id` came from to stop
+    /// writing.
+    pub async fn unsubscribe(&self, id: &str) -> Result<(), MailboxError> {
+        timed(self.client.unsubscribe(id)).await
+    }
+
     /// The IDs of every message in Trash and in Spam, newest first, a page at
     /// a time up to [`CHECK_PAGES`] of each.
     pub async fn trash_and_spam(&self) -> Result<HashSet<String>, MailboxError> {
@@ -1202,6 +1208,7 @@ fn mail_message(message: FullMessage, own: &OwnAddresses) -> MailMessage {
         verdict,
         attachments,
         reply_tos,
+        unsubscribe,
     } = message;
     let body = if ruston_core::html::is_html_mime(&mime_type) {
         MessageBody::Rich(ruston_core::html::rich::parse(&body))
@@ -1216,6 +1223,7 @@ fn mail_message(message: FullMessage, own: &OwnAddresses) -> MailMessage {
         attachments: attachments.into_iter().map(mail_attachment).collect(),
         body,
         verdict,
+        unsubscribe,
         ..message_without_body(meta, &reply_tos, own)
     }
 }
@@ -1280,6 +1288,7 @@ fn message_without_body(
             .label_ids
             .iter()
             .any(|label| label == label_ids::ALL_DRAFTS || label == label_ids::DRAFTS),
+        unsubscribe: None,
         body: MessageBody::Unreadable,
         verdict: Verdict::Unverified,
         address_id: meta.address_id,

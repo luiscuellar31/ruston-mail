@@ -36,7 +36,7 @@ rough edges.
   Mail can also open email links from other apps.
 - **Organizing:** archive, star, label, mark read or unread, or move mail to
   Spam or Trash, and undo a move. Choose several conversations to archive,
-  move, star, or mark them read together.
+  move, star, or mark them read together. Unsubscribe from mailing lists.
 - **Staying informed:** notifications for new mail, and an unread count on the
   app's icon.
 - **Making it yours:** a light or dark look, or your system's, interface zoom,

@@ -11,7 +11,7 @@ use super::outgoing::{OpenDraft, Outgoing, OutgoingKind, SendError};
 use super::{
     ConversationDetail, ConversationPage, ConversationSummary, CustomKind, Folder, FolderError,
     IncomingMail, ListFilter, ListOrder, MailAddress, MailFolder, MailMessage, MailboxCounts,
-    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind,
+    MailboxError, MessageBody, OwnPlaces, PlaceLook, SummaryKind, Unsubscribe,
 };
 
 mod fixtures;
@@ -90,6 +90,8 @@ struct Fixture {
     /// Deleted for good: listed, found, counted and opened nowhere. It keeps
     /// its place, which the IDs of the others are made of.
     deleted: bool,
+    /// How to leave the mailing list its messages came from.
+    unsubscribe: Option<Unsubscribe>,
 }
 
 /// Process-local mutable state for the offline mailbox.
@@ -536,6 +538,7 @@ impl DemoMailbox {
                 .position(|(_, email)| outgoing.from.as_deref() == Some(*email))
                 .unwrap_or_default(),
             deleted: false,
+            unsubscribe: None,
         });
 
         Ok(message_id(fixtures.len() - 1, 0))
@@ -580,6 +583,15 @@ impl DemoMailbox {
             .filter(|(_, fixture)| !fixture.deleted && fixture.folder.deletes_for_good())
             .map(|(index, _)| conversation_id(index))
             .collect()
+    }
+
+    /// Leaves the mailing list the message `id` came from.
+    pub fn unsubscribe(&self, id: &str) {
+        if let Some((index, _)) = message_place(id) {
+            self.update(&conversation_id(index), |fixture| {
+                fixture.unsubscribe = Some(Unsubscribe::Done);
+            });
+        }
     }
 
     /// Deletes everything in `folder` for good.
@@ -1098,6 +1110,7 @@ fn message(
         // An unread conversation's newest message is the one not read yet.
         unread: fixture.unread && newer == 0 && !from_demo_user,
         is_draft: fixture.folder.system() == Some(MailFolder::Drafts) && newer == 0,
+        unsubscribe: fixture.unsubscribe.clone().filter(|_| !from_demo_user),
         body: if fixture.html {
             MessageBody::Rich(ruston_core::html::rich::parse(&fixture.bodies[position]))
         } else {

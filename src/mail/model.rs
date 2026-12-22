@@ -327,6 +327,8 @@ pub struct MailMessage {
     pub unread: bool,
     /// Whether it is a draft: written, and not sent yet.
     pub is_draft: bool,
+    /// How to leave the mailing list it came from, if it says so.
+    pub unsubscribe: Option<super::Unsubscribe>,
     pub body: MessageBody,
     /// Core's signature verification result for this body, before rendering.
     pub verdict: super::Verdict,

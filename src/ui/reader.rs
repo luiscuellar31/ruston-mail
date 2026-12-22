@@ -18,7 +18,7 @@ use crate::downloads::SaveError;
 use crate::mail::{
     BlockKind, ConversationSummary, CustomKind, Folder, MailAction, MailAddress, MailAttachment,
     MailFolder, MailMessage, MessageBody, RichBlock, RichBody, RichSpan, UNREADABLE_NOTICE,
-    Verdict,
+    Unsubscribe, Verdict,
 };
 use crate::settings::Reading;
 use ruston_core::html::rich::TableRow;
@@ -63,6 +63,17 @@ pub(super) struct ReaderView<'a> {
     pub(super) actions_available: bool,
     pub(super) saves: AttachmentSaves<'a>,
     pub(super) reading: Reading,
+    /// The message whose mailing list is being left now, by its ID.
+    pub(super) unsubscribing: Option<&'a str>,
+}
+
+/// What a message's card draws beside the message itself.
+#[derive(Clone, Copy, Default)]
+struct CardView<'a> {
+    saves: AttachmentSaves<'a>,
+    reading: Reading,
+    /// As in [`ReaderView::unsubscribing`].
+    unsubscribing: Option<&'a str>,
 }
 
 /// Where saving attachments stands, for the rows of the attachments.
@@ -179,6 +190,32 @@ pub(super) fn deletion_dialog(context: &egui::Context, deletion: &Deletion) -> O
             ),
         ],
         Message::CancelDeletion,
+    )
+}
+
+/// Asks before Proton tells the list `sender` writes from to stop. It is the
+/// window's question, as the link's is.
+pub(super) fn unsubscribe_dialog(context: &egui::Context, sender: &str) -> Option<Message> {
+    widgets::confirmation(
+        context,
+        "unsubscribe-prompt",
+        "Unsubscribe from this mailing list?",
+        &format!(
+            "Proton asks the list of {sender} to stop writing to you. To get its mail again, you would have to subscribe again."
+        ),
+        &[
+            (
+                "Cancel",
+                widgets::Emphasis::Secondary,
+                Message::CancelUnsubscribe,
+            ),
+            (
+                "Unsubscribe",
+                widgets::Emphasis::Primary,
+                Message::ConfirmUnsubscribe,
+            ),
+        ],
+        Message::CancelUnsubscribe,
     )
 }
 
@@ -583,6 +620,11 @@ fn reading_column(
     }
     ui.add_space(8.0);
 
+    let card = CardView {
+        saves: view.saves,
+        reading: view.reading,
+        unsubscribing: view.unsubscribing,
+    };
     if detail_data.messages.is_empty() {
         detail(ui, "This conversation has no messages.");
     }
@@ -593,8 +635,7 @@ fn reading_column(
             message,
             reader.preview_at(index),
             reader,
-            view.saves,
-            view.reading,
+            card,
             messages,
         );
         if landing == Some(message.id.as_str()) {
@@ -1335,10 +1376,14 @@ fn message_card(
     message: &MailMessage,
     preview: &str,
     reader: &ConversationReader,
-    saves: AttachmentSaves<'_>,
-    reading: Reading,
+    view: CardView<'_>,
     messages: &mut Vec<Message>,
 ) {
+    let CardView {
+        saves,
+        reading,
+        unsubscribing,
+    } = view;
     static NONE: std::sync::LazyLock<MessagePictures> = std::sync::LazyLock::new(HashMap::new);
     let images = saves
         .images
@@ -1364,6 +1409,7 @@ fn message_card(
                     replies_at_end(ui, Some(Answered::of(message)), messages);
                 }
                 ui.separator();
+                mailing_list(ui, message, unsubscribing, messages);
                 theme::selectable_text(ui, |ui| {
                     message_body(ui, message, reader, pictures, reading, messages);
                 });
@@ -1371,6 +1417,49 @@ fn message_card(
             }
         });
     });
+}
+
+/// Says a message came from a mailing list, and offers the way out that the
+/// list gives; nothing for any other message.
+fn mailing_list(
+    ui: &mut egui::Ui,
+    message: &MailMessage,
+    unsubscribing: Option<&str>,
+    messages: &mut Vec<Message>,
+) {
+    let Some(way) = &message.unsubscribe else {
+        return;
+    };
+    let what_it_does = match way {
+        Unsubscribe::OneClick => "Asks the list to stop writing to you",
+        Unsubscribe::Page(_) => "Opens the list's page for leaving it",
+        Unsubscribe::Mail { .. } => "Writes the message that asks the list to stop",
+        Unsubscribe::Done => {
+            detail(ui, "You unsubscribed from this mailing list.");
+            ui.add_space(8.0);
+            return;
+        }
+    };
+    let running = unsubscribing == Some(message.id.as_str());
+    ui.scope(|ui| {
+        // A line as high as the button, for the words to sit at its middle.
+        ui.spacing_mut().interact_size.y = widgets::compact_button_height(ui);
+        ui.horizontal_wrapped(|ui| {
+            detail(ui, "This message is from a mailing list.");
+            let label = if running {
+                "Unsubscribing…"
+            } else {
+                "Unsubscribe"
+            };
+            let button = widgets::compact_button(ui, label);
+            // One list is left at a time.
+            let button = ui.add_enabled(unsubscribing.is_none(), button);
+            if button.on_hover_text(what_it_does).clicked() {
+                messages.push(Message::Unsubscribe(message.id.clone()));
+            }
+        });
+    });
+    ui.add_space(8.0);
 }
 
 /// A header's right-click menu, which copies the addresses it names without

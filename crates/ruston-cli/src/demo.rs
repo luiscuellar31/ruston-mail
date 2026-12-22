@@ -60,6 +60,7 @@ impl DemoMessage {
             verdict: Verdict::Verified,
             attachments: self.attachments.clone(),
             reply_tos: Vec::new(),
+            unsubscribe: None,
         }
     }
 }

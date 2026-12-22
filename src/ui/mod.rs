@@ -1288,6 +1288,10 @@ impl eframe::App for DesktopApp {
             pass.messages
                 .extend(reader::deletion_dialog(&context, deletion));
         }
+        if let Some(sender) = self.app.pending_unsubscribe() {
+            pass.messages
+                .extend(reader::unsubscribe_dialog(&context, sender));
+        }
         if let Some(dialog) = self.app.place_dialog() {
             mailbox::place_dialog(&context, dialog, &mut pass.messages);
         }

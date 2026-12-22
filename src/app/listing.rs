@@ -77,6 +77,7 @@ impl App {
         self.showing_settings = false;
         self.session.pending_link = None;
         self.session.pending_deletion = None;
+        self.cancel_unsubscribe();
         // A refusal belongs to the folder it was asked in.
         if matches!(self.session.emptying, Some(Emptying::Failed(..))) {
             self.session.emptying = None;

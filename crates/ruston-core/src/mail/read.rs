@@ -6,7 +6,7 @@ use crate::api::{self, messages::ListQuery};
 use crate::crypto::{self, Verdict};
 use crate::error::{Error, Result};
 use crate::model::enums::resolve_folder;
-use crate::model::message::{Attachment, Message, MessageMetadata, Recipient};
+use crate::model::message::{Attachment, Message, MessageMetadata, Recipient, Unsubscribe};
 use crate::model::{Conversation, MimeType};
 use crate::transport::Doer;
 use futures::{FutureExt, Stream, StreamExt, TryStreamExt, stream};
@@ -45,6 +45,10 @@ pub struct FullMessage {
     pub attachments: Vec<Attachment>,
     /// The Reply-To addresses the message asks replies to go to, if any.
     pub reply_tos: Vec<Recipient>,
+    /// How to leave the mailing list it came from, if it says so. Left out of
+    /// the JSON the terminal client prints.
+    #[serde(skip)]
+    pub unsubscribe: Option<Unsubscribe>,
 }
 
 /// One message of a conversation read with
@@ -731,6 +735,7 @@ fn open_body_and_parts(
 /// Message `m` as it is read, from its decrypted `body` and what checking
 /// its signature found: parsed, and sanitized when it is HTML.
 fn read_body(m: Message, body: zeroize::Zeroizing<Vec<u8>>, verdict: Verdict) -> FullMessage {
+    let unsubscribe = m.unsubscribe();
     let mut attachments = m.attachments;
     let (body, mime_type) = if m.mime_type.starts_with("multipart/") {
         let (body, mime_type, inside) = extract_mime(&body);
@@ -758,6 +763,7 @@ fn read_body(m: Message, body: zeroize::Zeroizing<Vec<u8>>, verdict: Verdict) ->
         verdict,
         attachments,
         reply_tos: m.reply_tos,
+        unsubscribe,
     }
 }
 

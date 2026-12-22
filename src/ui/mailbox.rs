@@ -507,6 +507,7 @@ fn reading_pane(
                 images: Some(app.inline_images()),
             },
             reading: app.settings().reading(),
+            unsubscribing: app.unsubscribing(),
         };
         reader::show(ui, &view, state, messages);
     }
@@ -2054,6 +2055,15 @@ fn notice_content(
             notice_words(
                 ui,
                 "Not all the mail due to go from Trash and Spam could be deleted. The next check tries again.",
+            );
+        }
+        BottomNotice::Confirmation(Notice::Unsubscribed) => {
+            notice_words(ui, "Unsubscribed from the mailing list.");
+        }
+        BottomNotice::Confirmation(Notice::NotUnsubscribed) => {
+            notice_words(
+                ui,
+                "Could not unsubscribe from the mailing list. Try again.",
             );
         }
         BottomNotice::Confirmation(Notice::UpdateAvailable(version)) => {

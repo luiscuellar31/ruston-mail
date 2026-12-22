@@ -9,6 +9,7 @@ fn opened(sender: &str, body: &str) -> ConversationMessage {
         verdict: Verdict::Verified,
         attachments: Vec::new(),
         reply_tos: Vec::new(),
+        unsubscribe: None,
     })
 }
 
@@ -35,6 +36,7 @@ fn each_message_shows_its_headers_verdict_and_body_safely() {
             verdict: Verdict::Verified,
             attachments: Vec::new(),
             reply_tos: Vec::new(),
+            unsubscribe: None,
         }),
         ConversationMessage::Unreadable(UnreadableMessage {
             meta: meta("sam@example.test"),
@@ -88,6 +90,7 @@ fn an_answer_answers_the_last_message_that_is_not_a_draft() {
         verdict: Verdict::Verified,
         attachments: Vec::new(),
         reply_tos: vec![Recipient::new("list@example.test")],
+        unsubscribe: None,
     });
     let mut draft = meta("alias@example.test");
     draft.id = "m2".into();
@@ -149,6 +152,7 @@ fn an_answer_to_an_address_that_can_no_longer_send_leaves_from_the_primary() {
         verdict: Verdict::Verified,
         attachments: Vec::new(),
         reply_tos: Vec::new(),
+        unsubscribe: None,
     });
 
     let answer = Reading::new(&Conversation::default(), &[message], &own)

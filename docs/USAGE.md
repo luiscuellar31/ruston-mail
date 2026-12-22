@@ -403,6 +403,20 @@ composer after the same confirmation, which names every recipient the new
 message would get, those a `?to=` adds included; past three it names the
 first three and how many more.
 
+A message from a mailing list says so above its text, with **Unsubscribe** when
+the list says how to leave it. What that does depends on the list:
+
+- Many take it in one step: after you confirm it, Proton asks the list to stop
+  writing to you, and the message then says you unsubscribed.
+- Some have a web page for it. A confirmation shows its address first, even
+  when links open without asking, and you finish on that page.
+- Others take a message. Ruston Mail writes it in the composer, from the
+  address the list wrote to, and you review and send it yourself.
+
+Ruston Mail only learns that you left a list in the first case, or when you did
+it that way in another Proton app. In the terminal, `messages unsubscribe`
+leaves the lists that take it in one step.
+
 ## Opening email links
 
 When Ruston is selected as your system's email-link handler, an external
