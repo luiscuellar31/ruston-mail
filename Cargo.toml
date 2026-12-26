@@ -46,7 +46,9 @@ jiff = { version = "1.0.2", default-features = false, features = ["std"] }
 futures = "0.3"
 urlencoding = "2"
 rusqlite = { version = "0.41", features = ["bundled"] }
-ammonia = "4.1.9"
+# On 4.1, whose fixes match 4.2's: 4.2 moves to html5ever 0.40 and cssparser
+# 0.38, so the three move together.
+ammonia = "~4.1.11"
 # The CSS parser ammonia reads styles with, at its version and features, so
 # core reads a style as the sanitizer will.
 cssparser = { version = "0.37.0", default-features = false }
