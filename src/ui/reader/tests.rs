@@ -1461,11 +1461,98 @@ fn opening_a_long_thread_brings_its_first_unread_message_into_view() {
             .0;
         }
         assert!(!state.land_reader, "landing happens once");
-        text_rect(&shapes, "Person 3").top()
+        ["Person 0", "Person 3"].map(|person| text_rect(&shapes, person).top())
     };
 
-    assert!(land(false) > 500.0 / 3.0, "the case needs a long thread");
-    assert!(land(true) < 60.0, "the unread message starts at the top");
+    let [first, unread] = land(false);
+    assert!(unread > first + 100.0, "the case needs a long thread");
+    // It takes the place of the first, under what stays over the mail.
+    let [_, landed] = land(true);
+    assert!((landed - first).abs() < 10.0, "{landed} is not at {first}");
+}
+
+#[test]
+fn the_subject_and_its_actions_stay_while_the_mail_scrolls() {
+    let (mut mailbox, request, mut detail) = loading_reader("A long thread", Folder::INBOX, 8);
+    for (index, message) in detail.messages.iter_mut().enumerate() {
+        message.sender = address(Some(&format!("Person {index}")), "p@example.com");
+    }
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(540.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            Reading::default(),
+            &mut state,
+            input,
+        )
+        .0
+    };
+    frame(Vec::new());
+    let before = frame(Vec::new());
+    frame(vec![
+        egui::Event::PointerMoved(egui::pos2(270.0, 400.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -150.0),
+            source: egui::MouseWheelSource::Wheel,
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    let mut after = Vec::new();
+    for _ in 0..30 {
+        after = frame(Vec::new());
+    }
+
+    assert!(
+        text_rect(&after, "Person 3").top() < text_rect(&before, "Person 3").top() - 50.0,
+        "the mail scrolled"
+    );
+    for still in ["A long thread", "8 messages"] {
+        assert_eq!(
+            text_rect(&after, still),
+            visible_text_rect(&before, still).expect(still)
+        );
+    }
+}
+
+#[test]
+fn a_very_long_subject_leaves_the_mail_most_of_a_short_window() {
+    let subject = "Reading room ".repeat(80);
+    let (mut mailbox, request, detail) = loading_reader(&subject, Folder::INBOX, 1);
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(410.0, 420.0),
+        )),
+        ..Default::default()
+    };
+    let shapes = reader_frame(
+        &context,
+        &mailbox,
+        &[],
+        Reading::default(),
+        &mut UiState::default(),
+        input,
+    )
+    .0;
+    assert!(text_rect(&shapes, "1 message").bottom() < 420.0 / 3.0);
 }
 
 fn address(name: Option<&str>, email: &str) -> MailAddress {

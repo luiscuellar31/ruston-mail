@@ -973,7 +973,8 @@ attachments. A message core could not decrypt keeps its headers and reply
 recipients with an `Unreadable` body: the reader shows a notice in place of the
 text, and the header says the message could not be decrypted.
 Loading and loaded readers share the scroll container, bounded column, heading,
-and toolbar layout. Loading uses the listing's subject and message count and
+and toolbar layout: the heading and toolbar stay in `reader::reader_head`, over
+`reader::reader_scroll`, whose messages alone scroll. Loading uses the listing's subject and message count and
 disables actions; unknown message fields remain skeletons. Skeletons and the
 ring of the waiting screens (opening, signing out) pulse on one clock in
 [`ui/theme.rs`](../src/ui/theme.rs): with focus they ask for a frame every

@@ -25,6 +25,9 @@ use ruston_core::html::rich::TableRow;
 use ruston_core::local_labels::LocalLabels;
 
 const SUBJECT_SIZE: f32 = 21.0;
+/// The most lines a subject takes over its conversation, where it stays while
+/// the mail scrolls: a longer one would leave a short window little to read.
+const SUBJECT_ROWS: usize = 3;
 /// A sender's address beside their name.
 const ADDRESS_SIZE: f32 = 13.0;
 const MAX_QUOTE_DEPTH: u8 = 4;
@@ -273,8 +276,32 @@ fn conversation(
     let landing = std::mem::take(&mut state.land_reader)
         .then(|| reader.landing())
         .flatten();
+    reader_head(ui, |ui| reading_head(ui, reader, view, messages));
     reader_scroll(ui, state, |ui| {
-        reading_column(ui, reader, view, landing, messages);
+        message_cards(ui, reader, view, landing, messages);
+    });
+}
+
+/// What stays over the mail while [`reader_scroll`] scrolls it, in the same
+/// column.
+fn reader_head(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    ui.scope_builder(
+        egui::UiBuilder::new().scope_id(egui::Id::unique("mailbox-reader-head")),
+        |ui| in_reading_column(ui, content),
+    );
+    // Text selected here does not scroll the mail, though the pointer is
+    // past its top edge.
+    ui.data_mut(|data| data.remove_temp::<bool>(text_drag_id()));
+}
+
+fn in_reading_column(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let (gap, width) = reading_column_place(ui.available_width());
+    ui.horizontal_top(|ui| {
+        ui.add_space(gap);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            content(ui);
+        });
     });
 }
 
@@ -291,15 +318,8 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
             if std::mem::take(&mut state.scroll_reader_top) {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            scroll.show(ui, |ui| {
-                let (gap, width) = reading_column_place(ui.available_width());
-                ui.horizontal_top(|ui| {
-                    ui.add_space(gap);
-                    ui.vertical(|ui| {
-                        ui.set_width(width);
-                        content(ui);
-                    });
-                });
+            let scrolled = scroll.show(ui, |ui| {
+                in_reading_column(ui, content);
                 let down = text_selection_scroll(ui);
                 if down != 0.0 {
                     ui.scroll_with_delta_animation(
@@ -309,6 +329,15 @@ fn reader_scroll(ui: &mut egui::Ui, state: &mut UiState, content: impl FnOnce(&m
                     ui.ctx().request_repaint();
                 }
             });
+            // Where the mail goes under what stays over it.
+            if scrolled.state.clamped_offset().y > 0.0 {
+                let view = scrolled.inner_rect;
+                ui.painter().hline(
+                    view.x_range(),
+                    view.top(),
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                );
+            }
         },
     );
 }
@@ -358,6 +387,7 @@ fn selectable_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
     if response.dragged() {
         ui.data_mut(|data| data.insert_temp(text_drag_id(), true));
     }
+    let whole = galley.elided.then(|| galley.text().to_owned());
     let color = ui.visuals().text_color();
     if ui.is_rect_visible(response.rect) {
         let underline = if response.has_focus() || response.highlighted() {
@@ -389,7 +419,10 @@ fn selectable_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
         );
         ui.set_clip_rect(clip);
     }
-    response
+    match whole {
+        Some(whole) => response.on_hover_text(whole),
+        None => response,
+    }
 }
 
 /// Centers the bounded reading column, shrinking it when necessary.
@@ -402,8 +435,8 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
     let fill = theme::skeleton_fill(ui);
     let response = ui
         .scope(|ui| {
-            reader_scroll(ui, state, |ui| {
-                let summary = view.mailbox.selected_summary();
+            let summary = view.mailbox.selected_summary();
+            reader_head(ui, |ui| {
                 // The listing already supplies this text. Rendering it normally
                 // also reserves the correct height for wrapped subjects.
                 if let Some(summary) = summary {
@@ -429,6 +462,8 @@ fn conversation_skeleton(ui: &mut egui::Ui, view: &ReaderView<'_>, state: &mut U
                     toolbar_row(ui, 0.0, |_, _| {}, None, &mut Vec::new());
                 }
                 ui.add_space(8.0);
+            });
+            reader_scroll(ui, state, |ui| {
                 let expanded = view.reading.expand_all_messages
                     || summary.is_none_or(|summary| summary.message_count <= 1);
                 // In a thread, the card answers its message itself.
@@ -567,13 +602,11 @@ fn skeleton_bar(ui: &mut egui::Ui, width: f32, height: f32, fill: Color32) -> eg
     response
 }
 
-/// The open conversation. `landing` is the message to bring into view, on
-/// the pass after the conversation opens.
-fn reading_column(
+/// The open conversation's subject and what can be done to it.
+fn reading_head(
     ui: &mut egui::Ui,
     reader: &ConversationReader,
     view: &ReaderView<'_>,
-    landing: Option<&str>,
     messages: &mut Vec<Message>,
 ) {
     let mailbox = view.mailbox;
@@ -619,12 +652,23 @@ fn reading_column(
         toolbar_row(ui, 0.0, |_, _| {}, newest, messages);
     }
     ui.add_space(8.0);
+}
 
+/// The open conversation's messages. `landing` is the one to bring into
+/// view, on the pass after the conversation opens.
+fn message_cards(
+    ui: &mut egui::Ui,
+    reader: &ConversationReader,
+    view: &ReaderView<'_>,
+    landing: Option<&str>,
+    messages: &mut Vec<Message>,
+) {
     let card = CardView {
         saves: view.saves,
         reading: view.reading,
         unsubscribing: view.unsubscribing,
     };
+    let detail_data = reader.detail();
     if detail_data.messages.is_empty() {
         detail(ui, "This conversation has no messages.");
     }
@@ -646,8 +690,8 @@ fn reading_column(
 }
 
 /// Brings a card that starts at `top` to the top of the reader, unless it
-/// already starts in the upper third, where a short thread keeps its heading
-/// in view.
+/// already starts in the upper third, where a short thread keeps the message
+/// before it in view.
 fn land_on(ui: &egui::Ui, top: f32) {
     let visible = ui.clip_rect();
     if top <= visible.top() + visible.height() / 3.0 {
@@ -660,15 +704,14 @@ fn land_on(ui: &egui::Ui, top: f32) {
 fn conversation_heading(ui: &mut egui::Ui, subject: Option<&str>, count: usize) {
     let size = theme::text_size(ui, SUBJECT_SIZE);
     ui.add_space(widgets::title_inset(ui, size));
-    selectable_label(
-        ui,
-        egui::Label::new(
-            egui::RichText::new(subject.unwrap_or("(No subject)"))
-                .size(size)
-                .strong(),
-        )
-        .wrap(),
+    let mut subject = LayoutJob::simple(
+        subject.unwrap_or("(No subject)").to_owned(),
+        FontId::proportional(size),
+        ui.visuals().strong_text_color(),
+        f32::INFINITY,
     );
+    subject.wrap.max_rows = SUBJECT_ROWS;
+    selectable_label(ui, egui::Label::new(subject).wrap());
     detail(ui, &message_count_label(count));
     ui.add_space(8.0);
 }
