@@ -637,7 +637,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   at the usual text size,
   and chooses compact presentation when they cannot fit beside the sidebar as
   it is: below 812 available egui points, or, folded, the strip's width and
-  612. Dragging a divider stops at the same minimums.
+  612. Dragging a divider stops at the same minimums, but a reader with nothing
+  to read, act on or write in keeps 120 alone, so narrowing the window does not
+  squeeze the list for it. A conversation opened then takes its 410 from the
+  list, which goes back to its width once the reader is empty again
+  (`mailbox::ListRoom`).
   [`ui/mailbox.rs`](../src/ui/mailbox.rs) then shows a single pane with Folders,
   Mail, and Reader/Message navigation; Mail repeats over the list why the last
   action failed, which columns show under the reader's buttons. The local

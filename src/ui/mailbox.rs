@@ -7,9 +7,10 @@ use jiff::ZonedDateTime;
 use super::{UiState, compose, reader, settings, theme, widgets};
 use crate::accounts::MAX_ACCOUNTS;
 use crate::app::{
-    App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_PANEL_WIDTH,
-    MIN_READER_WIDTH, Mailbox, Message, NewFolderFor, Notice, PlaceDialog, PlaceTask,
-    SettingsSection, UndoMove, compact_layout, panel_ratios, panel_widths, widths_beside_rail,
+    App, AuthState, DeviceIndex, Emptying, ListAttempt, ListStatus, MIN_EMPTY_READER_WIDTH,
+    MIN_PANEL_WIDTH, MIN_READER_WIDTH, Mailbox, Message, NewFolderFor, Notice, PlaceDialog,
+    PlaceTask, ReaderState, SettingsSection, UndoMove, compact_layout, panel_ratios, panel_widths,
+    widths_beside_rail,
 };
 use crate::mail::{
     ConversationSummary, CustomKind, Folder, LABEL_COLORS, ListFilter, ListOrder, MailFolder,
@@ -73,10 +74,16 @@ pub(super) fn show(
     }
     let folded = app.settings().sidebar_folded;
     let rail = rail_width(theme::text_scale(&context));
-    let widths = if folded {
-        widths_beside_rail(app.panels(), window_width, rail)
+    let reader_empty = reader_is_empty(app, mailbox);
+    let min_reader = if reader_empty {
+        MIN_EMPTY_READER_WIDTH
     } else {
-        panel_widths(app.panels(), window_width)
+        MIN_READER_WIDTH
+    };
+    let widths = if folded {
+        widths_beside_rail(app.panels(), window_width, rail, min_reader)
+    } else {
+        panel_widths(app.panels(), window_width, min_reader)
     };
     let inset = theme::titlebar_inset(&context);
 
@@ -113,9 +120,11 @@ pub(super) fn show(
         {
             let remaining = (window_width - sidebar.response.rect.width())
                 .max(MIN_PANEL_WIDTH + MIN_READER_WIDTH);
+            let most = (remaining - min_reader).max(MIN_PANEL_WIDTH);
+            let regained = state.list_room.regained(&context, most, reader_empty);
             let conversations = egui::Panel::left(CONVERSATION_PANEL_ID)
-                .default_size(widths.conversations)
-                .size_range(MIN_PANEL_WIDTH..=(remaining - MIN_READER_WIDTH).max(MIN_PANEL_WIDTH))
+                .default_size(regained.unwrap_or(widths.conversations))
+                .size_range(MIN_PANEL_WIDTH..=most)
                 .resizable(true)
                 .frame(theme::top_panel_frame(theme::colors(root).panel, inset))
                 .show(root, |ui| {
@@ -161,6 +170,52 @@ pub(super) fn show(
     }
 }
 
+/// The list's width before a reader with something in it took the room it
+/// needs in a narrow window, for the list to go back to.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct ListRoom {
+    before: Option<f32>,
+    /// The widest the list could be in the last frame.
+    most: f32,
+}
+
+impl ListRoom {
+    /// The width the list goes back to in this frame, if it does, `most`
+    /// being the widest it can be now. One made narrower by hand meanwhile
+    /// keeps the width it was given.
+    fn regained(&mut self, context: &egui::Context, most: f32, reader_empty: bool) -> Option<f32> {
+        let id = panel_id(CONVERSATION_PANEL_ID);
+        let Some(panel) = egui::containers::panel::PanelState::load(context, id) else {
+            // The layout was reset, or no list was drawn yet.
+            self.before = None;
+            return None;
+        };
+        let width = panel.size().x;
+        if width < self.most - 0.5 {
+            self.before = None;
+        }
+        self.most = most;
+        if !reader_empty {
+            if width > most + 0.5 {
+                self.before.get_or_insert(width);
+            }
+            return None;
+        }
+        let before = self.before.take()?;
+        context.data_mut(|data| data.remove::<egui::containers::panel::PanelState>(id));
+        Some(before)
+    }
+}
+
+/// Whether the reader has nothing to read, act on or write in, only the line
+/// that says so.
+fn reader_is_empty(app: &App, mailbox: &Mailbox) -> bool {
+    matches!(mailbox.reader_state(), ReaderState::Empty)
+        && mailbox.selected_rows().is_empty()
+        && !(app.settings().compose_placement == ComposePlacement::ReadingPane
+            && app.compose().is_some())
+}
+
 /// The mailbox's columns while a saved session opens, as skeletons with the
 /// widths they keep: the sidebar, the list, and an empty reader. A window
 /// too narrow for them shows the list's alone.
@@ -175,9 +230,10 @@ pub(super) fn show_opening(root: &mut egui::Ui, app: &App) {
                 app.panels(),
                 window_width,
                 rail_width(theme::text_scale(root.ctx())),
+                MIN_EMPTY_READER_WIDTH,
             )
         } else {
-            panel_widths(app.panels(), window_width)
+            panel_widths(app.panels(), window_width, MIN_EMPTY_READER_WIDTH)
         };
         let frame = if folded {
             rail_frame(root, inset)
