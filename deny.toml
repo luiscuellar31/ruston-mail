@@ -26,6 +26,13 @@ ignore = [
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",
+    # zbus 5 ends its connection at a message with a header field it does not
+    # know; only 6.9 ignores the field. Another program of the user's session
+    # could so cut Ruston off, until it starts again, from the keyring, screen
+    # readers, the desktop's look and the unread count on the dock, though not
+    # read or change anything. It waits for AccessKit and the keyring, like the
+    # three above: remove the four once both bring zbus 6.9 or later.
+    "RUSTSEC-2026-0724",
     # crypto-bigint 0.5 can branch on secret values; only 0.7.6 fixes it.
     # pgp reaches 0.5.5 through cx448 and elliptic-curve 0.13 (Ed448, X448,
     # NIST and secp256k1 curves); proton-srp 0.9's own sign-in math is on 0.7.
