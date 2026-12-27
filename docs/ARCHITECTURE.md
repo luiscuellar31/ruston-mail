@@ -851,7 +851,11 @@ over a tree that keeps nothing, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a
 copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
-make millions of elements. The sanitizer keeps, of styles, only `display` and
+make millions of elements. Before any of that,
+[`html/attributes.rs`](../crates/ruston-core/src/html/attributes.rs) ends a
+tag at 256 attributes: the tokenizer compares each with all those before it
+and hands nothing over until the tag ends, so no count of its tokens could
+stop it. The sanitizer keeps, of styles, only `display` and
 `visibility`, and the `hidden` attribute, so `html::hides` can tell text the
 sender hid: the model keeps it, marked on its spans and blocks, and an
 element of the same name within the hidden one does not end it. It also keeps

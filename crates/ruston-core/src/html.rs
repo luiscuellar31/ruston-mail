@@ -40,6 +40,7 @@ pub fn escape_text(text: &str) -> String {
     out
 }
 
+mod attributes;
 pub mod rich;
 mod spacing;
 
@@ -96,8 +97,10 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
 /// A body whose markup would cost too much to build a tree of, as elements
 /// opened tens of thousands deep do, or whose tree would hold far more than
 /// its tags name, is kept as its text alone: its words stay, with their line
-/// breaks, and its markup goes.
+/// breaks, and its markup goes. A tag of hundreds of attributes ends early,
+/// and the rest of them read as text.
 pub fn sanitize(html: &str) -> String {
+    let html = &*attributes::bounded(html);
     if tree_cost(html).is_too_much() {
         return escape_text(&to_text(html)).replace('\n', "<br>");
     }
@@ -609,6 +612,7 @@ pub(crate) fn searchable_text(html: &str) -> String {
 }
 
 fn text_of(html: &str, links: Links) -> String {
+    let html = &*attributes::bounded(html);
     let builder = TextBuilder {
         links,
         ..TextBuilder::default()
@@ -967,6 +971,19 @@ mod tests {
         let newsletter = "<table><tr><td><p><b>word</b></p></td></tr></table>".repeat(20_000);
         assert!(tree_cost(&newsletter).work < MAX_TREE_WORK / 10);
         assert!(sanitize(&newsletter).contains("<b>word</b>"));
+    }
+
+    #[test]
+    fn a_tag_of_countless_attributes_ends_early() {
+        // The tokenizer compares each with all those before it, so eighty
+        // thousand took over ten seconds.
+        let names: String = (0..80_000).map(|id| format!(" a{id}")).collect();
+        let hostile = format!("<p{names}><b>word</b></p>");
+        let started = std::time::Instant::now();
+        let (clean, text) = (sanitize(&hostile), to_text(&hostile));
+        assert!(started.elapsed().as_secs() < 5);
+        assert!(clean.starts_with("<p>a256 a257 ") && clean.ends_with("&gt;<b>word</b></p>"));
+        assert!(text.starts_with("a256 a257 ") && text.ends_with(">word"));
     }
 
     #[test]
