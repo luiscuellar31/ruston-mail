@@ -144,10 +144,9 @@ const TREE_PIECE_BYTES: usize = 1024;
 /// either limit.
 struct TreeCost {
     /// For each tag, one step for every element still open around it. It
-    /// counts no fewer elements open than the parser keeps, apart from the
-    /// few it adds unasked, such as a table's body and rows: a tag closes an
-    /// element only where the parser surely does. A `<b>`, a `<font>` or the
-    /// like costs more: see [`FORMATTING_ATTRIBUTE_STEPS`].
+    /// counts no fewer elements open than the parser keeps: see
+    /// [`CostSink::depth`]. A `<b>`, a `<font>` or the like costs more: see
+    /// [`FORMATTING_ATTRIBUTE_STEPS`].
     work: usize,
     /// The nodes of the tree: its elements, each with its attributes, and
     /// its comments. Text between two of them is one node more, so counting
@@ -194,9 +193,10 @@ fn tree_cost(html: &str) -> TreeCost {
     tokenizer.sink.cost()
 }
 
-/// Elements a sender may leave open: the next of the same name closes one,
-/// and so does the end of what holds them, so a run of them is no deeper
-/// than one.
+/// Elements a sender may leave open: the next of the same name mostly closes
+/// one, and so does the end of what holds them, so a run of them is mostly no
+/// deeper than one. The parser does nest some, as an `<rt>` outside a
+/// `<ruby>`, which [`CostSink::depth`] counts all the same.
 const CLOSED_BY_THEIR_NEXT: &[&str] = &[
     "dd", "dt", "li", "optgroup", "option", "p", "rp", "rt", "tbody", "td", "tfoot", "th", "thead",
     "tr",
@@ -220,6 +220,13 @@ struct CostSink {
 }
 
 impl CostSink {
+    /// How many elements are open, or more: those whose end has not come, or
+    /// those the parser still holds, which are the ones it has open and the
+    /// few it lists to open again.
+    fn depth(&self) -> usize {
+        self.open.borrow().len().max(self.builder.sink.held.get())
+    }
+
     /// Notes one of [`FORMATTING_ELEMENTS`] opening inside `depth` elements,
     /// and tells the steps comparing it with those the parser lists costs.
     fn open_formatting(&self, tag: &Tag, depth: usize) -> usize {
@@ -272,8 +279,8 @@ impl TokenSink for CostSink {
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<Rc<Sized>> {
         if let Token::TagToken(tag) = &token {
+            let mut steps = self.depth();
             let mut open = self.open.borrow_mut();
-            let mut steps = open.len();
             let formats = FORMATTING_ELEMENTS.contains(&&*tag.name);
             match tag.kind {
                 TagKind::StartTag => {
@@ -304,7 +311,7 @@ impl TokenSink for CostSink {
         if let Token::CharacterTokens(_) = &token
             && let Some(&(depth, _)) = self.formatting.borrow().last()
         {
-            let walked = self.open.borrow().len().saturating_sub(depth);
+            let walked = self.depth().saturating_sub(depth);
             self.work.set(self.work.get().saturating_add(walked));
         }
         // The parser is what the limits spare, so it reads no more past one.
@@ -344,6 +351,14 @@ fn close(open: &mut Vec<html5ever::LocalName>, name: &html5ever::LocalName) -> b
 struct Sized {
     name: QualName,
     mathml_annotation_xml_integration_point: bool,
+    /// The sink's count of the nodes the parser holds, this one among them.
+    held: Rc<Cell<usize>>,
+}
+
+impl Drop for Sized {
+    fn drop(&mut self) {
+        self.held.set(self.held.get() - 1);
+    }
 }
 
 /// A tree that keeps none of its nodes, and counts those made for it: the
@@ -351,15 +366,24 @@ struct Sized {
 #[derive(Default)]
 struct SizeSink {
     size: Cell<usize>,
+    /// How many nodes the parser holds. Nothing else holds any, so one lives
+    /// only while the parser has it open or listed.
+    held: Rc<Cell<usize>>,
 }
 
 impl SizeSink {
-    /// A node the parser asks nothing about: the document, or a comment.
-    fn other_node() -> Rc<Sized> {
+    fn node(&self, name: QualName, mathml_annotation_xml_integration_point: bool) -> Rc<Sized> {
+        self.held.set(self.held.get() + 1);
         Rc::new(Sized {
-            name: QualName::new(None, ns!(), local_name!("")),
-            mathml_annotation_xml_integration_point: false,
+            name,
+            mathml_annotation_xml_integration_point,
+            held: self.held.clone(),
         })
+    }
+
+    /// A node the parser asks nothing about: the document, or a comment.
+    fn other_node(&self) -> Rc<Sized> {
+        self.node(QualName::new(None, ns!(), local_name!("")), false)
     }
 }
 
@@ -371,7 +395,7 @@ impl TreeSink for SizeSink {
     fn finish(self) {}
 
     fn get_document(&self) -> Rc<Sized> {
-        Self::other_node()
+        self.other_node()
     }
 
     fn elem_name<'a>(&'a self, target: &'a Rc<Sized>) -> ExpandedName<'a> {
@@ -386,20 +410,17 @@ impl TreeSink for SizeSink {
     ) -> Rc<Sized> {
         self.size
             .set(self.size.get().saturating_add(1 + attributes.len()));
-        Rc::new(Sized {
-            name,
-            mathml_annotation_xml_integration_point: flags.mathml_annotation_xml_integration_point,
-        })
+        self.node(name, flags.mathml_annotation_xml_integration_point)
     }
 
     fn create_comment(&self, _text: StrTendril) -> Rc<Sized> {
         self.size.set(self.size.get().saturating_add(1));
-        Self::other_node()
+        self.other_node()
     }
 
     fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Rc<Sized> {
         self.size.set(self.size.get().saturating_add(1));
-        Self::other_node()
+        self.other_node()
     }
 
     fn get_template_contents(&self, target: &Rc<Sized>) -> Rc<Sized> {
@@ -916,6 +937,17 @@ mod tests {
             assert!(tree_cost(&nested).work > MAX_TREE_WORK, "{left_open}");
         }
 
+        // Some of what its next mostly closes, the parser nests where nothing
+        // else tells it to: fifty thousand `<rt>` outside a `<ruby>` took
+        // fifteen seconds. Each line under them walks as deep, too.
+        for nested in ["<rt>", "<rp>", "<optgroup>", "<dt><li>"] {
+            let hostile = format!("{}word", nested.repeat(12_000));
+            assert!(tree_cost(&hostile).work > MAX_TREE_WORK, "{nested}");
+            assert_eq!(sanitize(&hostile), "word", "{nested}");
+        }
+        let lines = format!("<b>{}{}", "<rt>".repeat(5_000), "\n".repeat(4_000));
+        assert!(tree_cost(&lines).work > MAX_TREE_WORK);
+
         // What real mail nests and repeats is built as before: elements
         // closed in order, and those HTML lets a sender leave open.
         let deep = format!("{}deep{}", "<div>".repeat(4_096), "</div>".repeat(4_096));
@@ -925,6 +957,9 @@ mod tests {
             "<ul><li>one<li>two</ul><p>after",
             "<table><tr><td>a<td>b<tr><td>c</table>",
             "<div><p>open</div>",
+            "<ruby>word<rp>(<rt>sound<rp>)</ruby>",
+            "<dl><dt>term<dd>meaning<ul><li>one<li>two</ul></dl>",
+            "<select><optgroup><option>one<optgroup><option>two</select>",
         ] {
             let body = unclosed.repeat(20_000);
             assert!(tree_cost(&body).work < MAX_TREE_WORK / 10, "{unclosed}");
