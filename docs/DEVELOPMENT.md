@@ -201,6 +201,8 @@ try {
   machine or Remote Desktop session without a GPU, where DirectX 12 runs on
   WARP, Windows' software renderer. On macOS the default is Metal: repeat the
   window checks there with `RUSTON_RENDERER=opengl` too.
+- On a computer with an integrated and an NVIDIA GPU, verify that `nvidia-smi`
+  does not list `ruston.exe` once the window is open.
 - Switch between light and dark appearance, resize the panes, close the app,
   and reopen it. Verify that applied appearance and settled sizes are restored.
 - With Windows in the other app mode, verify that the title bars of the main

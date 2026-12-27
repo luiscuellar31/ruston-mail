@@ -768,7 +768,9 @@ glyph coverage but does not provide complete bidirectional/RTL text layout.
 
 On Windows, Ruston Mail draws with DirectX 12 on the graphics processor that
 uses the least power, or with Windows' software renderer where there is none,
-as in many virtual machines. If DirectX 12 cannot draw the window, Ruston uses
+as in many virtual machines. As it opens, DirectX 12 asks every graphics
+processor what it can do, which can wake a second one for a moment; Ruston then
+lets go of it. If DirectX 12 cannot draw the window, Ruston uses
 OpenGL instead. To use OpenGL from the start, for example when a graphics
 driver draws the window wrongly, set `RUSTON_RENDERER` to `opengl` for your
 user in PowerShell and start Ruston again:
