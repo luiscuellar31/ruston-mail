@@ -8,8 +8,8 @@ use crate::app::{App, Message, SettingsSection, UpdateStatus};
 use crate::auto_delete::DeleteAfter;
 use crate::mail::{BodyFormat, MailFolder};
 use crate::settings::{
-    Appearance, ComposePlacement, MAX_NOTICE_SECONDS, MIN_NOTICE_SECONDS, Settings, StartFolder,
-    TEXT_SCALES,
+    Appearance, ComposePlacement, Graphics, MAX_NOTICE_SECONDS, MIN_NOTICE_SECONDS, Settings,
+    StartFolder, TEXT_SCALES,
 };
 
 /// The section of Settings that is open, with Back to mail at its foot. A
@@ -573,6 +573,11 @@ fn advanced(
         );
         ui.add_space(6.0);
 
+        if super::graphics::HAS_CHOICE {
+            graphics_choice(ui, &mut settings.graphics);
+            ui.add_space(6.0);
+        }
+
         ui.label("Senders without keys");
         if senders_without_keys.is_empty() {
             description(ui, "None remembered now.");
@@ -589,6 +594,37 @@ fn advanced(
             "When Proton has no keys to check a sender's signatures with, Ruston Mail remembers it for ten minutes instead of asking again each time their mail opens. A key they publish meanwhile shows after that, or after Ask again.",
         );
     });
+}
+
+/// What draws the windows, for the systems where OpenGL is not the only one.
+fn graphics_choice(ui: &mut egui::Ui, graphics: &mut Graphics) {
+    let label = ui.label("Graphics");
+    egui::ComboBox::from_id_salt("graphics")
+        .selected_text(graphics_label(*graphics))
+        .width(180.0)
+        .show_ui(ui, |ui| {
+            for choice in [
+                Graphics::Automatic,
+                Graphics::HighPerformance,
+                Graphics::OpenGl,
+            ] {
+                ui.selectable_value(graphics, choice, graphics_label(choice));
+            }
+        })
+        .response
+        .labelled_by(label.id);
+    description(
+        ui,
+        "Automatic draws on the graphics processor that uses the least power, the integrated one on a computer with two, and High performance on the fastest. OpenGL can help where the window is drawn wrongly. A change takes effect the next time Ruston Mail starts.",
+    );
+}
+
+fn graphics_label(graphics: Graphics) -> &'static str {
+    match graphics {
+        Graphics::Automatic => "Automatic",
+        Graphics::HighPerformance => "High performance",
+        Graphics::OpenGl => "OpenGL",
+    }
 }
 
 /// The keys the mailbox answers to.
@@ -784,6 +820,9 @@ fn preference_changes(current: &Settings, draft: &Settings) -> Vec<Message> {
     }
     if draft.system_font != current.system_font {
         messages.push(Message::SetSystemFont(draft.system_font));
+    }
+    if draft.graphics != current.graphics {
+        messages.push(Message::SetGraphics(draft.graphics));
     }
     if draft.show_unread_badge != current.show_unread_badge {
         messages.push(Message::SetShowUnreadBadge(draft.show_unread_badge));

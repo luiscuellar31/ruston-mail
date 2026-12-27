@@ -158,7 +158,9 @@ fn settings_changes_reach_the_app() {
     let _ = app.update(Message::SetZoom(1.3));
     let _ = app.update(Message::SetTextScale(1.15));
     let _ = app.update(Message::SetAppearance(Appearance::Light));
+    let _ = app.update(Message::SetGraphics(Graphics::HighPerformance));
 
+    assert_eq!(app.settings().graphics, Graphics::HighPerformance);
     assert!(!app.settings().mark_read_on_open);
     assert!(!app.settings().confirm_links);
     assert_eq!(app.settings().compose_placement, ComposePlacement::Window);

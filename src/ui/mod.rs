@@ -101,13 +101,15 @@ pub fn run(demo: bool, activation: crate::launch::Instance) -> eframe::Result {
     // The app takes the activation once its window draws. A renderer that
     // fails before then leaves it for the next one.
     let activation = std::cell::Cell::new(Some(activation));
-    let result = open(demo, &activation, graphics::preferred_renderer());
+    let settings = Settings::load(demo);
+    let renderer = graphics::preferred_renderer(settings.graphics);
+    let result = open(demo, &activation, settings.clone(), renderer);
     if let Some((renderer, why)) = graphics::next_renderer(&result)
         && let Some(instance) = activation.take()
     {
         eprintln!("Ruston Mail: {why}");
         activation.set(Some(instance));
-        return open(demo, &activation, renderer);
+        return open(demo, &activation, settings, renderer);
     }
     result
 }
@@ -115,10 +117,10 @@ pub fn run(demo: bool, activation: crate::launch::Instance) -> eframe::Result {
 fn open(
     demo: bool,
     activation: &std::cell::Cell<Option<crate::launch::Instance>>,
+    settings: Settings,
     renderer: eframe::Renderer,
 ) -> eframe::Result {
-    let settings = Settings::load(demo);
-    let options = graphics::native_options(main_viewport(&settings), renderer);
+    let options = graphics::native_options(main_viewport(&settings), renderer, settings.graphics);
 
     eframe::run_native(
         "Ruston Mail",

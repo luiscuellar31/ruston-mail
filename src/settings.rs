@@ -123,6 +123,9 @@ pub struct Settings {
     /// the usual size.
     #[serde(default = "default_text_scale")]
     pub text_scale: f32,
+    /// What draws the windows on macOS and Windows, from the next start on.
+    #[serde(default)]
+    pub graphics: Graphics,
     /// Show the unread inbox count on the macOS Dock icon or the Windows
     /// taskbar button.
     pub show_unread_badge: bool,
@@ -187,6 +190,7 @@ impl Default for Settings {
             system_font: false,
             zoom: 1.0,
             text_scale: default_text_scale(),
+            graphics: Graphics::Automatic,
             show_unread_badge: true,
             desktop_notifications: true,
             notice_seconds: default_notice_seconds(),
@@ -265,6 +269,19 @@ pub enum Appearance {
     #[default]
     Dark,
     Light,
+}
+
+/// What draws the windows where the system has its own graphics API, Metal
+/// or DirectX 12.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Graphics {
+    /// The system's API on the GPU that uses the least power.
+    #[default]
+    Automatic,
+    /// The system's API on the fastest GPU.
+    HighPerformance,
+    /// OpenGL, for a driver that draws wrongly with the system's API.
+    OpenGl,
 }
 
 /// The subset of settings that controls how the reader shows a message.
