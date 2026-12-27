@@ -631,8 +631,14 @@ fn only_the_preferences_changed_in_the_window_are_asked_for() {
     draft.check_for_updates = true;
     draft.notice_seconds = 8;
     draft.single_key_shortcuts = false;
+    draft.graphics = Graphics::OpenGl;
     let changes = preference_changes(&current, &draft);
-    assert_eq!(changes.len(), 18);
+    assert_eq!(changes.len(), 19);
+    assert!(
+        changes
+            .iter()
+            .any(|message| matches!(message, Message::SetGraphics(Graphics::OpenGl)))
+    );
     assert!(
         changes
             .iter()
@@ -742,6 +748,18 @@ fn the_theme_offers_the_system_s_and_both_schemes_on_every_system() {
     let shapes = drawn(SettingsSection::Appearance);
     for label in ["System", "Dark", "Light"] {
         assert!(visible_text_rect(&shapes, label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn graphics_are_offered_only_where_there_is_a_choice() {
+    let shapes = drawn(SettingsSection::Advanced);
+    for label in ["Graphics", "Automatic"] {
+        assert_eq!(
+            visible_text_rect(&shapes, label).is_some(),
+            cfg!(any(target_os = "macos", target_os = "windows")),
+            "{label}"
+        );
     }
 }
 

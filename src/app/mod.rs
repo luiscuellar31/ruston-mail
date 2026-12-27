@@ -32,7 +32,9 @@ use crate::accounts::SignWith;
 use crate::auto_delete::DeleteAfter;
 use crate::downloads::SaveError;
 use crate::releases::{self, Version};
-use crate::settings::{Appearance, ComposePlacement, Panels, Settings, StartFolder, Window};
+use crate::settings::{
+    Appearance, ComposePlacement, Graphics, Panels, Settings, StartFolder, Window,
+};
 
 /// How far the window must change before its new size is worth storing.
 const RESIZE_STEP: f32 = 8.0;
@@ -338,6 +340,8 @@ pub enum Message {
     /// Follows the system's light or dark mode, or the chosen scheme.
     SetFollowSystemAppearance(bool),
     SetSystemFont(bool),
+    /// Chooses what draws the windows the next time the app starts.
+    SetGraphics(Graphics),
     /// Shows or hides the unread mail badge on the dock/app icon.
     SetShowUnreadBadge(bool),
     /// Shows or hides desktop notifications for incoming mail.
@@ -1227,6 +1231,9 @@ impl App {
             Message::SetZoom(zoom) => self.remember(|settings| settings.zoom = zoom),
             Message::SetTextScale(scale) => {
                 self.remember(|settings| settings.text_scale = scale);
+            }
+            Message::SetGraphics(graphics) => {
+                self.remember(|settings| settings.graphics = graphics);
             }
             Message::SetAppearance(appearance) => {
                 self.remember(|settings| {

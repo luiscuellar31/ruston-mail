@@ -737,6 +737,8 @@ Settings control:
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
+- On macOS and Windows, what draws the window: see [Graphics](#graphics)
+  (Advanced).
 - The senders Proton has no keys for, which Ruston Mail does not ask about
   again for ten minutes, with **Ask again** (Advanced).
 - Whether mail left in Trash and Spam is deleted for good on its own, after a
@@ -790,20 +792,26 @@ uses the least power, or with Windows' software renderer where there is none,
 as in many virtual machines. As it opens, DirectX 12 asks every graphics
 processor what it can do, which can wake a second one for a moment; Ruston then
 lets go of it. If DirectX 12 cannot draw the window, Ruston uses
-OpenGL instead. To use OpenGL from the start, for example when a graphics
-driver draws the window wrongly, set `RUSTON_RENDERER` to `opengl` for your
-user in PowerShell and start Ruston again:
+OpenGL instead.
+
+On macOS, Ruston Mail draws with Metal, on the graphics processor that uses
+the least power on a Mac with two, and with OpenGL if Metal cannot draw the
+window. Linux always draws with OpenGL.
+
+On Windows and macOS, **Graphics** under Settings → Advanced changes this from
+the next start on: **High performance** draws on the fastest graphics processor
+instead, and **OpenGL** helps when a graphics driver draws the window wrongly.
+If OpenGL cannot draw the window, Ruston goes back to DirectX 12 or Metal.
+
+If the window is drawn too badly to reach Settings, start Ruston with
+`RUSTON_RENDERER=opengl`, which uses OpenGL whatever Settings says. On Windows,
+set it for your user in PowerShell and start Ruston again:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('RUSTON_RENDERER', 'opengl', 'User')
 ```
 
-Pass `$null` instead of `'opengl'` to go back to DirectX 12.
-
-On macOS, Ruston Mail draws with Metal, on the graphics processor that uses
-the least power on a Mac with two, and with OpenGL if Metal cannot draw the
-window. Starting it with `RUSTON_RENDERER=opengl` uses OpenGL from the start.
-Linux always draws with OpenGL.
+Pass `$null` instead of `'opengl'` to go back to what Settings says.
 
 ## Keyboard shortcuts
 
