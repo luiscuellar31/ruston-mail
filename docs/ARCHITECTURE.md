@@ -104,7 +104,12 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   own API through wgpu, Metal on macOS and DirectX 12 on Windows, on the GPU
   that uses the least power, or on WARP, Windows' software renderer, without
   one; OpenGL (glow) on Linux, and on the other two when
-  `RUSTON_RENDERER=opengl`. If Metal or DirectX 12 fails before the app is
+  `RUSTON_RENDERER=opengl`. wgpu opens a DirectX 12 device on every GPU to list
+  them, and egui-wgpu kept them all open, so a discrete GPU never slept:
+  [`vendor/egui-wgpu`](../vendor/egui-wgpu/) is egui's own with the change that
+  lets go of those not drawn with
+  ([egui#8784](https://github.com/emilk/egui/pull/8784)), until a release has
+  it. If Metal or DirectX 12 fails before the app is
   created, `ui::run` opens the window again with OpenGL. Metal presents at
   the display's rate, where OpenGL on macOS drew frames the display never
   showed, and a draft's own window no longer costs a change of OpenGL context
