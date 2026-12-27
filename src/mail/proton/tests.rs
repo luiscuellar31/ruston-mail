@@ -1128,7 +1128,21 @@ fn full_message(meta: MessageMetadata, mime_type: &str, body: &str) -> FullMessa
         attachments: Vec::new(),
         verdict: ruston_core::Verdict::Unverified,
         reply_tos: Vec::new(),
+        unsubscribe: None,
     }
+}
+
+#[test]
+fn a_message_brings_the_way_to_leave_its_list() {
+    let read = FullMessage {
+        unsubscribe: Some(ruston_core::Unsubscribe::OneClick),
+        ..full_message(MessageMetadata::default(), "text/plain", "News")
+    };
+    let message = mail_message(read, &OwnAddresses::default());
+    assert_eq!(
+        message.unsubscribe,
+        Some(ruston_core::Unsubscribe::OneClick)
+    );
 }
 
 fn listed_message(id: &str, attachments: &[(&str, Option<&str>)]) -> FullMessage {

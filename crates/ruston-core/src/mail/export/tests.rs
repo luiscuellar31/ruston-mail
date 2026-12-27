@@ -20,6 +20,7 @@ fn message() -> FullMessage {
         verdict: crate::crypto::Verdict::Verified,
         attachments: vec![],
         reply_tos: vec![],
+        unsubscribe: None,
     }
 }
 

@@ -71,11 +71,14 @@ impl Request {
             }
             to.push_str(&extra);
         }
-        let subject = subject.unwrap_or_default();
-        let body = body
-            .unwrap_or_default()
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
+        Self::new(&to, subject.unwrap_or_default(), &body.unwrap_or_default())
+    }
+
+    /// A message to the addresses in `to`, separated by commas, in words that
+    /// come from elsewhere: refused with controls in it, too many
+    /// recipients, or one no mail can go to.
+    pub fn new(to: &str, subject: String, body: &str) -> Option<Self> {
+        let body = body.replace("\r\n", "\n").replace('\r', "\n");
         if to.chars().any(char::is_control)
             || subject.chars().any(char::is_control)
             || body
@@ -86,7 +89,7 @@ impl Request {
         }
         // Links come from elsewhere, so a domain in another script is refused
         // whatever Settings let the composer take from the keyboard.
-        let recipients = crate::mail::recipients(&to, crate::mail::Domains::Ascii);
+        let recipients = crate::mail::recipients(to, crate::mail::Domains::Ascii);
         if !recipients.rejected.is_empty() || recipients.accepted.len() > MAX_RECIPIENTS {
             return None;
         }

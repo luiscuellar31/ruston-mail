@@ -70,6 +70,7 @@ fn full_message(meta: MessageMetadata) -> FullMessage {
         verdict: Verdict::Unsigned,
         attachments: Vec::new(),
         reply_tos: Vec::new(),
+        unsubscribe: None,
     }
 }
 

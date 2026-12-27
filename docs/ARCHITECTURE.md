@@ -248,7 +248,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   or a label being made, changed or deleted in
   [`folders.rs`](../src/app/folders.rs), saving an
   attachment in [`attachments.rs`](../src/app/attachments.rs), a link waiting
-  to open in [`links.rs`](../src/app/links.rs), and inspections and new mail
+  to open in [`links.rs`](../src/app/links.rs), leaving a mailing list in
+  [`unsubscribe.rs`](../src/app/unsubscribe.rs), and inspections and new mail
   in their own.
 - [`app/inspection.rs`](../src/app/inspection.rs) bounds best-effort conversation
   inspection to 50 distinct candidate IDs including at most four running tasks.
@@ -402,6 +403,15 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   service deletes a conversation only from the folder it is read in, refusing
   a row with none, which All mail would stand for, and empties only Trash or
   Spam (`Emptying` says it is on its way, or why Proton refused it).
+  A message says how to leave the mailing list it came from
+  (`Message::unsubscribe` in core, which reads the raw `UnsubscribeMethods` so
+  that a shape it does not know never keeps mail from opening), and its card
+  offers it. [`app/unsubscribe.rs`](../src/app/unsubscribe.rs) takes each way:
+  `Unsubscribe::OneClick` waits for `Message::ConfirmUnsubscribe`, then
+  `Client::unsubscribe` asks Proton and marks the message, and the open and
+  kept readers show it as `Unsubscribe::Done`; a `Page` becomes the pending
+  link, asked about whatever Settings say; a `Mail` passes the checks of an
+  email link (`mailto::Request::new`) and fills a draft the person sends.
   Mail can also go on its own: an account that chose so in Settings › General
   (`Accounts::delete_after`, a `DeleteAfter` of a day, a week or 30 days) has
   [`app/auto_delete.rs`](../src/app/auto_delete.rs) check its Trash and Spam

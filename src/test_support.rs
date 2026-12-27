@@ -58,6 +58,7 @@ pub(crate) fn message(id: &str) -> MailMessage {
         reply_redirected: false,
         time: None,
         unread: false,
+        unsubscribe: None,
         body: MessageBody::PlainText(String::new()),
         verdict: Verdict::Unverified,
         attachments: Vec::new(),

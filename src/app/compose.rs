@@ -1109,7 +1109,7 @@ impl App {
     /// another is chosen, as core picks it: the one the message reached, or
     /// went out from. `None` when mail cannot go out from that address, and
     /// core sends from the first.
-    fn answer_sender(&self, message: &MailMessage) -> Option<String> {
+    pub(super) fn answer_sender(&self, message: &MailMessage) -> Option<String> {
         self.backend
             .as_ref()?
             .addresses()
