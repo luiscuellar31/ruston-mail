@@ -1487,6 +1487,23 @@ impl Mailbox {
     /// conversation carries, and its Labels menu offers to add or remove them
     /// by that.
     pub(super) fn show_label(&mut self, row_id: &str, label: &Folder, on: bool) {
+        for reader in self.readers_mut() {
+            if reader.conversation_id() == row_id {
+                reader.set_label(label, on);
+            }
+        }
+    }
+
+    /// Shows that the account left the mailing list the message `message_id`
+    /// came from, wherever a reader holds it.
+    pub(super) fn show_unsubscribed(&mut self, message_id: &str) {
+        for reader in self.readers_mut() {
+            reader.set_unsubscribed(message_id);
+        }
+    }
+
+    /// The open reader and those kept for other rows.
+    fn readers_mut(&mut self) -> impl Iterator<Item = &mut ConversationReader> {
         let open = match &mut self.reader {
             ReaderState::Loaded(reader) => Some(reader),
             _ => None,
@@ -1495,11 +1512,7 @@ impl Mailbox {
             .cached_readers
             .iter_mut()
             .map(|cached| &mut cached.reader);
-        for reader in open.into_iter().chain(kept) {
-            if reader.conversation_id() == row_id {
-                reader.set_label(label, on);
-            }
-        }
+        open.into_iter().chain(kept)
     }
 
     fn take_cached_reader(

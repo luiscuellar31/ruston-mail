@@ -790,6 +790,7 @@ mod tests {
             verdict: ruston_core::Verdict::Verified,
             attachments: Vec::new(),
             reply_tos: Vec::new(),
+            unsubscribe: None,
         };
         let read = thread_body(&message("<p>Hi <b>team</b></p>".into())).into_owned();
         assert!(read.contains("Hi"), "{read}");
@@ -831,6 +832,7 @@ mod tests {
             verdict: ruston_core::Verdict::Verified,
             attachments: Vec::new(),
             reply_tos: Vec::new(),
+            unsubscribe: None,
         };
         let conversation = Conversation::default();
         let messages = [

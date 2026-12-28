@@ -135,6 +135,13 @@ over 40 megapixels is not, and a wide one is made smaller. Decoded pictures
 stay in memory, never on disk, and are dropped with the conversation. Scripts do not run, and remote images are never
 requested. This also blocks tracking pixels.
 
+**Unsubscribe**, on a message from a mailing list, contacts nobody until you
+confirm it. When the list takes it in one step, your device asks Proton, and
+Proton asks the list, so the list does not see your IP address. A list's own
+page opens in your browser, which the list sees as any visit to a website, and
+a message to the list goes only when you send it. Any of the three tells the
+sender that someone reads that address.
+
 The CLI's default text view converts HTML to readable Markdown-style text.
 It omits hidden content and images, including tracking pixels, without making
 remote requests. Quotes and lists show at most eight nesting levels. Converted

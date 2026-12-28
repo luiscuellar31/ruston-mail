@@ -1158,6 +1158,57 @@ fn switching_between_compact_and_columns_keeps_the_list_offset_and_split_ratios(
 }
 
 #[test]
+fn an_empty_reader_gives_way_to_the_list_in_a_narrow_window() {
+    let context = egui::Context::default();
+    theme::install(&context);
+    // The demo has none of these rows to mark as read.
+    let mut settings = Settings::default();
+    settings.mark_read_on_open = false;
+    let (mut app, _) = App::boot(true, settings);
+    let _ = app.update(Message::ConversationsLoaded(
+        1,
+        Ok(pagination_page(0, 50, 120)),
+    ));
+    let mut state = UiState::default();
+    // The list's width after a few frames, with the resizes they ask for
+    // applied, as the window does.
+    let mut list = |app: &mut App, width: f32| {
+        for _ in 0..4 {
+            let size = egui::vec2(width, 700.0);
+            let (messages, _) = mailbox_frame(&context, app, &mut state, size, Default::default());
+            for message in messages {
+                if matches!(message, Message::PanelsResized(_)) {
+                    let _ = app.update(message);
+                }
+            }
+        }
+        egui::containers::panel::PanelState::load(&context, panel_id(CONVERSATION_PANEL_ID))
+            .expect("the list is drawn")
+            .size()
+            .x
+    };
+
+    let wide = list(&mut app, 1100.0);
+    assert_eq!(
+        list(&mut app, 860.0),
+        wide,
+        "nothing is open, so the list keeps its width"
+    );
+    let _ = app.update(Message::SelectConversation("p0".into()));
+    let beside_mail = list(&mut app, 860.0);
+    assert!(
+        beside_mail < wide - 50.0,
+        "the reader needs its room: {beside_mail}"
+    );
+    let _ = app.update(Message::SelectFolder(Folder::System(MailFolder::Archive)));
+    assert_eq!(
+        list(&mut app, 860.0),
+        wide,
+        "the list goes back to its width"
+    );
+}
+
+#[test]
 fn folding_the_sidebar_gives_its_room_to_the_reader_and_unfolding_takes_it_back() {
     let context = egui::Context::default();
     theme::install(&context);

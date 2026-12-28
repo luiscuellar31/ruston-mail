@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use html5ever::tendril::StrTendril;
@@ -40,6 +40,7 @@ pub fn escape_text(text: &str) -> String {
     out
 }
 
+mod attributes;
 pub mod rich;
 mod spacing;
 
@@ -96,8 +97,10 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
 /// A body whose markup would cost too much to build a tree of, as elements
 /// opened tens of thousands deep do, or whose tree would hold far more than
 /// its tags name, is kept as its text alone: its words stay, with their line
-/// breaks, and its markup goes.
+/// breaks, and its markup goes. A tag of hundreds of attributes ends early,
+/// and the rest of them read as text.
 pub fn sanitize(html: &str) -> String {
+    let html = &*attributes::bounded(html);
     if tree_cost(html).is_too_much() {
         return escape_text(&to_text(html)).replace('\n', "<br>");
     }
@@ -144,10 +147,9 @@ const TREE_PIECE_BYTES: usize = 1024;
 /// either limit.
 struct TreeCost {
     /// For each tag, one step for every element still open around it. It
-    /// counts no fewer elements open than the parser keeps, apart from the
-    /// few it adds unasked, such as a table's body and rows: a tag closes an
-    /// element only where the parser surely does. A `<b>`, a `<font>` or the
-    /// like costs more: see [`FORMATTING_ATTRIBUTE_STEPS`].
+    /// counts no fewer elements open than the parser keeps: see
+    /// [`CostSink::depth`]. A `<b>`, a `<font>` or the like costs more: see
+    /// [`FORMATTING_ATTRIBUTE_STEPS`].
     work: usize,
     /// The nodes of the tree: its elements, each with its attributes, and
     /// its comments. Text between two of them is one node more, so counting
@@ -194,9 +196,10 @@ fn tree_cost(html: &str) -> TreeCost {
     tokenizer.sink.cost()
 }
 
-/// Elements a sender may leave open: the next of the same name closes one,
-/// and so does the end of what holds them, so a run of them is no deeper
-/// than one.
+/// Elements a sender may leave open: the next of the same name mostly closes
+/// one, and so does the end of what holds them, so a run of them is mostly no
+/// deeper than one. The parser does nest some, as an `<rt>` outside a
+/// `<ruby>`, which [`CostSink::depth`] counts all the same.
 const CLOSED_BY_THEIR_NEXT: &[&str] = &[
     "dd", "dt", "li", "optgroup", "option", "p", "rp", "rt", "tbody", "td", "tfoot", "th", "thead",
     "tr",
@@ -220,6 +223,13 @@ struct CostSink {
 }
 
 impl CostSink {
+    /// How many elements are open, or more: those whose end has not come, or
+    /// those the parser still holds, which are the ones it has open and the
+    /// few it lists to open again.
+    fn depth(&self) -> usize {
+        self.open.borrow().len().max(self.builder.sink.held.get())
+    }
+
     /// Notes one of [`FORMATTING_ELEMENTS`] opening inside `depth` elements,
     /// and tells the steps comparing it with those the parser lists costs.
     fn open_formatting(&self, tag: &Tag, depth: usize) -> usize {
@@ -260,10 +270,9 @@ impl CostSink {
     }
 
     fn cost(&self) -> TreeCost {
-        let tree = &self.builder.sink;
         TreeCost {
-            work: self.work.get().saturating_add(tree.work.get()),
-            size: tree.size.get(),
+            work: self.work.get(),
+            size: self.builder.sink.size.get(),
         }
     }
 }
@@ -273,8 +282,8 @@ impl TokenSink for CostSink {
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<Rc<Sized>> {
         if let Token::TagToken(tag) = &token {
+            let mut steps = self.depth();
             let mut open = self.open.borrow_mut();
-            let mut steps = open.len();
             let formats = FORMATTING_ELEMENTS.contains(&&*tag.name);
             match tag.kind {
                 TagKind::StartTag => {
@@ -305,7 +314,7 @@ impl TokenSink for CostSink {
         if let Token::CharacterTokens(_) = &token
             && let Some(&(depth, _)) = self.formatting.borrow().last()
         {
-            let walked = self.open.borrow().len().saturating_sub(depth);
+            let walked = self.depth().saturating_sub(depth);
             self.work.set(self.work.get().saturating_add(walked));
         }
         // The parser is what the limits spare, so it reads no more past one.
@@ -341,61 +350,43 @@ fn close(open: &mut Vec<html5ever::LocalName>, name: &html5ever::LocalName) -> b
     false
 }
 
-/// What the parser asks about an element of a tree that is not kept, and
-/// where it sits, which is what putting a node before it costs.
+/// What the parser asks about an element of a tree that is not kept.
 struct Sized {
     name: QualName,
     mathml_annotation_xml_integration_point: bool,
-    /// What holds it, once it is placed.
-    parent: RefCell<Weak<Sized>>,
-    /// How many nodes it holds, a run of text being one.
-    children: Cell<usize>,
-    /// Whether the last of them is text, which more text joins.
-    ends_in_text: Cell<bool>,
-    /// How many nodes come before it in what holds it.
-    before: Cell<usize>,
-    /// Whether the node just before it is text, which text put before it
-    /// joins.
-    after_text: Cell<bool>,
+    /// The sink's count of the nodes the parser holds, this one among them.
+    held: Rc<Cell<usize>>,
 }
 
-impl Sized {
-    fn new(name: QualName, mathml_annotation_xml_integration_point: bool) -> Rc<Self> {
-        Rc::new(Self {
-            name,
-            mathml_annotation_xml_integration_point,
-            parent: RefCell::default(),
-            children: Cell::default(),
-            ends_in_text: Cell::default(),
-            before: Cell::default(),
-            after_text: Cell::default(),
-        })
-    }
-
-    /// Puts it in `parent`, after `before` nodes, the last of them text or not.
-    fn place(&self, parent: &Rc<Self>, before: usize, after_text: bool) {
-        *self.parent.borrow_mut() = Rc::downgrade(parent);
-        self.before.set(before);
-        self.after_text.set(after_text);
-        parent.children.set(parent.children.get().saturating_add(1));
+impl Drop for Sized {
+    fn drop(&mut self) {
+        self.held.set(self.held.get() - 1);
     }
 }
 
 /// A tree that keeps none of its nodes, and counts those made for it: the
-/// elements with their attributes, and the comments. It also counts the
-/// steps of putting a node before another, which the sanitizer's tree takes
-/// by looking for that one among what holds it, from the first: markup in a
-/// table outside its cells goes before the table, every time.
+/// elements with their attributes, and the comments.
 #[derive(Default)]
 struct SizeSink {
     size: Cell<usize>,
-    work: Cell<usize>,
+    /// How many nodes the parser holds. Nothing else holds any, so one lives
+    /// only while the parser has it open or listed.
+    held: Rc<Cell<usize>>,
 }
 
 impl SizeSink {
+    fn node(&self, name: QualName, mathml_annotation_xml_integration_point: bool) -> Rc<Sized> {
+        self.held.set(self.held.get() + 1);
+        Rc::new(Sized {
+            name,
+            mathml_annotation_xml_integration_point,
+            held: self.held.clone(),
+        })
+    }
+
     /// A node the parser asks nothing about: the document, or a comment.
-    fn other_node() -> Rc<Sized> {
-        Sized::new(QualName::new(None, ns!(), local_name!("")), false)
+    fn other_node(&self) -> Rc<Sized> {
+        self.node(QualName::new(None, ns!(), local_name!("")), false)
     }
 }
 
@@ -407,7 +398,7 @@ impl TreeSink for SizeSink {
     fn finish(self) {}
 
     fn get_document(&self) -> Rc<Sized> {
-        Self::other_node()
+        self.other_node()
     }
 
     fn elem_name<'a>(&'a self, target: &'a Rc<Sized>) -> ExpandedName<'a> {
@@ -422,17 +413,17 @@ impl TreeSink for SizeSink {
     ) -> Rc<Sized> {
         self.size
             .set(self.size.get().saturating_add(1 + attributes.len()));
-        Sized::new(name, flags.mathml_annotation_xml_integration_point)
+        self.node(name, flags.mathml_annotation_xml_integration_point)
     }
 
     fn create_comment(&self, _text: StrTendril) -> Rc<Sized> {
         self.size.set(self.size.get().saturating_add(1));
-        Self::other_node()
+        self.other_node()
     }
 
     fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Rc<Sized> {
         self.size.set(self.size.get().saturating_add(1));
-        Self::other_node()
+        self.other_node()
     }
 
     fn get_template_contents(&self, target: &Rc<Sized>) -> Rc<Sized> {
@@ -449,78 +440,19 @@ impl TreeSink for SizeSink {
 
     fn parse_error(&self, _message: Cow<'static, str>) {}
     fn set_quirks_mode(&self, _mode: QuirksMode) {}
-    fn append(&self, parent: &Rc<Sized>, child: NodeOrText<Rc<Sized>>) {
-        match child {
-            NodeOrText::AppendNode(node) => {
-                node.place(parent, parent.children.get(), parent.ends_in_text.get());
-                parent.ends_in_text.set(false);
-            }
-            // Text joins the text it follows.
-            NodeOrText::AppendText(_) => {
-                if !parent.ends_in_text.replace(true) {
-                    parent.children.set(parent.children.get().saturating_add(1));
-                }
-            }
-        }
-    }
-
-    fn append_before_sibling(&self, sibling: &Rc<Sized>, child: NodeOrText<Rc<Sized>>) {
-        let Some(parent) = sibling.parent.borrow().upgrade() else {
-            return;
-        };
-        let before = sibling.before.get();
-        self.work.set(self.work.get().saturating_add(before + 1));
-        match child {
-            NodeOrText::AppendNode(node) => {
-                node.place(&parent, before, sibling.after_text.get());
-                sibling.after_text.set(false);
-            }
-            // Text joins the text just before it.
-            NodeOrText::AppendText(_) if sibling.after_text.get() => return,
-            NodeOrText::AppendText(_) => {
-                sibling.after_text.set(true);
-                parent.children.set(parent.children.get().saturating_add(1));
-            }
-        }
-        sibling.before.set(before + 1);
-    }
-
+    fn append(&self, _parent: &Rc<Sized>, _child: NodeOrText<Rc<Sized>>) {}
+    fn append_before_sibling(&self, _sibling: &Rc<Sized>, _node: NodeOrText<Rc<Sized>>) {}
     fn append_based_on_parent_node(
         &self,
-        element: &Rc<Sized>,
-        previous: &Rc<Sized>,
-        child: NodeOrText<Rc<Sized>>,
+        _element: &Rc<Sized>,
+        _previous: &Rc<Sized>,
+        _child: NodeOrText<Rc<Sized>>,
     ) {
-        if element.parent.borrow().upgrade().is_some() {
-            self.append_before_sibling(element, child);
-        } else {
-            self.append(previous, child);
-        }
     }
-
     fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
     fn add_attrs_if_missing(&self, _target: &Rc<Sized>, _attributes: Vec<Attribute>) {}
-
-    fn remove_from_parent(&self, target: &Rc<Sized>) {
-        let parent = target.parent.replace(Weak::new()).upgrade();
-        if let Some(parent) = parent {
-            parent.children.set(parent.children.get().saturating_sub(1));
-        }
-    }
-
-    /// The parser moves them only into an element it has just made, so each
-    /// keeps its place among them.
-    fn reparent_children(&self, node: &Rc<Sized>, new_parent: &Rc<Sized>) {
-        new_parent.children.set(
-            new_parent
-                .children
-                .get()
-                .saturating_add(node.children.replace(0)),
-        );
-        new_parent
-            .ends_in_text
-            .set(node.ends_in_text.replace(false));
-    }
+    fn remove_from_parent(&self, _target: &Rc<Sized>) {}
+    fn reparent_children(&self, _node: &Rc<Sized>, _new_parent: &Rc<Sized>) {}
 }
 
 /// Elements whose content is never read.
@@ -680,6 +612,7 @@ pub(crate) fn searchable_text(html: &str) -> String {
 }
 
 fn text_of(html: &str, links: Links) -> String {
+    let html = &*attributes::bounded(html);
     let builder = TextBuilder {
         links,
         ..TextBuilder::default()
@@ -1008,6 +941,17 @@ mod tests {
             assert!(tree_cost(&nested).work > MAX_TREE_WORK, "{left_open}");
         }
 
+        // Some of what its next mostly closes, the parser nests where nothing
+        // else tells it to: fifty thousand `<rt>` outside a `<ruby>` took
+        // fifteen seconds. Each line under them walks as deep, too.
+        for nested in ["<rt>", "<rp>", "<optgroup>", "<dt><li>"] {
+            let hostile = format!("{}word", nested.repeat(12_000));
+            assert!(tree_cost(&hostile).work > MAX_TREE_WORK, "{nested}");
+            assert_eq!(sanitize(&hostile), "word", "{nested}");
+        }
+        let lines = format!("<b>{}{}", "<rt>".repeat(5_000), "\n".repeat(4_000));
+        assert!(tree_cost(&lines).work > MAX_TREE_WORK);
+
         // What real mail nests and repeats is built as before: elements
         // closed in order, and those HTML lets a sender leave open.
         let deep = format!("{}deep{}", "<div>".repeat(4_096), "</div>".repeat(4_096));
@@ -1017,6 +961,9 @@ mod tests {
             "<ul><li>one<li>two</ul><p>after",
             "<table><tr><td>a<td>b<tr><td>c</table>",
             "<div><p>open</div>",
+            "<ruby>word<rp>(<rt>sound<rp>)</ruby>",
+            "<dl><dt>term<dd>meaning<ul><li>one<li>two</ul></dl>",
+            "<select><optgroup><option>one<optgroup><option>two</select>",
         ] {
             let body = unclosed.repeat(20_000);
             assert!(tree_cost(&body).work < MAX_TREE_WORK / 10, "{unclosed}");
@@ -1024,6 +971,19 @@ mod tests {
         let newsletter = "<table><tr><td><p><b>word</b></p></td></tr></table>".repeat(20_000);
         assert!(tree_cost(&newsletter).work < MAX_TREE_WORK / 10);
         assert!(sanitize(&newsletter).contains("<b>word</b>"));
+    }
+
+    #[test]
+    fn a_tag_of_countless_attributes_ends_early() {
+        // The tokenizer compares each with all those before it, so eighty
+        // thousand took over ten seconds.
+        let names: String = (0..80_000).map(|id| format!(" a{id}")).collect();
+        let hostile = format!("<p{names}><b>word</b></p>");
+        let started = std::time::Instant::now();
+        let (clean, text) = (sanitize(&hostile), to_text(&hostile));
+        assert!(started.elapsed().as_secs() < 5);
+        assert!(clean.starts_with("<p>a256 a257 ") && clean.ends_with("&gt;<b>word</b></p>"));
+        assert!(text.starts_with("a256 a257 ") && text.ends_with(">word"));
     }
 
     #[test]
@@ -1125,24 +1085,15 @@ mod tests {
     }
 
     #[test]
-    fn what_a_table_holds_outside_its_cells_costs_where_it_goes() {
-        // Markup in a table but outside its cells goes before the table, and
-        // the tree looks for the table among what holds it, from the first,
-        // each time: a hundred thousand line breaks took a second and a half.
-        let hostile = format!("<table>{}", "<br>".repeat(10_000));
-        assert!(tree_cost(&hostile).work > MAX_TREE_WORK);
-        assert!(!sanitize(&hostile).contains("<table"));
-        // Text that goes there costs the same, though it joins the text before.
-        let text = format!("<table>{}", "<br>".repeat(5_000)) + &"x<!---->".repeat(5_000);
-        assert!(tree_cost(&text).work > MAX_TREE_WORK);
-
-        // What real mail leaves outside its cells, a hidden line here and
-        // there, is built as before.
-        let stray = "<table><span style=\"display:none\">hidden</span>\
-                     <tr><td>cell</td></tr></table>"
-            .repeat(1_000);
-        assert!(tree_cost(&stray).work < MAX_TREE_WORK / 10);
-        assert!(sanitize(&stray).contains("<td>cell</td>"));
+    fn a_table_with_much_outside_its_cells_keeps_its_markup() {
+        // The parser moves it out before the table, however much there is.
+        let crowded = format!(
+            "<table>{}<tr><td><b>cell</b></td></tr></table>",
+            "<br>".repeat(20_000)
+        );
+        let clean = sanitize(&crowded);
+        assert!(clean.starts_with("<br><br>"));
+        assert!(clean.ends_with("<td><b>cell</b></td></tr></tbody></table>"));
     }
 
     #[test]

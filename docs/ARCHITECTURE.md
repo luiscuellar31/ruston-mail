@@ -103,9 +103,16 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
 - [`ui/graphics.rs`](../src/ui/graphics.rs) picks the renderer: the system's
   own API through wgpu, Metal on macOS and DirectX 12 on Windows, on the GPU
   that uses the least power, or on WARP, Windows' software renderer, without
-  one; OpenGL (glow) on Linux, and on the other two when
-  `RUSTON_RENDERER=opengl`. If Metal or DirectX 12 fails before the app is
-  created, `ui::run` opens the window again with OpenGL. Metal presents at
+  one; OpenGL (glow) on Linux. On the other two, `settings::Graphics` can ask
+  for the fastest GPU or for OpenGL from the next start on, and
+  `RUSTON_RENDERER=opengl` for OpenGL whatever it says. wgpu opens a DirectX 12 device on every GPU to list
+  them, and egui-wgpu kept them all open, so a discrete GPU never slept:
+  [`vendor/egui-wgpu`](../vendor/egui-wgpu/) is egui's own with the change that
+  lets go of those not drawn with
+  ([egui#8784](https://github.com/emilk/egui/pull/8784)), until a release has
+  it. If Metal or DirectX 12 fails before the app is
+  created, `ui::run` opens the window again with OpenGL, and the other way
+  round if OpenGL was asked for. Metal presents at
   the display's rate, where OpenGL on macOS drew frames the display never
   showed, and a draft's own window no longer costs a change of OpenGL context
   every pass. The activation
@@ -241,7 +248,8 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   or a label being made, changed or deleted in
   [`folders.rs`](../src/app/folders.rs), saving an
   attachment in [`attachments.rs`](../src/app/attachments.rs), a link waiting
-  to open in [`links.rs`](../src/app/links.rs), and inspections and new mail
+  to open in [`links.rs`](../src/app/links.rs), leaving a mailing list in
+  [`unsubscribe.rs`](../src/app/unsubscribe.rs), and inspections and new mail
   in their own.
 - [`app/inspection.rs`](../src/app/inspection.rs) bounds best-effort conversation
   inspection to 50 distinct candidate IDs including at most four running tasks.
@@ -395,6 +403,15 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   service deletes a conversation only from the folder it is read in, refusing
   a row with none, which All mail would stand for, and empties only Trash or
   Spam (`Emptying` says it is on its way, or why Proton refused it).
+  A message says how to leave the mailing list it came from
+  (`Message::unsubscribe` in core, which reads the raw `UnsubscribeMethods` so
+  that a shape it does not know never keeps mail from opening), and its card
+  offers it. [`app/unsubscribe.rs`](../src/app/unsubscribe.rs) takes each way:
+  `Unsubscribe::OneClick` waits for `Message::ConfirmUnsubscribe`, then
+  `Client::unsubscribe` asks Proton and marks the message, and the open and
+  kept readers show it as `Unsubscribe::Done`; a `Page` becomes the pending
+  link, asked about whatever Settings say; a `Mail` passes the checks of an
+  email link (`mailto::Request::new`) and fills a draft the person sends.
   Mail can also go on its own: an account that chose so in Settings › General
   (`Accounts::delete_after`, a `DeleteAfter` of a day, a week or 30 days) has
   [`app/auto_delete.rs`](../src/app/auto_delete.rs) check its Trash and Spam
@@ -630,7 +647,11 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   at the usual text size,
   and chooses compact presentation when they cannot fit beside the sidebar as
   it is: below 812 available egui points, or, folded, the strip's width and
-  612. Dragging a divider stops at the same minimums.
+  612. Dragging a divider stops at the same minimums, but a reader with nothing
+  to read, act on or write in keeps 120 alone, so narrowing the window does not
+  squeeze the list for it. A conversation opened then takes its 410 from the
+  list, which goes back to its width once the reader is empty again
+  (`mailbox::ListRoom`).
   [`ui/mailbox.rs`](../src/ui/mailbox.rs) then shows a single pane with Folders,
   Mail, and Reader/Message navigation; Mail repeats over the list why the last
   action failed, which columns show under the reader's buttons. The local
@@ -820,19 +841,21 @@ the draft, if it is still the open one. Core's
 [`html/rich.rs`](../crates/ruston-core/src/html/rich.rs) converts sanitized
 HTML into the rich-body model both apps draw, which the desktop adapter keeps
 as `MessageBody::Rich`. Before it builds a tree, the sanitizer counts what the
-tree would cost, a step for each element open around each tag, for each
+tree would cost, a step for each element open around each tag and for each
 element above the last `<b>` or `<font>` left open at each run of text (the
 parser walks down to it to check it is still open, and a line break ends a
-run), and for each node before the one another is put in front of (markup in a table outside its
-cells goes before the table, and the sanitizer's tree looks for the table among
-what holds it, from the first), and how many
+run), and how many
 nodes the tree would hold (elements with their attributes, and comments, which
 keep the text on either side apart), running html5ever's tree builder
-over a tree that keeps only where each node sits, and keeps a body over either limit
+over a tree that keeps nothing, and keeps a body over either limit
 (`MAX_TREE_WORK`, `MAX_TREE_SIZE`) as its text alone: elements opened tens of
 thousands deep would take seconds to parse, and the parser gives each block a
 copy of every `<b>` or `<font>` left open before it, so fifty kilobytes can
-make millions of elements. The sanitizer keeps, of styles, only `display` and
+make millions of elements. Before any of that,
+[`html/attributes.rs`](../crates/ruston-core/src/html/attributes.rs) ends a
+tag at 256 attributes: the tokenizer compares each with all those before it
+and hands nothing over until the tag ends, so no count of its tokens could
+stop it. The sanitizer keeps, of styles, only `display` and
 `visibility`, and the `hidden` attribute, so `html::hides` can tell text the
 sender hid: the model keeps it, marked on its spans and blocks, and an
 element of the same name within the hidden one does not end it. It also keeps
@@ -959,7 +982,8 @@ attachments. A message core could not decrypt keeps its headers and reply
 recipients with an `Unreadable` body: the reader shows a notice in place of the
 text, and the header says the message could not be decrypted.
 Loading and loaded readers share the scroll container, bounded column, heading,
-and toolbar layout. Loading uses the listing's subject and message count and
+and toolbar layout: the heading and toolbar stay in `reader::reader_head`, over
+`reader::reader_scroll`, whose messages alone scroll. Loading uses the listing's subject and message count and
 disables actions; unknown message fields remain skeletons. Skeletons and the
 ring of the waiting screens (opening, signing out) pulse on one clock in
 [`ui/theme.rs`](../src/ui/theme.rs): with focus they ask for a frame every
@@ -1272,21 +1296,25 @@ does not keep.
   the interface makes until it closes and works out its counts from its
   conversations. It owns
   the terminal: raw mode, the alternate screen and the mouse's reporting,
-  put back however the interface ends, a panic of its loop included, or
-  while Ctrl+Z suspends it where the shell has job control; on Unix,
+  put back however the interface ends, a panic of its loop included, as far
+  as the terminal still answers (`tui::restore`, since ratatui's own panics
+  where standard error is a terminal that closed), or while Ctrl+Z suspends
+  it where the shell has job control; on Unix,
   SIGTERM, SIGHUP and a SIGINT sent from outside, as `kill -INT` or
   `timeout -s INT` send it, end it as quitting does, rather than as their
-  default, which would leave all of that on, and an async
-  loop over crossterm's event stream, less the mouse moving, which asks for
-  nothing and would cost a draw for every cell it crosses, and the answers
+  default, which would leave all of that on, and a task on another thread
+  ends the program a second after quitting would have, should the loop be
+  held up, as crossterm holds it reading a terminal that closed. It also owns
+  an async loop over crossterm's event stream, less the mouse moving, which
+  asks for nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
   a resume: any other event asks for nothing and changes nothing. The
   reader scrolls by `usize` rows and hands the widget only the lines that
   show, so a conversation of any length can be read to its end. A task that
   panics answers
   with a message the status bar shows, and its panic is not reported, so the
-  interface keeps its screen. Quitting waits up to three seconds for the
-  changes still on their way and then, through `Client::settle`, for a token
+  interface keeps its screen. Quitting, or failing, waits up to three seconds
+  for the changes still on their way and then, through `Client::settle`, for a token
   refresh under way, so neither is cut short. It starts no logging, which
   would draw over it. [`tui/app.rs`](../crates/ruston-cli/src/tui/app.rs)
   holds the state and what each key or answer does, without a terminal; what
@@ -2189,10 +2217,11 @@ build provenance attestations, and notes that
 [`release-notes.sh`](../packaging/release-notes.sh) writes from the Conventional
 Commits since the previous tag, grouped by the areas that
 [`release-note-areas.tsv`](../packaging/release-note-areas.tsv) gives their
-scopes. It never replaces files already uploaded, since builds are not
-bit-for-bit reproducible: a published release fails the job, and so does a
-draft that already has files. A draft keeps its notes, which may have been
-edited by hand.
+scopes, with thanks to who opened the issues and sent the pull requests behind
+them, which it asks GitHub for. It never replaces files already uploaded, since
+builds are not bit-for-bit reproducible: a published release fails the job, and
+so does a draft that already has files. A draft keeps its notes, which may have
+been edited by hand.
 
 ## Keeping this map current
 

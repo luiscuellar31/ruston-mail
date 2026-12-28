@@ -5,7 +5,7 @@ mod outgoing;
 mod proton;
 mod threading;
 
-pub use ruston_core::{AddressInfo, Verdict};
+pub use ruston_core::{AddressInfo, Unsubscribe, Verdict};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -64,6 +64,18 @@ impl MailBackend {
                 for id in ids {
                     service.delete_forever(id);
                 }
+                Ok(())
+            }
+        }
+    }
+
+    /// Has Proton ask the mailing list the message `id` came from to stop
+    /// writing, for one that offers [`Unsubscribe::OneClick`].
+    pub async fn unsubscribe(&self, id: &str) -> Result<(), MailboxError> {
+        match self {
+            Self::Proton(service) => service.unsubscribe(id).await,
+            Self::Demo(service) => {
+                service.unsubscribe(id);
                 Ok(())
             }
         }
