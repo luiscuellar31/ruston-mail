@@ -50,7 +50,7 @@ fn open_interface() -> (Child, File) {
 }
 
 #[test]
-fn closing_the_terminal_aborts_nothing() {
+fn closing_the_terminal_ends_the_interface_as_quitting_does() {
     // Whether the interface is reading the terminal as it closes is a matter
     // of chance, so many close, each after a few keys.
     let mut open: Vec<_> = (0..24)
@@ -81,10 +81,11 @@ fn closing_the_terminal_aborts_nothing() {
             }
         })
         .collect();
+    let stuck = ended.iter().filter(|status| status.is_none()).count();
     let killed = ended
         .iter()
         .flatten()
         .filter(|status| status.signal().is_some())
         .count();
-    assert_eq!(killed, 0, "ended by a signal");
+    assert_eq!((stuck, killed), (0, 0), "still open, and ended by a signal");
 }

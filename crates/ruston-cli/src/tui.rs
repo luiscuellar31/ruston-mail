@@ -35,6 +35,10 @@ use tokio::task::{AbortHandle, JoinHandle};
 /// How long quitting waits at most for what is still on its way.
 const QUIT_WAIT: Duration = Duration::from_secs(3);
 
+/// How long the interface may take to end once a signal asks it to: what
+/// quitting waits, and a little to put the terminal back.
+const END_WAIT: Duration = QUIT_WAIT.saturating_add(Duration::from_secs(1));
+
 /// Whether standard input and output are both a terminal, as the interface
 /// needs: it reads keys from one and draws over the other.
 pub(crate) fn has_terminal() -> bool {
@@ -55,6 +59,9 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     app.marks_read = !args.keep_unread;
     app.sender = mailbox.sender();
     let theme = view::Theme::from_env();
+    // It listens from before the interface opens: a signal that came before
+    // it did would reach only the loop it is there to end.
+    let end = tokio::spawn(end_if_stuck(EndSignals::listen()?));
     // Never dropped: see `restore`, which does what its drop would.
     let mut terminal = ManuallyDrop::new(ratatui::try_init()?);
     report_panics_of(std::thread::current().id());
@@ -72,6 +79,7 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     }
     tasks.finish(&mailbox, QUIT_WAIT).await;
     restore();
+    end.abort();
     crate::interrupt::interface_open(false);
     // Back to the default hook, which reports any panic as usual.
     drop(std::panic::take_hook());
@@ -265,6 +273,16 @@ impl EndSignals {
     async fn next(&mut self) {
         std::future::pending().await
     }
+}
+
+/// Ends the program if a signal asks the interface to end and its loop does
+/// not. Reading a terminal as it closes, crossterm may go on without end, on
+/// the loop's own thread, where nothing can stop it. What was on its way,
+/// on other threads, has had by then as long to finish as quitting gives it.
+async fn end_if_stuck(mut ending: EndSignals) {
+    ending.next().await;
+    tokio::time::sleep(END_WAIT).await;
+    std::process::exit(0);
 }
 
 /// Whether `event` is the mouse moving, with a button held or none.

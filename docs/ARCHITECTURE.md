@@ -1298,20 +1298,23 @@ does not keep.
   the terminal: raw mode, the alternate screen and the mouse's reporting,
   put back however the interface ends, a panic of its loop included, as far
   as the terminal still answers (`tui::restore`, since ratatui's own panics
-  where standard error is a terminal that closed), or while Ctrl+Z suspends it where the shell has job control; on Unix,
+  where standard error is a terminal that closed), or while Ctrl+Z suspends
+  it where the shell has job control; on Unix,
   SIGTERM, SIGHUP and a SIGINT sent from outside, as `kill -INT` or
   `timeout -s INT` send it, end it as quitting does, rather than as their
-  default, which would leave all of that on, and an async
-  loop over crossterm's event stream, less the mouse moving, which asks for
-  nothing and would cost a draw for every cell it crosses, and the answers
+  default, which would leave all of that on, and a task on another thread
+  ends the program a second after quitting would have, should the loop be
+  held up, as crossterm holds it reading a terminal that closed. It also owns
+  an async loop over crossterm's event stream, less the mouse moving, which
+  asks for nothing and would cost a draw for every cell it crosses, and the answers
   of the tasks it runs. It draws again only after a message, a new size or
   a resume: any other event asks for nothing and changes nothing. The
   reader scrolls by `usize` rows and hands the widget only the lines that
   show, so a conversation of any length can be read to its end. A task that
   panics answers
   with a message the status bar shows, and its panic is not reported, so the
-  interface keeps its screen. Quitting, or failing, waits up to three seconds for the
-  changes still on their way and then, through `Client::settle`, for a token
+  interface keeps its screen. Quitting, or failing, waits up to three seconds
+  for the changes still on their way and then, through `Client::settle`, for a token
   refresh under way, so neither is cut short. It starts no logging, which
   would draw over it. [`tui/app.rs`](../crates/ruston-cli/src/tui/app.rs)
   holds the state and what each key or answer does, without a terminal; what
