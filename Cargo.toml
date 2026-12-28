@@ -17,7 +17,7 @@ license = "MIT"
 repository = "https://github.com/luiscuellar31/ruston-mail"
 authors = ["Luis Cuellar <luiscuellar31@proton.me>"]
 
-# egui-wgpu 0.38.0 with https://github.com/emilk/egui/pull/8784, which keeps
+# egui-wgpu 0.38.1 with https://github.com/emilk/egui/pull/8784, which keeps
 # DirectX 12 from holding a device open on every GPU while the app runs. Take
 # this and vendor/ out once an egui release has it; until then, an egui update
 # needs the same change over its own egui-wgpu.

@@ -152,6 +152,9 @@ pub(crate) struct Reopened {
     /// How many of its files were taken off it since it opened here: they
     /// are gone, whatever becomes of the other changes.
     pub(crate) removed: usize,
+    /// Whether what it says was handed over since it opened here: Proton
+    /// may hold it so, even after a save or a send that failed.
+    pub(crate) rewritten: bool,
     /// What it says as Proton holds it, which is written back as it is
     /// while the text stays as it opened.
     kept: String,
@@ -332,6 +335,7 @@ impl Compose {
                 })
                 .collect(),
             removed: 0,
+            rewritten: false,
             kept: content.html.unwrap_or(content.text),
             html,
         });
@@ -641,12 +645,13 @@ impl Compose {
     /// Whether nothing was written, so closing it loses nothing: a reply
     /// still addressed as it opened is untouched, and so is a draft that
     /// says what it said when it opened, with no file to lose and none
-    /// taken since.
+    /// taken since, unless Proton may hold it otherwise.
     pub(crate) fn untouched(&self) -> bool {
-        let files_changed =
-            |draft: &Reopened| draft.files.iter().any(|file| file.added || file.leaving);
+        let changed = |draft: &Reopened| {
+            draft.rewritten || draft.files.iter().any(|file| file.added || file.leaving)
+        };
         self.attached.is_empty()
-            && !self.draft.as_ref().is_some_and(files_changed)
+            && !self.draft.as_ref().is_some_and(changed)
             && [
                 (&self.to, &self.opened_to),
                 (&self.cc, &self.opened_cc),

@@ -873,11 +873,11 @@ fn conversation_deadline(messages: u32) -> Duration {
     REQUEST_TIMEOUT.saturating_mul(messages.max(1).saturating_add(1))
 }
 
-/// Runs one Proton request under `REQUEST_TIMEOUT`. A call that outlives it
-/// fails as a connection error, which every view offers to retry.
 /// How many messages a search of this device's index finds at most.
 const LOCAL_SEARCH_LIMIT: u32 = 200;
 
+/// Runs one Proton request under `REQUEST_TIMEOUT`. A call that outlives it
+/// fails as a connection error, which every view offers to retry.
 async fn timed<T>(call: impl Future<Output = ruston_core::Result<T>>) -> Result<T, MailboxError> {
     timed_with(
         call,

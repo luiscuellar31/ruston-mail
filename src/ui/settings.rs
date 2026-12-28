@@ -12,6 +12,17 @@ use crate::settings::{
     StartFolder, TEXT_SCALES,
 };
 
+/// The signature's editor: one for every account in the window.
+pub(super) const SIGNATURE_FIELD: &str = "signature";
+
+/// Drops the signature field's editor memory, whose undo history holds what
+/// was typed, so that it reaches no session after the one that closed.
+pub(super) fn forget_signature(context: &egui::Context) {
+    context.data_mut(|data| {
+        data.remove::<egui::text_edit::TextEditState>(egui::Id::unique(SIGNATURE_FIELD));
+    });
+}
+
 /// The section of Settings that is open, with Back to mail at its foot. A
 /// choice made in it applies at once. `sections_row` lists the sections above
 /// it, for a window whose sidebar does not. Returns where the page scrolls,
@@ -310,7 +321,7 @@ fn writing(ui: &mut egui::Ui, settings: &mut Settings, proton_signatures: &[(Str
                 let edited = ui
                     .add(
                         egui::TextEdit::multiline(&mut signature)
-                            .id_salt("signature")
+                            .id(egui::Id::unique(SIGNATURE_FIELD))
                             .frame(widgets::field_frame(ui))
                             .desired_width(f32::INFINITY)
                             .desired_rows(4),

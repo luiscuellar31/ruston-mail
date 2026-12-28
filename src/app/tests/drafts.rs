@@ -334,27 +334,141 @@ fn a_draft_with_files_stays_written_from_its_own_address() {
     assert!(compose.sender_choices().is_empty());
 }
 
-/// A draft from Drafts holding two files, open in the composer.
-fn open_with_two_files(app: &mut App) -> ComposeId {
-    let file = |id: &str, name: &str| SavedFile {
+#[tokio::test]
+async fn a_draft_whose_sender_changed_is_written_from_it_before_it_takes_files() {
+    for ask in [Message::SaveDraft, Message::Send] {
+        let mut app = loaded_demo_app();
+        let own = app.backend.as_ref().unwrap().addresses();
+        hand_over(
+            &mut app,
+            OpenDraft {
+                id: "draft-1".into(),
+                from: Some(own[1].email.clone()),
+                to: vec!["friend@proton.me".into()],
+                ..OpenDraft::default()
+            },
+        );
+        let compose = app.compose().unwrap().id();
+        let _ = app.update(Message::ComposeSender(own[0].email.clone()));
+        let _ = app.update(Message::AddComposeAttachments(
+            compose,
+            vec![PathBuf::from("/tmp/minutes.txt")],
+        ));
+
+        // Files are encrypted to the address Proton holds it written from,
+        // so that changes first, and only once.
+        let write = app.update(ask);
+        assert!(matches!(
+            asked(write).await,
+            Message::DraftWritten(_, _, false, _)
+        ));
+        let written =
+            Message::DraftWritten(app.session_epoch, compose, false, Ok("draft-1".into()));
+        assert!(matches!(
+            asked(app.update(written)).await,
+            Message::DraftFilesAttached(..)
+        ));
+    }
+}
+
+#[test]
+fn a_draft_not_known_to_be_written_before_its_files_is_not_said_to_have_gone() {
+    let mut app = loaded_demo_app();
+    let own = app.backend.as_ref().unwrap().addresses();
+    hand_over(
+        &mut app,
+        OpenDraft {
+            id: "draft-1".into(),
+            from: Some(own[1].email.clone()),
+            to: vec!["friend@proton.me".into()],
+            ..OpenDraft::default()
+        },
+    );
+    let compose = app.compose().unwrap().id();
+    let _ = app.update(Message::ComposeSender(own[0].email.clone()));
+    let _ = app.update(Message::AddComposeAttachments(
+        compose,
+        vec![PathBuf::from("/tmp/minutes.txt")],
+    ));
+
+    let _ = app.update(Message::Send);
+    let _ = app.update(Message::DraftWritten(
+        app.session_epoch,
+        compose,
+        false,
+        Err(SendError::Unconfirmed),
+    ));
+
+    assert_eq!(
+        app.compose().map(Compose::sending),
+        Some(Sending::Failed(SendError::Mailbox(
+            MailboxError::Connection
+        )))
+    );
+}
+
+#[test]
+fn a_saved_forward_keeps_its_address_until_its_files_are_known() {
+    let mut app = loaded_demo_app();
+    open_conversation(&mut app, "demo-0");
+    let _ = app.update(Message::Answer {
+        message_id: "demo-0-2".into(),
+        kind: AnswerKind::Forward,
+    });
+    let _ = app.update(Message::ComposeChanged(ComposeField::Body, "See.".into()));
+    let compose = app.compose().unwrap();
+    assert!(!compose.sender_choices().is_empty());
+    let id = compose.id();
+    let epoch = app.session_epoch;
+
+    let _ = app.update(Message::SaveDraft);
+    let _ = app.update(Message::DraftWritten(epoch, id, true, Ok("draft-1".into())));
+    let _ = app.update(Message::DraftFilesRead(
+        epoch,
+        id,
+        Err(MailboxError::Connection),
+    ));
+
+    // Proton may have copied files to it, keyed to the address it has.
+    assert!(app.compose().unwrap().sender_choices().is_empty());
+}
+
+fn saved_file(id: &str, name: &str) -> SavedFile {
+    SavedFile {
         id: id.into(),
         name: name.into(),
         size: 10,
+    }
+}
+
+/// What the one request in `effects` answers, which says what was asked.
+async fn asked(effects: Effects) -> Message {
+    let mut effects = effects.into_iter();
+    let (Some(Effect::Future(work)), None) = (effects.next(), effects.next()) else {
+        panic!("not one request");
     };
+    work.await
+}
+
+/// A draft from Drafts holding two files, open in the composer.
+fn open_with_two_files(app: &mut App) -> ComposeId {
     hand_over(
         app,
         OpenDraft {
             id: "draft-1".into(),
             text: "Minutes attached.".into(),
-            files: vec![file("file-1", "agenda.pdf"), file("file-2", "budget.pdf")],
+            files: vec![
+                saved_file("file-1", "agenda.pdf"),
+                saved_file("file-2", "budget.pdf"),
+            ],
             ..OpenDraft::default()
         },
     );
     app.compose().unwrap().id()
 }
 
-#[test]
-fn a_file_taken_off_a_draft_leaves_it_before_the_draft_is_written() {
+#[tokio::test]
+async fn a_file_taken_off_a_draft_leaves_it_before_the_draft_is_written() {
     let mut app = loaded_demo_app();
     let compose = open_with_two_files(&mut app);
     let epoch = app.session_epoch;
@@ -383,7 +497,21 @@ fn a_file_taken_off_a_draft_leaves_it_before_the_draft_is_written() {
     ));
     assert!(!app.compose().unwrap().is_untouched());
 
-    assert_eq!(app.update(Message::SaveDraft).units(), 1);
+    // Whether it left is not known, so the draft's files are read first.
+    let again = app.update(Message::SaveDraft);
+    assert!(matches!(asked(again).await, Message::DraftFilesRead(..)));
+    let again = app.update(Message::DraftFilesRead(
+        epoch,
+        compose,
+        Ok(vec![
+            saved_file("file-1", "agenda.pdf"),
+            saved_file("file-2", "budget.pdf"),
+        ]),
+    ));
+    assert!(matches!(
+        asked(again).await,
+        Message::DraftFilesRemoved(_, _, gone, _) if gone == ["file-1"]
+    ));
     let written = app.update(Message::DraftFilesRemoved(
         epoch,
         compose,
@@ -393,6 +521,155 @@ fn a_file_taken_off_a_draft_leaves_it_before_the_draft_is_written() {
     // Gone from it, the draft itself is written.
     assert_eq!(written.units(), 1);
     assert_eq!(app.compose().map(Compose::sending), Some(Sending::Saving));
+}
+
+#[tokio::test]
+async fn a_file_already_gone_from_a_draft_does_not_hold_it_back() {
+    let mut app = loaded_demo_app();
+    let compose = open_with_two_files(&mut app);
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::RemoveSavedFile(0));
+    let _ = app.update(Message::SaveDraft);
+    // Proton took it off, and its answer was lost.
+    let _ = app.update(Message::DraftFilesRemoved(
+        epoch,
+        compose,
+        Vec::new(),
+        Err(SendError::Mailbox(MailboxError::Connection)),
+    ));
+
+    let _ = app.update(Message::SaveDraft);
+    let written = app.update(Message::DraftFilesRead(
+        epoch,
+        compose,
+        Ok(vec![saved_file("file-2", "budget.pdf")]),
+    ));
+
+    assert!(matches!(
+        asked(written).await,
+        Message::DraftWritten(_, _, false, _)
+    ));
+    assert_eq!(app.compose().unwrap().saved_files().len(), 1);
+}
+
+/// Attaches minutes.txt to a draft that holds two files, whose upload gets
+/// no answer: the draft's composer and the file.
+fn upload_with_no_answer(app: &mut App) -> (ComposeId, PathBuf) {
+    let compose = open_with_two_files(app);
+    let minutes = PathBuf::from("/tmp/minutes.txt");
+    let _ = app.update(Message::AddComposeAttachments(
+        compose,
+        vec![minutes.clone()],
+    ));
+    let _ = app.update(Message::SaveDraft);
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::DraftFilesAttached(
+        epoch,
+        compose,
+        Vec::new(),
+        Err(SendError::Mailbox(MailboxError::Connection)),
+    ));
+    (compose, minutes)
+}
+
+/// The files Proton holds once that upload arrived all the same, and
+/// another joined them from the web.
+fn held_with_the_copy() -> Vec<SavedFile> {
+    vec![
+        saved_file("file-1", "agenda.pdf"),
+        saved_file("file-2", "budget.pdf"),
+        saved_file("file-3", "minutes.txt"),
+        saved_file("file-4", "notes.txt"),
+    ]
+}
+
+#[tokio::test]
+async fn a_file_whose_upload_got_no_answer_is_on_the_draft_once() {
+    let mut app = loaded_demo_app();
+    let (compose, minutes) = upload_with_no_answer(&mut app);
+    let epoch = app.session_epoch;
+
+    let again = app.update(Message::SaveDraft);
+    assert!(matches!(asked(again).await, Message::DraftFilesRead(..)));
+    // The copy that arrived comes off, and the file goes up again.
+    let copy = app.update(Message::DraftFilesRead(
+        epoch,
+        compose,
+        Ok(held_with_the_copy()),
+    ));
+    assert!(matches!(
+        asked(copy).await,
+        Message::DraftFilesRemoved(_, _, gone, _) if gone == ["file-3"]
+    ));
+    let upload = app.update(Message::DraftFilesRemoved(
+        epoch,
+        compose,
+        vec!["file-3".into()],
+        Ok(()),
+    ));
+    assert_eq!(upload.units(), 1);
+    let draft = app.compose().unwrap();
+    let saved: Vec<&str> = draft.saved_files().iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(saved, ["file-1", "file-2", "file-4"]);
+    assert_eq!(draft.attachments(), [minutes]);
+}
+
+#[tokio::test]
+async fn a_file_taken_off_after_its_upload_got_no_answer_does_not_go() {
+    let mut app = loaded_demo_app();
+    let (compose, _) = upload_with_no_answer(&mut app);
+    let epoch = app.session_epoch;
+    let _ = app.update(Message::RemoveComposeAttachment(0));
+
+    let _ = app.update(Message::SaveDraft);
+    let copy = app.update(Message::DraftFilesRead(
+        epoch,
+        compose,
+        Ok(held_with_the_copy()),
+    ));
+
+    assert!(matches!(
+        asked(copy).await,
+        Message::DraftFilesRemoved(_, _, gone, _) if gone == ["file-3"]
+    ));
+}
+
+#[tokio::test]
+async fn an_upload_the_session_ended_on_is_looked_for_after_signing_in_again() {
+    let mut app = App::signed_in_as("user-1", "alex@proton.me");
+    let backend = app.backend.clone().unwrap();
+    let compose = open_with_two_files(&mut app);
+    let _ = app.update(Message::AddComposeAttachments(
+        compose,
+        vec![PathBuf::from("/tmp/minutes.txt")],
+    ));
+    let _ = app.update(Message::SaveDraft);
+
+    app.close_mailbox(Some(AuthError::SessionExpired));
+    let _ = app.open_mailbox(
+        backend,
+        Some("alex@proton.me".into()),
+        Some("user-1".into()),
+    );
+
+    let again = app.update(Message::SaveDraft);
+    assert!(matches!(asked(again).await, Message::DraftFilesRead(..)));
+}
+
+#[tokio::test]
+async fn discarding_a_draft_whose_upload_got_no_answer_reads_what_it_holds() {
+    let mut app = loaded_demo_app();
+    let _ = upload_with_no_answer(&mut app);
+
+    let effects = app.update(Message::DiscardCompose);
+
+    // The demo has no such draft, so what became of the file is not known,
+    // and leaving it there unsaid would be a lie.
+    settle(&mut app, effects).await;
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::DraftLeftBehind { whole: false })
+    );
 }
 
 #[tokio::test]

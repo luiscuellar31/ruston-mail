@@ -1027,7 +1027,8 @@ where keys type, on the command line or in a message, and never answers a
 question or acts as a key from the list. A terminal that marks pastes sends
 them whole; one that does not, such as Windows' console, sends a key for each
 character, so three or more keys that come at once, not all the same, count
-as pasted.
+as pasted. Where you type, the keys that edit or move among them, as on a slow
+connection, still do so in their place.
 
 `:` or Ctrl+K opens a command line at the foot; Tab completes a command or a
 name, Up and Down bring back the lines run before, Enter runs it and Esc
@@ -1099,7 +1100,9 @@ it, so Ctrl+Q does nothing there, and Proton still threads it when it goes.
 Ctrl+Enter or Ctrl+S sends that same draft, which leaves Drafts, or stays
 there when it does not go. Esc or Ctrl+C closes it at once when you changed
 nothing, and else asks: `s` writes your changes over it, `d` discards them and
-leaves the draft in Drafts as it was. The files saved with a draft are listed
+leaves the draft in Drafts as Proton has it: as it was, unless a save or a send
+that failed had already written your changes, which the status bar then says may
+have happened. The files saved with a draft are listed
 with their sizes: Delete on one marks it to be removed, and Delete again keeps
 it. Nothing is removed until you save or send: then the files marked leave the
 draft for good, one at a time, and those you attach now join it one at a time,
@@ -1228,7 +1231,8 @@ and `rm LABEL ID…` to give a label to conversations or take it off, and
 name, ignoring case, or by its ID, and a conversation by its ID, as
 `conversations list` prints it. The labels are the signed-in account's, so
 the profile must be signed in. Proton is told nothing of them: only `show`
-asks it for anything, the conversations by their IDs.
+and `add` ask it for anything, the conversations by their IDs. `add` refuses
+an ID that is no conversation's, and then labels none.
 
 Output can be piped into tools that stop reading early, such as `head`: the
 CLI then ends quietly with exit status 0. A script can tell a refused or

@@ -236,8 +236,9 @@ CLI:     parser -> dispatch -> command handler -> ruston-core -> Proton API
   is off. A single-line
   field, the search's or one of the composer's, takes the keyboard back on
   the Enter that egui gives it up on, so letters typed after it stay text.
-  The search field is one editor for every session, so the shell drops its
-  memory, whose undo history holds what was searched for, whenever no
+  The search field, the one that names a folder or a label and the
+  signature's in Settings are each one editor for every session, so the shell
+  drops their memory, whose undo history holds what was typed, whenever no
   mailbox is open; each draft's fields are editors of its own.
 - [`src/app/`](../src/app/) owns application state and decisions. `App::update`
   consumes messages and returns `Effects`; [`effect.rs`](../src/app/effect.rs)
@@ -1221,7 +1222,15 @@ go, one call to core's `remove_draft_attachments` each
 `attach_to_draft` each (`Message::DraftFilesAttached` carries the ID Proton
 gave each), and `Compose::files_joined` moves them to the draft's own, so a
 retry removes none twice and uploads none twice; then `update_draft` writes
-what it says, or `send_draft` sends it. A draft made here from an answer is
+what it says, or `send_draft` sends it. A draft whose sender was changed
+(`SavedDraft::sender_changed`) is also written before its new files join it,
+since they are encrypted to the address it is written from, and core refuses
+to change that address once it has any. A change to the files that Proton does
+not confirm, because it failed, its answer was lost or the session ended
+first, leaves them to be read again (`SavedDraft::files_unread`) before the
+next step, or before discarding: `SavedDraft::files_read` is done with a file
+already gone, and takes off the copy an unconfirmed upload left, which goes up
+again if it is still attached. A draft made here from an answer is
 written again through core's `reply_content` or `forward_content`, which
 quote the original as the first save did. `Compose::edits` counts changes and
 `Compose::saved_edits` is the count Proton's draft was last written at, which
@@ -1313,7 +1322,9 @@ does not keep.
   show, so a conversation of any length can be read to its end. A task that
   panics answers
   with a message the status bar shows, and its panic is not reported, so the
-  interface keeps its screen. Quitting, or failing, waits up to three seconds
+  interface keeps its screen; one that sends or saves the message being
+  written, which waits for its answer, answers as that step does when it
+  fails (`stopped`), so the message can be changed again. Quitting, or failing, waits up to three seconds
   for the changes still on their way and then, through `Client::settle`, for a token
   refresh under way, so neither is cut short. It starts no logging, which
   would draw over it. [`tui/app.rs`](../crates/ruston-cli/src/tui/app.rs)
@@ -1448,9 +1459,12 @@ does not keep.
   save or the send follows with no files. Discarding the changes
   (`App::discard`) leaves the marked files on the draft and asks
   `Effect::DiscardAdded` to take off it the files it took in this sitting,
-  before a save or a send that failed; the status bar says the draft is as
-  it was only once that write succeeds, names the failure otherwise, and
-  says so when a file had already been removed for good. All three are
+  before a save or a send that failed; the status bar says how the draft is
+  left (`left_in_drafts`) only once that write succeeds, and names the
+  failure otherwise: as it was, less any file already removed for good, and
+  maybe with the changes when they were handed over
+  (`Reopened::rewritten`), since a send writes over the draft before it goes.
+  All three are
   writes, never aborted. `ReadingMessage::draft` carries a draft
   message's ID: `E` and `:edit` (`Message::EditDraft`) ask `Effect::Draft`,
   a numbered read with its own abort slot that `Mailbox::draft` answers
@@ -1472,8 +1486,10 @@ does not keep.
   [`tui/paste.rs`](../crates/ruston-cli/src/tui/paste.rs) takes the events
   that came with each one read, and three or more keys that type, not all
   the same, read together become one paste, since keys typed come one at a
-  time and a held key repeats one. The loop then handles them one at a time,
-  each after the last one's change.
+  time and a held key repeats one. Where keys type (`App::typing`), the keys
+  that edit, which a slow connection may bring along, stay in their place, each
+  run of text between them a paste of its own; elsewhere they are dropped. The
+  loop then handles them one at a time, each after the last one's change.
   [`tui/command.rs`](../crates/ruston-cli/src/tui/command.rs) is the command
   line `:` opens: its text, the lines run before, Tab's completion and what a
   line asks for; while it is open the state gets each key as typed, and runs

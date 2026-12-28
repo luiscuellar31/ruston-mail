@@ -431,7 +431,7 @@ pub enum Message {
     /// What a message says was written to the draft with this ID, which
     /// Proton made for it when the flag says so.
     DraftWritten(SessionEpoch, ComposeId, bool, Result<String, SendError>),
-    /// The files Proton copied to the draft of a forward saved from here.
+    /// The files Proton holds on the draft of the message being written.
     DraftFilesRead(
         SessionEpoch,
         ComposeId,

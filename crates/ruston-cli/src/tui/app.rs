@@ -3,7 +3,7 @@
 //! must happen elsewhere, such as loading a page, comes back as an [`Effect`].
 
 use super::command::{Command, CommandLine};
-use super::compose::{AnswerKind, Asked, Checked, Compose, Sending};
+use super::compose::{AnswerKind, Asked, Checked, Compose, Reopened, Sending};
 use super::reading::{Reading, size_label};
 use crate::mailbox::{Change, Outgoing, PAGE_SIZE, Place, PlaceKind, SendFailure, deletes_forever};
 use crossterm::event::{
@@ -171,8 +171,8 @@ pub(crate) enum Question {
     Empty { place: String, name: String },
     /// What to do with the message being closed: save it in Drafts, discard
     /// it, or go on writing it. With `reopened`, it is a draft opened from
-    /// Proton, which stays there as it was when its changes are discarded,
-    /// but for the files already taken off it.
+    /// Proton, which stays there when its changes are discarded, as
+    /// [`left_in_drafts`] says.
     Close { reopened: bool },
     /// Whether to send `outgoing`, with the files named in `files`,
     /// saying how Proton would protect it for each recipient as the
@@ -494,9 +494,9 @@ pub(crate) enum Message {
     /// its new files, once it took it.
     AttachedToDraft(Result<String, String>),
     /// Whether the draft whose changes were discarded lost the files it
-    /// took before, having lost `removed` of its own for good.
+    /// took before, and what to say of it once it has.
     AddedDiscarded {
-        removed: usize,
+        left: String,
         result: Result<(), String>,
     },
     /// The draft `id` as Proton holds it, asked for to go on writing it.
@@ -592,11 +592,11 @@ pub(crate) enum Effect {
         file: PathBuf,
     },
     /// Takes the files `attachments`, added to the draft `id` before its
-    /// changes were discarded, off it again; `removed` of its own are gone.
+    /// changes were discarded, off it again, to say then how it is `left`.
     DiscardAdded {
         id: String,
         attachments: Vec<String>,
-        removed: usize,
+        left: String,
     },
     /// Opens the draft `id` to go on writing it.
     Draft {
@@ -943,9 +943,9 @@ impl App {
                 self.not_handed_over(&error);
             }
             Message::AddedDiscarded {
-                removed,
+                left,
                 result: Ok(()),
-            } => self.notice = Some(left_in_drafts(removed)),
+            } => self.notice = Some(left),
             Message::AddedDiscarded {
                 result: Err(error), ..
             } => {
@@ -991,6 +991,12 @@ impl App {
         Vec::new()
     }
 
+    /// Whether keys type text: on the command line or in the message being
+    /// written, unless a question waits for its answer.
+    pub(crate) fn typing(&self) -> bool {
+        self.question.is_none() && (self.command_line.is_some() || self.compose.is_some())
+    }
+
     /// What a terminal event asks for: while the command line is open, the
     /// key typed in it, while a question waits, a yes or a no, after `g`,
     /// the folder to go to, from the mouse, what [`App::pointed`] makes of
@@ -998,9 +1004,7 @@ impl App {
     pub(crate) fn message_for(&self, event: &Event) -> Option<Message> {
         match event {
             // Pasted text goes where keys type, and never answers a question.
-            Event::Paste(text) => (self.question.is_none()
-                && (self.command_line.is_some() || self.compose.is_some()))
-            .then(|| Message::Pasted(text.clone())),
+            Event::Paste(text) => self.typing().then(|| Message::Pasted(text.clone())),
             Event::Key(key) if self.command_line.is_some() => {
                 (key.kind != KeyEventKind::Release).then_some(Message::Typed(*key))
             }
@@ -1680,24 +1684,27 @@ impl App {
     }
 
     /// Closes the message being written, keeping none of it. A draft
-    /// opened from Proton stays there as it was: the files it took since,
-    /// before a save or a send that failed, are taken off it again, and the
-    /// status bar says how it is left once they are, or that they could not
-    /// be.
+    /// opened from Proton stays there: the files it took since, before a
+    /// save or a send that failed, are taken off it again, and the status
+    /// bar says how it is left once they are, or that they could not be.
     fn discard(&mut self) -> Vec<Effect> {
-        let Some(draft) = self.compose.take().and_then(|compose| compose.draft) else {
+        let Some(compose) = self.compose.take() else {
             return Vec::new();
         };
+        let Some(draft) = compose.draft else {
+            return Vec::new();
+        };
+        let left = left_in_drafts(&draft, compose.sending == Sending::Unconfirmed);
         let attachments = draft.added();
         if attachments.is_empty() {
-            self.notice = Some(left_in_drafts(draft.removed));
+            self.notice = Some(left);
             return Vec::new();
         }
         self.notice = Some("Discarding the changes…".to_owned());
         vec![Effect::DiscardAdded {
             id: draft.id,
             attachments,
-            removed: draft.removed,
+            left,
         }]
     }
 
@@ -1708,7 +1715,7 @@ impl App {
     /// after a save or a send that failed, trying again removes none of
     /// them twice and uploads none twice.
     fn hand_over(&mut self) -> Vec<Effect> {
-        let Some(compose) = self.compose.as_ref() else {
+        let Some(compose) = self.compose.as_mut() else {
             return Vec::new();
         };
         if let Some((id, attachment)) = compose.file_to_remove() {
@@ -1728,14 +1735,22 @@ impl App {
         } else {
             compose.ready()
         };
-        match outgoing {
-            Ok(outgoing) if compose.saving => vec![Effect::SaveDraft(outgoing)],
-            Ok(outgoing) => vec![Effect::Send(outgoing)],
+        let outgoing = match outgoing {
+            Ok(outgoing) => outgoing,
             Err(why) => {
                 self.not_handed_over(&why);
-                Vec::new()
+                return Vec::new();
             }
+        };
+        // Either writes over the draft before anything else can fail.
+        if let Some(draft) = compose.draft.as_mut() {
+            draft.rewritten = true;
         }
+        vec![if compose.saving {
+            Effect::SaveDraft(outgoing)
+        } else {
+            Effect::Send(outgoing)
+        }]
     }
 
     /// The message handed over stays, saying why it was not saved, or not
@@ -2475,16 +2490,26 @@ fn wording(change: &Change, count: usize) -> (String, String) {
     (format!("{doing}…"), format!("Cannot {cannot}"))
 }
 
-/// What the status bar says of a draft whose changes were discarded: it is
-/// as it was, but for the `removed` files already taken off it.
-fn left_in_drafts(removed: usize) -> String {
-    match removed {
-        0 => "The draft stays in Drafts as it was.".to_owned(),
-        1 => "The draft stays in Drafts, without the file already removed from it.".to_owned(),
-        count => {
-            format!("The draft stays in Drafts, without the {count} files already removed from it.")
-        }
+/// What the status bar says of `draft` once its changes are discarded: it is
+/// as it was, but for the files already taken off it and what a save or a
+/// send that failed may have written over it, unless a send that could not
+/// be confirmed took it out of Drafts.
+fn left_in_drafts(draft: &Reopened, maybe_sent: bool) -> String {
+    if maybe_sent {
+        return "Proton may have sent the draft: check Sent and Drafts.".to_owned();
     }
+    let but = match (draft.removed, draft.rewritten) {
+        (0, false) => " as it was".to_owned(),
+        (0, true) => String::new(),
+        (1, _) => ", without the file already removed from it".to_owned(),
+        (count, _) => format!(", without the {count} files already removed from it"),
+    };
+    let maybe = if draft.rewritten {
+        ", maybe with your changes"
+    } else {
+        ""
+    };
+    format!("The draft stays in Drafts{but}{maybe}.")
 }
 
 /// What `key` answers to a question: yes for `y` alone, to save for `s`

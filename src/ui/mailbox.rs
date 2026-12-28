@@ -2144,8 +2144,8 @@ const SUBFOLDER_INDENT: f32 = 14.0;
 /// taller than its words, which sit as far from the place above as before
 /// the row took the folders' button.
 const PLACES_HEADING_GAP: f32 = 7.0;
-/// The field a new folder is named in.
-const PLACE_NAME_FIELD: &str = "place-name";
+/// The field a folder or a label is named in.
+pub(super) const PLACE_NAME_FIELD: &str = "place-name";
 /// Wide enough for the longest thing to do with a folder beside its icon.
 const PLACE_MENU_WIDTH: f32 = 190.0;
 /// A color of a label to choose, the ring of the chosen one included, and
@@ -2934,11 +2934,14 @@ fn format_time(timestamp: i64, now: &ZonedDateTime) -> String {
 /// The search field's editor: one for every session in the window.
 const SEARCH_FIELD: &str = "mail-search";
 
-/// Drops the search field's editor memory, whose undo history holds what was
-/// searched for, so that it reaches no session after the one that closed.
-pub(super) fn forget_search(context: &egui::Context) {
+/// Drops the editor memory of the search field and of the one that names a
+/// folder or a label, whose undo history holds what was typed, so that it
+/// reaches no session after the one that closed.
+pub(super) fn forget_fields(context: &egui::Context) {
     context.data_mut(|data| {
-        data.remove::<egui::text_edit::TextEditState>(egui::Id::unique(SEARCH_FIELD));
+        for field in [SEARCH_FIELD, PLACE_NAME_FIELD] {
+            data.remove::<egui::text_edit::TextEditState>(egui::Id::unique(field));
+        }
     });
 }
 

@@ -195,6 +195,9 @@ struct SavedDraft {
     /// The HTML it was written as, when it was: it goes as it is while its
     /// text is not changed.
     html: Option<String>,
+    /// Whether that HTML holds formatting its text does not. Kept from when
+    /// it opened: finding out reads all of it, and every frame asks.
+    formatted: bool,
     /// Whether it was first saved from this composer, rather than opened
     /// from Drafts: discarding the message then deletes it.
     made_here: bool,
@@ -203,9 +206,57 @@ struct SavedDraft {
     /// The files added to it in this sitting, by ID: discarding the changes
     /// to a draft opened from Drafts takes them off again.
     added: Vec<String>,
-    /// For a forward first saved from here, whether the files it carries
-    /// from the original, which Proton copied to it, are still to be read.
+    /// Whether the files Proton holds on it are to be read before anything
+    /// else is asked about it: those it copied to a forward first saved from
+    /// here, or what a change to them that it did not confirm came to.
     files_unread: bool,
+    /// The names of the files whose upload it did not confirm, which may be
+    /// on the draft without the composer knowing.
+    unconfirmed: Vec<String>,
+    /// Whether another address was chosen since it was last written. Files
+    /// are encrypted to the one it is written from, so it is written again
+    /// before it takes any.
+    sender_changed: bool,
+}
+
+impl SavedDraft {
+    /// Takes `held`, the files Proton holds on the draft now. One to take
+    /// off it that is no longer there is done with. The copy an unconfirmed
+    /// upload left comes off: the file goes up again if it is still attached.
+    fn files_read(&mut self, held: Vec<SavedFile>) {
+        let (mut files, mut removing) = (Vec::new(), Vec::new());
+        for file in held {
+            let among = |known: &[SavedFile]| known.iter().any(|known| known.id == file.id);
+            let mut going = among(&self.removing);
+            if !going
+                && !among(&self.files)
+                && let Some(copy) = self.unconfirmed.iter().position(|name| *name == file.name)
+            {
+                self.unconfirmed.remove(copy);
+                self.added.push(file.id.clone());
+                going = true;
+            }
+            if going {
+                removing.push(file);
+            } else {
+                files.push(file);
+            }
+        }
+        self.added
+            .retain(|id| files.iter().chain(&removing).any(|file| file.id == *id));
+        self.files = files;
+        self.removing = removing;
+        self.unconfirmed.clear();
+        self.files_unread = false;
+    }
+}
+
+/// The name core uploads an attached file under.
+fn uploaded_name(file: &Path) -> String {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment")
+        .to_owned()
 }
 
 /// How a message is answered.
@@ -475,11 +526,13 @@ impl Compose {
     /// The addresses the message can go out from, when there is a choice:
     /// with a single address there is nothing to choose.
     pub fn sender_choices(&self) -> &[String] {
-        // A draft's files are keyed to the address it was written from.
-        let keyed = self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| !draft.files.is_empty() || !draft.removing.is_empty());
+        // A draft's files are keyed to the address it was written from, and
+        // so are those Proton may have copied to a forward just saved.
+        let keyed = self.draft.as_ref().is_some_and(|draft| {
+            !draft.files.is_empty()
+                || !draft.removing.is_empty()
+                || (draft.files_unread && draft.unconfirmed.is_empty())
+        });
         if self.senders.len() > 1 && !keyed {
             &self.senders
         } else {
@@ -493,6 +546,9 @@ impl Compose {
         let known = self.senders.contains(&address);
         if known {
             self.from = Some(address);
+            if let Some(draft) = self.draft.as_mut() {
+                draft.sender_changed = true;
+            }
             self.edited();
         }
         known
@@ -639,10 +695,7 @@ impl Compose {
     /// Whether the draft it continues was written with formatting its text
     /// here does not hold, which changing that text gives up.
     pub fn has_formatting(&self) -> bool {
-        self.draft
-            .as_ref()
-            .and_then(|draft| draft.html.as_deref())
-            .is_some_and(|html| !reads_as(html, &self.opened_body))
+        self.draft.as_ref().is_some_and(|draft| draft.formatted)
     }
 
     /// These files joined the draft in Proton, each under the ID Proton
@@ -656,11 +709,7 @@ impl Compose {
             draft.added.push(id.clone());
             draft.files.push(SavedFile {
                 id,
-                name: file
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("Attachment")
-                    .to_owned(),
+                name: uploaded_name(&file),
                 size: self.sizes.remove(&file).flatten().unwrap_or_default(),
             });
         }
@@ -681,6 +730,18 @@ impl Compose {
         if let Some(draft) = self.draft.as_mut() {
             draft.removing.retain(|file| !gone.contains(&file.id));
             draft.added.retain(|id| !gone.contains(id));
+        }
+    }
+
+    /// Proton answered a change to the draft's files: all of it was made
+    /// when `result` says so, and otherwise the files not on the draft yet
+    /// may be there all the same.
+    fn files_confirmed(&mut self, result: &Result<(), SendError>) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.files_unread = result.is_err();
+            if !draft.unconfirmed.is_empty() {
+                draft.unconfirmed = self.attachments.iter().map(|f| uploaded_name(f)).collect();
+            }
         }
     }
 
@@ -1249,26 +1310,31 @@ impl App {
             return Effects::none();
         }
         let draft = self.compose.take().and_then(|compose| compose.draft);
-        let (Some(draft), Some(backend)) = (draft, self.backend.clone()) else {
+        let (Some(mut draft), Some(backend)) = (draft, self.backend.clone()) else {
             return Effects::none();
         };
         let epoch = self.session_epoch;
         let whole = draft.made_here;
-        if !whole && draft.added.is_empty() {
+        if !whole && draft.added.is_empty() && draft.unconfirmed.is_empty() {
             return Effects::none();
         }
         self.draft_discards += 1;
         Effects::perform(
             async move {
                 if whole {
-                    backend.delete_draft(&draft.id).await.is_ok()
-                } else {
-                    backend
-                        .remove_from_draft(&draft.id, &draft.added)
-                        .await
-                        .1
-                        .is_ok()
+                    return backend.delete_draft(&draft.id).await.is_ok();
                 }
+                if draft.files_unread {
+                    let Ok(held) = backend.open_draft(&draft.id).await else {
+                        return false;
+                    };
+                    draft.files_read(held.files);
+                }
+                backend
+                    .remove_from_draft(&draft.id, &draft.added)
+                    .await
+                    .1
+                    .is_ok()
             },
             move |done| Message::DraftDiscarded(epoch, whole, done),
         )
@@ -1515,10 +1581,14 @@ impl App {
     }
 
     /// Asks Proton for the next thing the open message waits for, one
-    /// request at a time: it is being sent, or saved to be closed. A message Proton holds no draft of is
-    /// sent whole, or saved as a draft; a draft first gives up the files
-    /// taken off it and takes its new ones, one at a time, so that a failure
-    /// leaves it known which it has, and is then sent or written again.
+    /// request at a time: it is being sent, or saved to be closed. A message
+    /// Proton holds no draft of is sent whole, or saved as a draft; a draft
+    /// first gives up the files taken off it and takes its new ones, one at a
+    /// time, so that a failure leaves it known which it has, and is then sent
+    /// or written again. One whose sender changed is also written before it
+    /// takes files, which are encrypted to that address. A change to its
+    /// files that Proton does not confirm, whether it fails or the session
+    /// ends first, has them read again before anything else.
     fn advance(&mut self) -> Effects {
         let epoch = self.session_epoch;
         let format = self.settings.compose_format;
@@ -1537,7 +1607,7 @@ impl App {
         let outgoing = compose.outgoing(format);
         let sent = move |result| Message::Sent(epoch, result);
         compose.working = true;
-        let Some(draft) = &compose.draft else {
+        let Some(draft) = &mut compose.draft else {
             if sending {
                 return Effects::perform(async move { backend.send(&outgoing).await }, sent);
             }
@@ -1554,6 +1624,7 @@ impl App {
             );
         }
         if !draft.removing.is_empty() {
+            draft.files_unread = true;
             let mut going: Vec<String> = draft.removing.iter().map(|f| f.id.clone()).collect();
             return Effects::perform(
                 async move {
@@ -1564,8 +1635,10 @@ impl App {
                 move |(gone, result)| Message::DraftFilesRemoved(epoch, id, gone, result),
             );
         }
-        if !outgoing.attachments.is_empty() {
+        if !outgoing.attachments.is_empty() && !draft.sender_changed {
             let files = outgoing.attachments;
+            draft.files_unread = true;
+            draft.unconfirmed = files.iter().map(|file| uploaded_name(file)).collect();
             return Effects::perform(
                 async move {
                     let (ids, result) = backend.attach_to_draft(&draft_id, &files).await;
@@ -1574,10 +1647,12 @@ impl App {
                 move |(joined, result)| Message::DraftFilesAttached(epoch, id, joined, result),
             );
         }
-        if sending {
+        // With files still to take, it is written for its new sender first.
+        let before_files = !outgoing.attachments.is_empty();
+        if sending && !before_files {
             return Effects::perform(async move { backend.send(&outgoing).await }, sent);
         }
-        if compose.saved_edits == Some(compose.edits) {
+        if !before_files && compose.saved_edits == Some(compose.edits) {
             compose.working = false;
             return self.saved_as_written();
         }
@@ -1628,6 +1703,10 @@ impl App {
         };
         let draft = match result {
             Ok(draft) => draft,
+            // Written on the way to being sent, the message has not gone.
+            Err(SendError::Unconfirmed) if compose.state == Sending::InFlight => {
+                return self.fail_compose(SendError::Mailbox(MailboxError::Connection));
+            }
             Err(error) => return self.fail_compose(error),
         };
         if compose.draft.is_none() {
@@ -1643,6 +1722,7 @@ impl App {
         // Proton holds it whole: closing without saving leaves it so.
         if let Some(draft) = compose.draft.as_mut() {
             draft.added.clear();
+            draft.sender_changed = false;
         }
         let listed = if created {
             self.mail_changed(false)
@@ -1652,8 +1732,8 @@ impl App {
         Effects::batch([listed, self.advance()])
     }
 
-    /// The files a forward saved from here carries, as Proton lists them
-    /// on its draft.
+    /// The files Proton holds on the draft of the message `id`: the rest of
+    /// what it waits for follows.
     pub(super) fn finish_draft_files_read(
         &mut self,
         epoch: super::SessionEpoch,
@@ -1665,8 +1745,7 @@ impl App {
         };
         match (result, compose.draft.as_mut()) {
             (Ok(files), Some(draft)) => {
-                draft.files = files;
-                draft.files_unread = false;
+                draft.files_read(files);
                 self.advance()
             }
             (Ok(_), None) => Effects::none(),
@@ -1687,6 +1766,7 @@ impl App {
             return Effects::none();
         };
         compose.files_removed(&gone);
+        compose.files_confirmed(&result);
         match result {
             Ok(()) => self.advance(),
             Err(error) => self.fail_compose(error),
@@ -1707,6 +1787,7 @@ impl App {
             return Effects::none();
         };
         compose.files_joined(joined);
+        compose.files_confirmed(&result);
         match result {
             Ok(()) => self.advance(),
             Err(error) => self.fail_compose(error),
@@ -1778,6 +1859,10 @@ impl App {
             draft.cc.join(", "),
             draft.bcc.join(", "),
         );
+        let formatted = draft
+            .html
+            .as_deref()
+            .is_some_and(|html| !reads_as(html, &draft.text));
         let senders = self.sender_addresses();
         // An address the account no longer has leaves the choice to core.
         let from = draft.from.filter(|address| senders.contains(address));
@@ -1798,6 +1883,7 @@ impl App {
                 id: draft.id,
                 files: draft.files,
                 html: draft.html,
+                formatted,
                 ..SavedDraft::default()
             }),
             // Proton holds it as it opens.

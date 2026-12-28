@@ -258,7 +258,7 @@ fn draw_question(frame: &mut Frame, question: &Question, theme: &Theme) {
             let (asks, keys) = if *reopened {
                 (
                     "Save the changes to this draft before closing it?",
-                    "s saves them; d discards them, and the draft stays as it was;",
+                    "s saves them; d discards them, and the draft stays as Proton has it;",
                 )
             } else {
                 (

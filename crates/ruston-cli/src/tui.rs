@@ -13,7 +13,7 @@ mod view;
 
 use crate::cli::{Ctx, LoginArgs, TuiArgs};
 use crate::commands;
-use crate::mailbox::{Change, Mailbox};
+use crate::mailbox::{Change, Mailbox, SendFailure};
 use crate::terminal;
 use app::{App, Effect, Message};
 use clap::{Args, FromArgMatches};
@@ -191,7 +191,7 @@ async fn run_loop(
         }
         let read = tokio::select! {
             event = events.next() => match event {
-                Some(event) => paste::read_together(event?, &mut events).await?,
+                Some(event) => paste::read_together(event?, &mut events, app.typing()).await?,
                 None => break,
             },
             Some(answer) = answers.recv() => {
@@ -549,15 +549,34 @@ impl Tasks {
 /// for no other.
 fn spawn(effect: Effect, mailbox: &Mailbox, answers: &UnboundedSender<Message>) -> JoinHandle<()> {
     let (mailbox, answers) = (mailbox.clone(), answers.clone());
+    let stopped = stopped(&effect);
     tokio::spawn(async move {
-        let answer = guarded(answer(effect, &mailbox)).await;
+        let answer = guarded(answer(effect, &mailbox), stopped).await;
         let _ = answers.send(answer);
     })
 }
 
-/// The message `work` answers with, or, should it panic, one that says
-/// what went wrong: a bug then stops one task, not the interface.
-async fn guarded(work: impl Future<Output = Message>) -> Message {
+/// What makes the message that answers `effect` should a bug stop it, out
+/// of what went wrong. The message being written waits for the answer to a
+/// step of its sending or saving, so it gets that one, and can go on: what
+/// was on its way may have reached Proton all the same.
+fn stopped(effect: &Effect) -> fn(String) -> Message {
+    match effect {
+        Effect::Send(_) => |_| Message::Sent(Err(SendFailure::Unconfirmed)),
+        Effect::SaveDraft(_) => |why| {
+            Message::Saved(Err(format!(
+                "something went wrong: {why}. Check Drafts before saving it again."
+            )))
+        },
+        Effect::RemoveFromDraft { .. } => |why| Message::RemovedFromDraft(Err(why)),
+        Effect::AttachToDraft { .. } => |why| Message::AttachedToDraft(Err(why)),
+        _ => Message::Failed,
+    }
+}
+
+/// The message `work` answers with, or, should it panic, the one `stopped`
+/// makes of what went wrong: a bug then stops one task, not the interface.
+async fn guarded(work: impl Future<Output = Message>, stopped: fn(String) -> Message) -> Message {
     AssertUnwindSafe(work)
         .catch_unwind()
         .await
@@ -566,7 +585,7 @@ async fn guarded(work: impl Future<Output = Message>) -> Message {
                 .downcast_ref::<&str>()
                 .map(|text| (*text).to_owned())
                 .or_else(|| panic.downcast_ref::<String>().cloned());
-            Message::Failed(said.unwrap_or_else(|| "a task stopped".to_owned()))
+            stopped(said.unwrap_or_else(|| "a task stopped".to_owned()))
         })
 }
 
@@ -652,9 +671,9 @@ async fn answer(effect: Effect, mailbox: &Mailbox) -> Message {
         Effect::DiscardAdded {
             id,
             attachments,
-            removed,
+            left,
         } => Message::AddedDiscarded {
-            removed,
+            left,
             result: mailbox
                 .remove_from_draft(&id, &attachments)
                 .await
@@ -850,19 +869,67 @@ mod tests {
         assert_eq!(seen, ["conversation 2", "places"]);
     }
 
+    fn outgoing() -> crate::mailbox::Outgoing {
+        crate::mailbox::Outgoing {
+            kind: crate::mailbox::OutgoingKind::New,
+            to: vec!["sam@proton.me".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Plans".into(),
+            body: "See you there.".into(),
+            attachments: Vec::new(),
+            draft: None,
+            html: false,
+        }
+    }
+
     async fn panics(text: &str) -> Message {
         panic!("{text}")
     }
 
     #[tokio::test]
     async fn a_task_that_panics_answers_with_what_went_wrong() {
-        let answer = guarded(panics("the renderer broke")).await;
+        let answer = guarded(panics("the renderer broke"), Message::Failed).await;
         assert!(
             matches!(&answer, Message::Failed(said) if said == "the renderer broke"),
             "{answer:?}"
         );
-        let answer = guarded(async { Message::Quit }).await;
+        let answer = guarded(async { Message::Quit }, Message::Failed).await;
         assert!(matches!(answer, Message::Quit), "{answer:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_task_panics_gets_the_answer_it_waits_for() {
+        let outgoing = outgoing();
+        let steps = [
+            Effect::Send(outgoing.clone()),
+            Effect::SaveDraft(outgoing),
+            Effect::RemoveFromDraft {
+                id: "d1".into(),
+                attachment: "a1".into(),
+            },
+            Effect::AttachToDraft {
+                id: "d1".into(),
+                file: "notes.txt".into(),
+            },
+        ];
+        let mut answers = Vec::new();
+        for step in &steps {
+            answers.push(guarded(panics("it broke"), stopped(step)).await);
+        }
+        // Sent or saved, it may have been all the same.
+        assert!(
+            matches!(
+                &answers[..],
+                [
+                    Message::Sent(Err(SendFailure::Unconfirmed)),
+                    Message::Saved(Err(saved)),
+                    Message::RemovedFromDraft(Err(removed)),
+                    Message::AttachedToDraft(Err(attached)),
+                ] if saved.contains("Check Drafts") && removed == "it broke" && attached == "it broke"
+            ),
+            "{answers:?}"
+        );
     }
 
     #[tokio::test]
@@ -958,17 +1025,7 @@ mod tests {
         let (sender, mut answers) = mpsc::unbounded_channel();
         let mut tasks = Tasks::default();
         let mailbox = Mailbox::demo();
-        let outgoing = crate::mailbox::Outgoing {
-            kind: crate::mailbox::OutgoingKind::New,
-            to: vec!["sam@proton.me".into()],
-            cc: Vec::new(),
-            bcc: Vec::new(),
-            subject: "Plans".into(),
-            body: "See you there.".into(),
-            attachments: Vec::new(),
-            draft: None,
-            html: false,
-        };
+        let outgoing = outgoing();
         tasks.run(Effect::Send(outgoing.clone()), &mailbox, &sender);
         assert!(tasks.busy());
         tasks.finish(&mailbox, Duration::from_secs(5)).await;
@@ -1030,15 +1087,15 @@ mod tests {
         run(Effect::DiscardAdded {
             id: id.into(),
             attachments: vec![added[1].clone()],
-            removed: 1,
+            left: "It stays.".into(),
         })
         .await;
         assert!(matches!(
             answers.try_recv(),
             Ok(Message::AddedDiscarded {
-                removed: 1,
+                left,
                 result: Ok(())
-            })
+            }) if left == "It stays."
         ));
         assert!(mailbox.draft(id).await.unwrap().attachments.is_empty());
     }

@@ -118,6 +118,12 @@ impl ApiError {
         matches!(self.http_status, 401 | 403)
     }
 
+    /// Whether Proton could not read an ID it was given as one of its own.
+    /// It refuses the whole request then, whichever ID it was.
+    pub fn refuses_id(&self) -> bool {
+        self.code == crate::model::enums::response_code::INVALID_ID
+    }
+
     /// Whether Proton is asking the client to slow down (HTTP 429).
     pub fn is_rate_limited(&self) -> bool {
         self.http_status == 429

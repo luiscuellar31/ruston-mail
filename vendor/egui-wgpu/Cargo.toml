@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.95"
 name = "egui-wgpu"
-version = "0.38.0"
+version = "0.38.1"
 authors = [
     "Nils Hasenbanck <nils@hasenbanck.de>",
     "embotech <opensource@embotech.com>",
@@ -64,6 +64,10 @@ default = [
 fragile-send-sync-non-atomic-wasm = ["wgpu/fragile-send-sync-non-atomic-wasm"]
 macos-window-resize-jitter-fix = ["wgpu/metal"]
 wayland = ["winit?/wayland"]
+windows-present-above-child-windows = [
+    "dep:windows",
+    "wgpu/dx12",
+]
 winit = [
     "dep:winit",
     "winit/rwh_06",
@@ -91,12 +95,12 @@ version = "1.25"
 version = "0.2.12"
 
 [dependencies.egui]
-version = "0.38.0"
+version = "0.38.1"
 optional = true
 default-features = false
 
 [dependencies.epaint]
-version = "0.38.0"
+version = "0.38.1"
 features = ["bytemuck"]
 default-features = false
 
@@ -130,6 +134,15 @@ default-features = false
 version = "0.30.13"
 optional = true
 default-features = false
+
+[target.'cfg(target_os = "windows")'.dependencies.windows]
+version = "0.62.2"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectComposition",
+    "Win32_System_LibraryLoader",
+]
+optional = true
 
 [lints.clippy]
 allow_attributes = "warn"

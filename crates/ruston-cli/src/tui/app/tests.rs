@@ -1883,6 +1883,7 @@ fn a_paste_goes_where_keys_type_and_never_answers_a_question() {
     assert_eq!(app.question, closing);
     assert!(app.message_for(&paste("s")).is_none());
     assert_eq!(app.question, closing);
+    assert!(!app.typing());
 }
 
 #[test]
@@ -2492,17 +2493,18 @@ fn discarding_the_changes_to_a_draft_takes_off_the_files_it_took_since() {
     // Nothing else changed, yet closing asks: the draft holds a file more.
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    let left = "The draft stays in Drafts, maybe with your changes.";
     let discard = [Effect::DiscardAdded {
         id: "d1".into(),
         attachments: vec!["a9".into()],
-        removed: 0,
+        left: left.into(),
     }];
     assert_eq!(press(&mut app, KeyCode::Char('d')), discard);
     assert!(app.compose.is_none());
-    // The draft is said to be as it was only once it is.
+    // How the draft is left is said only once it is so.
     assert_eq!(app.notice.as_deref(), Some("Discarding the changes…"));
     let failed = Message::AddedDiscarded {
-        removed: 0,
+        left: left.into(),
         result: Err("offline".into()),
     };
     assert!(app.update(failed).is_empty());
@@ -2511,13 +2513,43 @@ fn discarding_the_changes_to_a_draft_takes_off_the_files_it_took_since() {
         Some("Cannot take the files added off the draft: offline")
     );
     let done = Message::AddedDiscarded {
-        removed: 0,
+        left: left.into(),
         result: Ok(()),
     };
     assert!(app.update(done).is_empty());
+    assert_eq!(app.notice.as_deref(), Some(left));
+}
+
+#[test]
+fn a_draft_a_failed_send_may_have_changed_is_not_said_to_be_as_it_was() {
+    let fail = |failure: SendFailure| {
+        let mut app = loaded();
+        reopen(&mut app);
+        write(&mut app, "One more thing. ");
+        ctrl(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('y'));
+        app.update(Message::Sent(Err(failure)));
+        app
+    };
+    let mut app = fail(SendFailure::Failed("offline".into()));
+    // Taking back what was typed does not take it off the draft: it asks.
+    for _ in 0.."One more thing. ".len() {
+        press(&mut app, KeyCode::Backspace);
+    }
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.question, Some(Question::Close { reopened: true }));
+    assert!(press(&mut app, KeyCode::Char('d')).is_empty());
     assert_eq!(
         app.notice.as_deref(),
-        Some("The draft stays in Drafts as it was.")
+        Some("The draft stays in Drafts, maybe with your changes.")
+    );
+
+    let mut app = fail(SendFailure::Unconfirmed);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Proton may have sent the draft: check Sent and Drafts.")
     );
 }
 
@@ -2536,14 +2568,20 @@ fn a_draft_discarded_after_it_lost_a_file_is_not_said_to_be_as_it_was() {
         app.notice.as_deref(),
         Some("The draft stays in Drafts, without the file already removed from it.")
     );
-    let both = Message::AddedDiscarded {
-        removed: 2,
-        result: Ok(()),
-    };
-    app.update(both);
+    // With both gone, and what it says maybe written over it.
+    reopen_marking_its_files(&mut app);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('s'));
+    app.update(Message::RemovedFromDraft(Ok(())));
+    app.update(Message::RemovedFromDraft(Ok(())));
+    app.update(Message::Saved(Err("offline".into())));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('d'));
     assert_eq!(
         app.notice.as_deref(),
-        Some("The draft stays in Drafts, without the 2 files already removed from it.")
+        Some(
+            "The draft stays in Drafts, without the 2 files already removed from it, maybe with your changes."
+        )
     );
 }
 

@@ -1309,16 +1309,16 @@ impl Mailbox {
         self.status.request_in_flight().is_some()
     }
 
-    /// Whether an action or a move back can start now. A refresh leaves the
-    /// rows on screen, so they take actions while it runs. Nothing does while
-    /// the folder first loads, a search's answer is on its way, or Load more
-    /// runs: it asks Proton by position, which a move meanwhile would shift.
     /// Whether the list shows Trash or Spam, whose mail can be deleted for
     /// good; never search results, which can come from any folder.
     pub fn deletes_for_good(&self) -> bool {
         self.search.is_none() && self.folder.deletes_for_good()
     }
 
+    /// Whether an action or a move back can start now. A refresh leaves the
+    /// rows on screen, so they take actions while it runs. Nothing does while
+    /// the folder first loads, a search's answer is on its way, or Load more
+    /// runs: it asks Proton by position, which a move meanwhile would shift.
     pub fn takes_actions(&self) -> bool {
         !matches!(
             self.status,

@@ -1,13 +1,14 @@
 //! The `local-labels` commands: labels kept on this device alone, in the
-//! file the desktop app reads too. Only listing a label's conversations
-//! asks Proton for anything, and never with the label's name or ID.
+//! file the desktop app reads too. Only listing a label's conversations, or
+//! checking those about to get one, asks Proton for anything, and never with
+//! the label's name or ID.
 
 use std::cmp::Reverse;
 
 use crate::cli::{Ctx, LocalLabelsCmd};
 use crate::render::{self, Output};
 use ruston_core::local_labels::{self, Change, LocalLabel, LocalLabels, LocalLabelsFile};
-use ruston_core::{Client, Error, ListOptions, Result};
+use ruston_core::{Client, Conversation, Error, ListOptions, Result};
 
 /// Lists the account's labels of this device, makes, changes or deletes
 /// one, gives it to conversations, or lists the ones that carry it.
@@ -31,10 +32,40 @@ pub async fn run(ctx: &Ctx, cmd: LocalLabelsCmd) -> Result<()> {
         }
         // Reading makes no file and takes no lock.
         LocalLabelsCmd::List => change(&mut file.load(), LocalLabelsCmd::List)?,
+        LocalLabelsCmd::Add { label, ids } => {
+            // A label with an ID Proton cannot read would no longer list.
+            named(&file.load(), &label)?;
+            let found = client
+                .conversations_by_id(&ids, ListOptions::default())
+                .await;
+            check_known(&ids, found)?;
+            file.update(|labels| change(labels, LocalLabelsCmd::Add { label, ids }))??
+        }
         cmd => file.update(|labels| change(labels, cmd))??,
     };
     done.report(ctx.output);
     Ok(())
+}
+
+/// Refuses `ids` unless each is a conversation's among those Proton `found`
+/// for them.
+fn check_known(ids: &[String], found: Result<Vec<Conversation>>) -> Result<()> {
+    let refused = |why: String| Err(Error::Other(format!("{why}; no label was given")));
+    let found = match found {
+        Err(Error::Api(error)) if error.refuses_id() && ids.len() > 1 => {
+            return refused(format!(
+                "one of these is not a conversation's ID: {}",
+                ids.join(", ")
+            ));
+        }
+        Err(Error::Api(error)) if error.refuses_id() => Vec::new(),
+        found => found?,
+    };
+    let known = |id: &&String| found.iter().any(|conversation| conversation.id == **id);
+    match ids.iter().find(|id| !known(id)) {
+        Some(id) => refused(format!("Proton has no conversation {id}")),
+        None => Ok(()),
+    }
 }
 
 /// What a command did, for its report.
@@ -186,6 +217,46 @@ mod tests {
         };
         change(&mut labels, delete).unwrap();
         assert!(labels.labels().is_empty());
+    }
+
+    #[test]
+    fn a_label_is_given_only_to_conversations_proton_has() {
+        let ids = ["c1".to_owned(), "c2".to_owned()];
+        let conversation = |id: &str| Conversation {
+            id: id.to_owned(),
+            ..Conversation::default()
+        };
+        assert!(check_known(&ids, Ok(vec![conversation("c2"), conversation("c1")])).is_ok());
+
+        let gone = check_known(&ids, Ok(vec![conversation("c1")])).unwrap_err();
+        assert_eq!(
+            gone.to_string(),
+            "Proton has no conversation c2; no label was given"
+        );
+        // One ID mistyped has Proton refuse the whole request.
+        let refused = |code| {
+            Err(Error::Api(ruston_core::ApiError {
+                http_status: 400,
+                code,
+                message: "Invalid ID".into(),
+                raw_body: String::new(),
+            }))
+        };
+        let mistyped = check_known(&ids, refused(2061)).unwrap_err();
+        assert_eq!(
+            mistyped.to_string(),
+            "one of these is not a conversation's ID: c1, c2; no label was given"
+        );
+        let mistyped = check_known(&ids[..1], refused(2061)).unwrap_err();
+        assert_eq!(
+            mistyped.to_string(),
+            "Proton has no conversation c1; no label was given"
+        );
+        // Anything else that went wrong is told as it is.
+        assert!(matches!(
+            check_known(&ids, refused(2000)),
+            Err(Error::Api(_))
+        ));
     }
 
     #[test]

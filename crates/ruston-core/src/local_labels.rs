@@ -241,23 +241,36 @@ impl LocalLabelsFile {
         }
     }
 
-    /// The labels the file keeps: none when there is no file. A file that
-    /// cannot be read as labels, such as one a later version wrote, is set
-    /// aside under another name rather than written over by the next
-    /// change.
+    /// The labels the file keeps, to show them: none when there is no file,
+    /// or when it cannot be read now.
     pub fn load(&self) -> LocalLabels {
-        let Ok(bytes) = std::fs::read(&self.path) else {
-            return LocalLabels::default();
+        self.read().unwrap_or_default()
+    }
+
+    /// The labels the file keeps: none when there is no file. What does not
+    /// read as labels, such as a file a later version wrote, is set aside
+    /// under another name rather than written over by the next change.
+    fn read(&self) -> io::Result<LocalLabels> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(LocalLabels::default());
+            }
+            Err(error) => return Err(error),
         };
-        serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-            let _ = std::fs::rename(&self.path, self.path.with_extension("json.unreadable"));
-            LocalLabels::default()
-        })
+        match serde_json::from_slice(&bytes) {
+            Ok(labels) => Ok(labels),
+            Err(_) => {
+                std::fs::rename(&self.path, self.path.with_extension("json.unreadable"))?;
+                Ok(LocalLabels::default())
+            }
+        }
     }
 
     /// Changes the labels as the file has them now, under its lock, and
     /// keeps the result: what another program changed since they were last
-    /// read stays. Gives back what `change` answers.
+    /// read stays. Gives back what `change` answers. A file that is there
+    /// but cannot be read is left as it is, and `change` is not called.
     pub fn update<T>(&self, change: impl FnOnce(&mut LocalLabels) -> T) -> io::Result<T> {
         if let Some(folder) = self.path.parent() {
             create_private_folder(folder)?;
@@ -269,7 +282,7 @@ impl LocalLabelsFile {
             .truncate(false)
             .open(self.path.with_extension("lock"))?;
         lock.lock()?;
-        let before = self.load();
+        let before = self.read()?;
         let mut labels = before.clone();
         let answer = change(&mut labels);
         if labels != before {
@@ -460,6 +473,28 @@ mod tests {
             assert_eq!(mode(&folder), 0o700);
             assert_eq!(mode(&file.path), 0o600);
         }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_now_keeps_its_labels_through_a_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = scratch_folder("locked");
+        let file = LocalLabelsFile::in_folder(&folder, "user-one==");
+        file.update(|labels| make(labels, "Bills"))
+            .unwrap()
+            .unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&file.path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+
+        allow(0o000);
+        let refused = file.update(|labels| make(labels, "Trips"));
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        allow(0o600);
+
+        assert!(file.load().find("Bills").is_some());
         let _ = std::fs::remove_dir_all(folder);
     }
 

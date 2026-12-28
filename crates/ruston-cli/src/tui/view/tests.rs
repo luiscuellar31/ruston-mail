@@ -1294,7 +1294,7 @@ fn sending_asks_naming_who_gets_it_and_how_proton_protects_it() {
     let screen = text(&drawn(100, 30, &app, &Theme::new(false)));
     for line in [
         "Save the changes to this draft before closing it?",
-        "s saves them; d discards them, and the draft stays as it was;",
+        "s saves them; d discards them, and the draft stays as Proton has it;",
     ] {
         assert!(screen.contains(line), "{line} missing:\n{screen}");
     }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::accounts::SignWith;
+use crate::app::{NewFolderFor, SettingsSection};
 
 #[test]
 fn email_link_waits_for_file_settings_and_close_guards_without_losing_the_request() {
@@ -2102,6 +2104,60 @@ fn typing_on_after_enter_in_a_field_types_there_and_moves_no_mail() {
     assert!(!compose.asked_again());
 }
 
+/// Command on macOS, Ctrl elsewhere, held down.
+const COMMAND: egui::Modifiers = egui::Modifiers {
+    alt: false,
+    ctrl: cfg!(not(target_os = "macos")),
+    shift: false,
+    mac_cmd: cfg!(target_os = "macos"),
+    command: true,
+};
+
+/// The key that undoes what was typed.
+fn undo_key() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: COMMAND,
+    }
+}
+
+/// Runs one pass a moment after `time`: undo keeps what was typed within a
+/// moment as one step, so each pass comes at its own time.
+fn timed_pass(
+    desktop: &mut DesktopApp,
+    context: &egui::Context,
+    time: &mut f64,
+    modifiers: egui::Modifiers,
+    events: Vec<egui::Event>,
+) {
+    *time += 0.1;
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1100.0, 700.0),
+        )),
+        time: Some(*time),
+        events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+            .chain(events)
+            .collect(),
+        ..Default::default()
+    };
+    context
+        .run_ui(raw, |ui| {
+            let context = ui.ctx().clone();
+            desktop.drain_runtime(&context);
+            desktop.keyboard_shortcuts(&context);
+            let pass = desktop.draw_screen(ui, &context);
+            for message in pass.messages {
+                desktop.dispatch(message, &context);
+            }
+        })
+        .drop_without_applying_deltas();
+}
+
 #[test]
 fn the_search_fields_undo_reaches_no_later_session() {
     let context = egui::Context::default();
@@ -2115,48 +2171,11 @@ fn the_search_fields_undo_reaches_no_later_session() {
         )
     };
     desktop.dispatch(Message::ConversationsLoaded(1, page()), &context);
-    // Undo keeps what was typed within a moment as one step, so each pass
-    // comes at its own time.
     let mut time = 1.0;
     let mut pass = |desktop: &mut DesktopApp, modifiers: egui::Modifiers, events| {
-        time += 0.1;
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1100.0, 700.0),
-            )),
-            time: Some(time),
-            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
-                .chain(events)
-                .collect(),
-            ..Default::default()
-        };
-        context
-            .run_ui(raw, |ui| {
-                let context = ui.ctx().clone();
-                desktop.drain_runtime(&context);
-                desktop.keyboard_shortcuts(&context);
-                let pass = desktop.draw_screen(ui, &context);
-                for message in pass.messages {
-                    desktop.dispatch(message, &context);
-                }
-            })
-            .drop_without_applying_deltas();
+        timed_pass(desktop, &context, &mut time, modifiers, events);
     };
     let none = egui::Modifiers::NONE;
-    let command = egui::Modifiers {
-        mac_cmd: cfg!(target_os = "macos"),
-        ctrl: cfg!(not(target_os = "macos")),
-        command: true,
-        ..Default::default()
-    };
-    let undo = egui::Event::Key {
-        key: egui::Key::Z,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: command,
-    };
 
     // The first account searches for something.
     pass(&mut desktop, none, Vec::new());
@@ -2181,7 +2200,73 @@ fn the_search_fields_undo_reaches_no_later_session() {
     assert!(context.text_edit_focused());
 
     // Undo in its empty search field gives back nothing.
-    pass(&mut desktop, command, vec![undo]);
+    pass(&mut desktop, COMMAND, vec![undo_key()]);
     pass(&mut desktop, none, Vec::new());
     assert_eq!(desktop.app.mailbox().unwrap().search_query(), "");
+}
+
+#[test]
+fn the_signature_fields_undo_reaches_no_other_account() {
+    let context = egui::Context::default();
+    let mut desktop = DesktopApp::with_context(&context, true, Settings::default());
+    let mut time = 1.0;
+    let mut pass = |desktop: &mut DesktopApp, modifiers: egui::Modifiers, events| {
+        timed_pass(desktop, &context, &mut time, modifiers, events);
+    };
+    let none = egui::Modifiers::NONE;
+    let field = egui::Id::unique(settings::SIGNATURE_FIELD);
+    let open_field = |desktop: &mut DesktopApp| {
+        desktop.dispatch(Message::SetSignWith(Some(SignWith::Own)), &context);
+        desktop.dispatch(
+            Message::ShowSettingsSection(SettingsSection::Writing),
+            &context,
+        );
+        desktop.dispatch(Message::ShowSettings(true), &context);
+        context.memory_mut(|memory| memory.request_focus(field));
+    };
+
+    // The first account writes its signature.
+    open_field(&mut desktop);
+    pass(&mut desktop, none, Vec::new());
+    for letter in ["A", "l", "e", "x"] {
+        pass(&mut desktop, none, vec![typed(letter)]);
+    }
+    assert_eq!(desktop.app.settings().accounts.signature(), "Alex");
+    for _ in 0..20 {
+        pass(&mut desktop, none, Vec::new());
+    }
+
+    // It signs out, and another account signs in in the same window.
+    desktop.dispatch(Message::Logout, &context);
+    pass(&mut desktop, none, Vec::new());
+    desktop.app = App::signed_in_as("user-2", "second@example.com");
+    open_field(&mut desktop);
+    pass(&mut desktop, none, Vec::new());
+    assert!(context.text_edit_focused());
+
+    // Undo in its empty signature gives back nothing.
+    pass(&mut desktop, COMMAND, vec![undo_key()]);
+    pass(&mut desktop, none, Vec::new());
+    assert_eq!(desktop.app.settings().accounts.signature(), "");
+}
+
+#[test]
+fn the_name_of_a_folder_leaves_no_editor_memory_to_a_later_session() {
+    let context = egui::Context::default();
+    let mut desktop = DesktopApp::with_context(&context, true, Settings::default());
+    let kept = || {
+        let field = egui::Id::unique(mailbox::PLACE_NAME_FIELD);
+        egui::text_edit::TextEditState::load(&context, field).is_some()
+    };
+    desktop.dispatch(Message::NewFolder(NewFolderFor::Itself), &context);
+    context
+        .run_ui(egui::RawInput::default(), |ui| {
+            let dialog = desktop.app.place_dialog().unwrap();
+            mailbox::place_dialog(ui.ctx(), dialog, &mut Vec::new());
+        })
+        .drop_without_applying_deltas();
+    assert!(kept());
+
+    desktop.dispatch(Message::Logout, &context);
+    assert!(!kept());
 }

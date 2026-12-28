@@ -348,9 +348,10 @@ own identifiers, with no subject, sender, address or content. On Unix only
 your user can read the folder and the file, but the file is not encrypted, so
 a label's name is readable by whoever can read your files. None of it is sent
 to Proton: to list such a label, Ruston Mail asks Proton for those
-conversations by their IDs, as it would to open each of them. A file that
-cannot be read is renamed with `.unreadable` added instead of being written
-over. Signing out does not delete the file: the labels wait for the account,
+conversations by their IDs, as it would to open each of them, and
+`local-labels add` does the same to check the ones it is given. A file whose
+content is not such labels is renamed with `.unreadable` added instead of being
+written over, and one that cannot be opened is left as it is. Signing out does not delete the file: the labels wait for the account,
 and both apps read them only for the account that is signed in, never for
 another one. To remove them, delete each label before signing out, or delete
 the file. The demo keeps its labels in memory only.
