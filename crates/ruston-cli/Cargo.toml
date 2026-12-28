@@ -42,5 +42,10 @@ unicode-width = "0.2"
 # put back, as the shell's job control expects. Crossterm already uses it.
 signal-hook = "0.3"
 
+[target.'cfg(unix)'.dev-dependencies]
+# The terminal the tests open the interface in, and close. Crossterm already
+# uses it.
+rustix = { version = "1", features = ["process", "pty", "termios"] }
+
 [build-dependencies]
 winresource = { version = "0.1.31", default-features = false }

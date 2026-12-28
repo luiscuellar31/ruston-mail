@@ -23,6 +23,7 @@ use reading::Reading;
 use ruston_core::mail::send::validate_attachments;
 use ruston_core::{Client, Conversation, Error, Result};
 use std::io::{self, IsTerminal};
+use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use std::path::{MAIN_SEPARATOR_STR, PathBuf, is_separator};
 use std::sync::Arc;
@@ -42,9 +43,8 @@ pub(crate) fn has_terminal() -> bool {
 
 /// Opens the interface and runs it until it is closed. Signing in, when no
 /// session is saved, happens first, as text. The terminal is put back as it
-/// was however the interface ends: a panic of its loop restores it through
-/// the hook `ratatui::try_init` installs, before the panic is reported, and
-/// stops marking pastes and reporting the mouse, as a normal end does.
+/// was however the interface ends: a panic of its loop does so too, before
+/// it is reported.
 pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     let mailbox = if ctx.demo {
         Mailbox::demo()
@@ -55,7 +55,8 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     app.marks_read = !args.keep_unread;
     app.sender = mailbox.sender();
     let theme = view::Theme::from_env();
-    let mut terminal = ratatui::try_init()?;
+    // Never dropped: see `restore`, which does what its drop would.
+    let mut terminal = ManuallyDrop::new(ratatui::try_init()?);
     report_panics_of(std::thread::current().id());
     mark_pastes(true);
     capture_mouse(true);
@@ -70,25 +71,33 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
         let _ = terminal.draw(|frame| view::draw(frame, &app, &theme));
     }
     tasks.finish(&mailbox, QUIT_WAIT).await;
-    capture_mouse(false);
-    mark_pastes(false);
-    ratatui::restore();
+    restore();
     crate::interrupt::interface_open(false);
     // Back to the default hook, which reports any panic as usual.
     drop(std::panic::take_hook());
     result
 }
 
-/// Reports only the panics of the interface's loop, on `loop_thread`,
-/// through the hook `ratatui::try_init` installs, which puts the terminal
-/// back first. A task that panics answers with a message instead, and the
+/// Puts the terminal back as it was, as far as it still answers. Ratatui's
+/// own `restore`, and its `Terminal` when dropped, report a failure on
+/// standard error, which panics where that is a terminal that closed.
+fn restore() {
+    capture_mouse(false);
+    mark_pastes(false);
+    let _ = ratatui::try_restore();
+    let _ = crossterm::execute!(io::stdout(), crossterm::cursor::Show);
+}
+
+/// Reports only the panics of the interface's loop, on `loop_thread`, once
+/// the terminal is put back. A task that panics answers with a message instead, and the
 /// interface goes on with its screen, which a report would draw over.
 fn report_panics_of(loop_thread: ThreadId) {
+    // The one `ratatui::try_init` installs, whose place `restore` takes.
+    drop(std::panic::take_hook());
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if std::thread::current().id() == loop_thread {
-            capture_mouse(false);
-            mark_pastes(false);
+            restore();
             report(info);
         }
     }));

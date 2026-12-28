@@ -5847,6 +5847,7 @@ dependencies = [
  "html5ever",
  "ratatui",
  "rpassword",
+ "rustix 1.1.4",
  "ruston-core",
  "secrecy",
  "serde",
