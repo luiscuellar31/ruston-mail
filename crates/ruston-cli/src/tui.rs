@@ -60,7 +60,16 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     mark_pastes(true);
     capture_mouse(true);
     crate::interrupt::interface_open(true);
-    let result = run_loop(&mut terminal, &mut app, &theme, &mailbox).await;
+    let mut tasks = Tasks::default();
+    let result = run_loop(&mut terminal, &mut app, &theme, &mailbox, &mut tasks).await;
+    // Whether it was quit or failed, as reading a terminal that closed does.
+    if tasks.busy() {
+        app.notice = Some("Finishing what is on its way…".to_owned());
+        // A terminal that has closed draws nothing; what is on its way still
+        // finishes.
+        let _ = terminal.draw(|frame| view::draw(frame, &app, &theme));
+    }
+    tasks.finish(&mailbox, QUIT_WAIT).await;
     capture_mouse(false);
     mark_pastes(false);
     ratatui::restore();
@@ -150,11 +159,11 @@ async fn run_loop(
     app: &mut App,
     theme: &view::Theme,
     mailbox: &Mailbox,
+    tasks: &mut Tasks,
 ) -> Result<()> {
     let (sender, mut answers) = mpsc::unbounded_channel();
     let mut events = EventStream::new().filter(|event| std::future::ready(!moves(event)));
     let mut ending = EndSignals::listen()?;
-    let mut tasks = Tasks::default();
     for effect in app.start() {
         tasks.run(effect, mailbox, &sender);
     }
@@ -197,13 +206,6 @@ async fn run_loop(
             }
         }
     }
-    if tasks.busy() {
-        app.notice = Some("Finishing what is on its way…".to_owned());
-        // A terminal that has closed draws nothing; what is on its way still
-        // finishes.
-        let _ = terminal.draw(|frame| view::draw(frame, app, theme));
-    }
-    tasks.finish(mailbox, QUIT_WAIT).await;
     Ok(())
 }
 
