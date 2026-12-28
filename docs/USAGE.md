@@ -10,7 +10,10 @@ When a small window or a high interface scale leaves too little room for all
 three panes, the app shows one pane at a time. The reader keeps at least 410
 points, room for its buttons on one line, so the three panes need a window of
 about 812 points, or about 663 with the sidebar folded into its strip; dragging
-a divider never narrows the reader past that either. The window can be as narrow as
+a divider never narrows the reader past that either. With nothing open in the
+reader, it gives its room to the list, down to 120 points; opening a
+conversation takes the 410 back, and the list returns to its width once nothing
+is open again. The window can be as narrow as
 480 points, so it fits half a laptop screen in this mode. Use **Folders**, **Mail**, and
 **Reader** at the top to move between them; **Reader** becomes **Message**
 while writing in the reading pane. Opening a conversation switches to its
@@ -215,7 +218,9 @@ search it searches again rather than reloading the folder.
 Messages in a conversation appear oldest first. The newest message and any you
 have not read start open; older messages and quoted replies start folded. These
 defaults can be changed in Settings. A long conversation opens scrolled to its
-first unread message, or to its newest one. An open message lists the people
+first unread message, or to its newest one. Its subject and the buttons under
+it stay at the top while its messages scroll; a subject of more than three lines
+is cut short there and shows whole with the pointer over it. An open message lists the people
 it was sent to under **To**, and those copied under **Cc** and **Bcc** on
 lines of their own; Bcc is known only for mail you sent.
 
@@ -399,6 +404,20 @@ it, and `Esc` dismisses it before anything else. Email (`mailto:`) links use Rus
 composer after the same confirmation, which names every recipient the new
 message would get, those a `?to=` adds included; past three it names the
 first three and how many more.
+
+A message from a mailing list says so above its text, with **Unsubscribe** when
+the list says how to leave it. What that does depends on the list:
+
+- Many take it in one step: after you confirm it, Proton asks the list to stop
+  writing to you, and the message then says you unsubscribed.
+- Some have a web page for it. A confirmation shows its address first, even
+  when links open without asking, and you finish on that page.
+- Others take a message. Ruston Mail writes it in the composer, from the
+  address the list wrote to, and you review and send it yourself.
+
+Ruston Mail only learns that you left a list in the first case, or when you did
+it that way in another Proton app. In the terminal, `messages unsubscribe`
+leaves the lists that take it in one step.
 
 ## Opening email links
 
@@ -718,6 +737,8 @@ Settings control:
 - Whether recipient fields accept international domain names (Advanced).
 - Whether a search looks in this device's index when Proton cannot be reached
   (Advanced).
+- On macOS and Windows, what draws the window: see [Graphics](#graphics)
+  (Advanced).
 - The senders Proton has no keys for, which Ruston Mail does not ask about
   again for ten minutes, with **Ask again** (Advanced).
 - Whether mail left in Trash and Spam is deleted for good on its own, after a
@@ -768,21 +789,29 @@ glyph coverage but does not provide complete bidirectional/RTL text layout.
 
 On Windows, Ruston Mail draws with DirectX 12 on the graphics processor that
 uses the least power, or with Windows' software renderer where there is none,
-as in many virtual machines. If DirectX 12 cannot draw the window, Ruston uses
-OpenGL instead. To use OpenGL from the start, for example when a graphics
-driver draws the window wrongly, set `RUSTON_RENDERER` to `opengl` for your
-user in PowerShell and start Ruston again:
+as in many virtual machines. As it opens, DirectX 12 asks every graphics
+processor what it can do, which can wake a second one for a moment; Ruston then
+lets go of it. If DirectX 12 cannot draw the window, Ruston uses
+OpenGL instead.
+
+On macOS, Ruston Mail draws with Metal, on the graphics processor that uses
+the least power on a Mac with two, and with OpenGL if Metal cannot draw the
+window. Linux always draws with OpenGL.
+
+On Windows and macOS, **Graphics** under Settings → Advanced changes this from
+the next start on: **High performance** draws on the fastest graphics processor
+instead, and **OpenGL** helps when a graphics driver draws the window wrongly.
+If OpenGL cannot draw the window, Ruston goes back to DirectX 12 or Metal.
+
+If the window is drawn too badly to reach Settings, start Ruston with
+`RUSTON_RENDERER=opengl`, which uses OpenGL whatever Settings says. On Windows,
+set it for your user in PowerShell and start Ruston again:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('RUSTON_RENDERER', 'opengl', 'User')
 ```
 
-Pass `$null` instead of `'opengl'` to go back to DirectX 12.
-
-On macOS, Ruston Mail draws with Metal, on the graphics processor that uses
-the least power on a Mac with two, and with OpenGL if Metal cannot draw the
-window. Starting it with `RUSTON_RENDERER=opengl` uses OpenGL from the start.
-Linux always draws with OpenGL.
+Pass `$null` instead of `'opengl'` to go back to what Settings says.
 
 ## Keyboard shortcuts
 

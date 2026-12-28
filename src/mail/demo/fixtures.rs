@@ -138,6 +138,14 @@ impl Fixture {
         }
     }
 
+    /// Gives it a mailing list to leave, this way.
+    fn leaves_list(self, unsubscribe: Unsubscribe) -> Self {
+        Self {
+            unsubscribe: Some(unsubscribe),
+            ..self
+        }
+    }
+
     /// Files it in the folder the demo account made.
     fn in_receipts(self) -> Self {
         Self {
@@ -169,6 +177,7 @@ fn mail(
         composed: false,
         address: 0,
         deleted: false,
+        unsubscribe: None,
     }
 }
 
@@ -235,7 +244,12 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             2 * DAY,
             "Hello volunteers,\n\nThe spring planting weekend runs Saturday from 08:30 to 13:00. Meet beside the tool shed for assignments.\n\nTeams will prepare beds, spread compost, plant seedlings, and repair irrigation lines. Bring gloves, a water bottle, and clothes suitable for light rain.\n\nReply by Thursday if your availability changed.\n\nCommunity Garden Club",
         )
-        .to(GARDEN_VOLUNTEERS),
+        .to(GARDEN_VOLUNTEERS)
+        .leaves_list(Unsubscribe::Mail {
+            to: vec!["leave@garden.example.org".to_owned()],
+            subject: "unsubscribe volunteers".to_owned(),
+            body: "Unsubscribe".to_owned(),
+        }),
         mail(
             Inbox,
             "Casey Kim",
@@ -305,7 +319,8 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             "Monthly updates and upcoming events",
             18 * DAY,
             "Hello neighbors,\n\nThis month, crews will resurface Pine Street from September 21 to 23. Street parking will be unavailable between 07:00 and 17:00.\n\nThe autumn swap meet is Saturday, September 26, in the community hall. Table reservations close next Monday.\n\nThe next neighborhood meeting is October 2 at 19:00.",
-        ),
+        )
+        .leaves_list(Unsubscribe::OneClick),
         mail(
             Inbox,
             "Harper Singh",
@@ -524,7 +539,10 @@ pub(super) fn fixtures() -> Vec<Fixture> {
             "Year in review",
             700 * DAY,
             "This year, our community library welcomed 3,420 new members, hosted 186 events, and lent more than 210,000 items.\n\nDonations funded a larger children's reading area and 12 new public computers. Thank you to every volunteer, donor, and visitor who made the work possible.",
-        ),
+        )
+        .leaves_list(Unsubscribe::Page(
+            "https://library.example.org/newsletter/unsubscribe".to_owned(),
+        )),
         mail(
             Spam,
             "Prize Department",

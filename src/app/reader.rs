@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use crate::mail::{
     ConversationDetail, Folder, MailMessage, MailboxError, MessageBody, UNREADABLE_NOTICE,
+    Unsubscribe,
 };
 use crate::settings::Reading;
 
@@ -86,6 +87,16 @@ impl ConversationReader {
     /// away, so the reader shows it without loading the thread again.
     pub fn set_label(&mut self, label: &Folder, on: bool) {
         self.detail.set_label(label, on);
+    }
+
+    /// Records that the account left the mailing list the message
+    /// `message_id` came from, if it holds that message.
+    pub fn set_unsubscribed(&mut self, message_id: &str) {
+        for message in &mut self.detail.messages {
+            if message.id == message_id {
+                message.unsubscribe = Some(Unsubscribe::Done);
+            }
+        }
     }
 
     pub fn is_expanded(&self, message: &MailMessage, reading: Reading) -> bool {
@@ -197,6 +208,7 @@ mod tests {
 
     fn message(id: &str, time: i64) -> MailMessage {
         MailMessage {
+            unsubscribe: None,
             is_draft: false,
             address_id: String::new(),
             id: id.to_owned(),

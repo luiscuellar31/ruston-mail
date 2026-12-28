@@ -159,6 +159,8 @@ pub mod message_flag {
     pub const PUBLIC_KEY: u64 = 1 << 17;
     /// It is signed.
     pub const SIGN: u64 = 1 << 18;
+    /// The account left the mailing list it came from.
+    pub const UNSUBSCRIBED: u64 = 1 << 19;
     /// It waits to be sent at a later time.
     pub const SCHEDULED_SEND: u64 = 1 << 20;
     /// It reached the account through automatic forwarding.

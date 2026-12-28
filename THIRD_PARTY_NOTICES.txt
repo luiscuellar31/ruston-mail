@@ -233,7 +233,7 @@ aes-gcm 0.10.3: Apache-2.0 OR MIT
 aes-kw 0.2.1: MIT OR Apache-2.0
 ahash 0.8.12: MIT OR Apache-2.0
 allocator-api2 0.2.21: MIT OR Apache-2.0
-ammonia 4.1.9: MIT OR Apache-2.0
+ammonia 4.1.11: MIT OR Apache-2.0
 anstream 1.0.0: MIT OR Apache-2.0
 anstyle 1.0.14: MIT OR Apache-2.0
 anstyle-parse 1.0.0: MIT OR Apache-2.0
@@ -375,7 +375,6 @@ eframe 0.38.0: MIT OR Apache-2.0
 egui 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui
 egui-wgpu 0.38.0: MIT OR Apache-2.0
-    publishes no license file; by Nils Hasenbanck <nils@hasenbanck.de>, embotech <opensource@embotech.com>, Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui-wgpu
 egui-winit 0.38.0: MIT OR Apache-2.0
     publishes no license file; by Emil Ernerfeldt <emil.ernerfeldt@gmail.com> https://github.com/emilk/egui/tree/main/crates/egui-winit
 egui_extras 0.38.0: MIT OR Apache-2.0
@@ -1030,7 +1029,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
---- Published by: ammonia 4.1.9 ---
+--- Published by: ammonia 4.1.11 ---
 
 Copyright (c) 2015-2022 The ammonia Developers
 
@@ -4466,6 +4465,34 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--- Published by: egui-wgpu 0.38.0 ---
+
+Copyright (c) 2018-2021 Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 --- Published by: either 1.18.0, itertools 0.14.0, itertools 0.15.0, maplit 1.0.2, petgraph 0.8.3 ---
 

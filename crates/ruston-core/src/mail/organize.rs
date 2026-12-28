@@ -113,9 +113,18 @@ impl Client {
     }
 
     /// Unsubscribes from the mailing list that sent message `id`, in the one
-    /// step the list offers for it.
+    /// step the list offers for it ([`Unsubscribe::OneClick`]), and marks the
+    /// message so, for every Proton app to say it.
+    ///
+    /// [`Unsubscribe::OneClick`]: crate::Unsubscribe::OneClick
     pub async fn unsubscribe(&self, id: &str) -> Result<()> {
-        api::messages::unsubscribe(self.http(), id).await
+        api::messages::unsubscribe(self.http(), id).await?;
+        // The list was asked already: a mark that fails must not have the
+        // person ask it again.
+        if let Err(error) = api::messages::mark_unsubscribed(self.http(), &[id.to_owned()]).await {
+            tracing::warn!(target: "ruston_core::mail", message_id = %id, error = %error, "message could not be marked unsubscribed");
+        }
+        Ok(())
     }
 
     /// How many messages each label holds, and how many of them are unread.
@@ -416,6 +425,29 @@ mod tests {
         client.trash_conversations(&ids).await.unwrap();
         client.unlabel_conversations(&ids, "own").await.unwrap();
         client.star_conversations(&ids, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn leaving_a_list_counts_even_when_the_message_cannot_be_marked() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/mail/v4/messages/id-1/unsubscribe"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"Code": 1000})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let client = test_support::client(&server, Vec::new());
+        // Nothing answers the mark yet, so it is refused.
+        client.unsubscribe("id-1").await.unwrap();
+
+        let marked = serde_json::json!({"IDs": ["id-1"]});
+        expect_put(&server, "/mail/v4/messages/mark/unsubscribed", marked).await;
+        client.unsubscribe("id-1").await.unwrap();
+
+        // A list Proton could not ask is not left, nor marked.
+        assert!(client.unsubscribe("id-2").await.is_err());
     }
 
     /// IDs `id-0` on, as many as `count`.

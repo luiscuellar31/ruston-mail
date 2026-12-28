@@ -431,6 +431,7 @@ fn message(sender: &str, hours: i64, unread: i64, body: &str) -> ConversationMes
         verdict: Verdict::Verified,
         attachments: Vec::new(),
         reply_tos: Vec::new(),
+        unsubscribe: None,
     })
 }
 

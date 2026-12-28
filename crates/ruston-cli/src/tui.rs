@@ -23,6 +23,7 @@ use reading::Reading;
 use ruston_core::mail::send::validate_attachments;
 use ruston_core::{Client, Conversation, Error, Result};
 use std::io::{self, IsTerminal};
+use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use std::path::{MAIN_SEPARATOR_STR, PathBuf, is_separator};
 use std::sync::Arc;
@@ -34,6 +35,10 @@ use tokio::task::{AbortHandle, JoinHandle};
 /// How long quitting waits at most for what is still on its way.
 const QUIT_WAIT: Duration = Duration::from_secs(3);
 
+/// How long the interface may take to end once a signal asks it to: what
+/// quitting waits, and a little to put the terminal back.
+const END_WAIT: Duration = QUIT_WAIT.saturating_add(Duration::from_secs(1));
+
 /// Whether standard input and output are both a terminal, as the interface
 /// needs: it reads keys from one and draws over the other.
 pub(crate) fn has_terminal() -> bool {
@@ -42,9 +47,8 @@ pub(crate) fn has_terminal() -> bool {
 
 /// Opens the interface and runs it until it is closed. Signing in, when no
 /// session is saved, happens first, as text. The terminal is put back as it
-/// was however the interface ends: a panic of its loop restores it through
-/// the hook `ratatui::try_init` installs, before the panic is reported, and
-/// stops marking pastes and reporting the mouse, as a normal end does.
+/// was however the interface ends: a panic of its loop does so too, before
+/// it is reported.
 pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     let mailbox = if ctx.demo {
         Mailbox::demo()
@@ -55,31 +59,51 @@ pub(crate) async fn run(ctx: &Ctx, args: &TuiArgs) -> Result<()> {
     app.marks_read = !args.keep_unread;
     app.sender = mailbox.sender();
     let theme = view::Theme::from_env();
-    let mut terminal = ratatui::try_init()?;
+    // Never dropped: see `restore`, which does what its drop would.
+    let mut terminal = ManuallyDrop::new(ratatui::try_init()?);
     report_panics_of(std::thread::current().id());
     mark_pastes(true);
     capture_mouse(true);
     crate::interrupt::interface_open(true);
-    let result = run_loop(&mut terminal, &mut app, &theme, &mailbox).await;
-    capture_mouse(false);
-    mark_pastes(false);
-    ratatui::restore();
+    let mut tasks = Tasks::default();
+    let end = tokio::spawn(end_if_stuck());
+    let result = run_loop(&mut terminal, &mut app, &theme, &mailbox, &mut tasks).await;
+    // Whether it was quit or failed, as reading a terminal that closed does.
+    if tasks.busy() {
+        app.notice = Some("Finishing what is on its way…".to_owned());
+        // A terminal that has closed draws nothing; what is on its way still
+        // finishes.
+        let _ = terminal.draw(|frame| view::draw(frame, &app, &theme));
+    }
+    tasks.finish(&mailbox, QUIT_WAIT).await;
+    restore();
+    end.abort();
     crate::interrupt::interface_open(false);
     // Back to the default hook, which reports any panic as usual.
     drop(std::panic::take_hook());
     result
 }
 
-/// Reports only the panics of the interface's loop, on `loop_thread`,
-/// through the hook `ratatui::try_init` installs, which puts the terminal
-/// back first. A task that panics answers with a message instead, and the
+/// Puts the terminal back as it was, as far as it still answers. Ratatui's
+/// own `restore`, and its `Terminal` when dropped, report a failure on
+/// standard error, which panics where that is a terminal that closed.
+fn restore() {
+    capture_mouse(false);
+    mark_pastes(false);
+    let _ = ratatui::try_restore();
+    let _ = crossterm::execute!(io::stdout(), crossterm::cursor::Show);
+}
+
+/// Reports only the panics of the interface's loop, on `loop_thread`, once
+/// the terminal is put back. A task that panics answers with a message instead, and the
 /// interface goes on with its screen, which a report would draw over.
 fn report_panics_of(loop_thread: ThreadId) {
+    // The one `ratatui::try_init` installs, whose place `restore` takes.
+    drop(std::panic::take_hook());
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if std::thread::current().id() == loop_thread {
-            capture_mouse(false);
-            mark_pastes(false);
+            restore();
             report(info);
         }
     }));
@@ -150,11 +174,11 @@ async fn run_loop(
     app: &mut App,
     theme: &view::Theme,
     mailbox: &Mailbox,
+    tasks: &mut Tasks,
 ) -> Result<()> {
     let (sender, mut answers) = mpsc::unbounded_channel();
     let mut events = EventStream::new().filter(|event| std::future::ready(!moves(event)));
     let mut ending = EndSignals::listen()?;
-    let mut tasks = Tasks::default();
     for effect in app.start() {
         tasks.run(effect, mailbox, &sender);
     }
@@ -197,13 +221,6 @@ async fn run_loop(
             }
         }
     }
-    if tasks.busy() {
-        app.notice = Some("Finishing what is on its way…".to_owned());
-        // A terminal that has closed draws nothing; what is on its way still
-        // finishes.
-        let _ = terminal.draw(|frame| view::draw(frame, app, theme));
-    }
-    tasks.finish(mailbox, QUIT_WAIT).await;
     Ok(())
 }
 
@@ -254,6 +271,19 @@ impl EndSignals {
     async fn next(&mut self) {
         std::future::pending().await
     }
+}
+
+/// Ends the program if a signal asks the interface to end and its loop does
+/// not. Reading a terminal as it closes, crossterm may go on without end, on
+/// the loop's own thread, where nothing can stop it. What was on its way,
+/// on other threads, has had by then as long to finish as quitting gives it.
+async fn end_if_stuck() {
+    let Ok(mut ending) = EndSignals::listen() else {
+        return;
+    };
+    ending.next().await;
+    tokio::time::sleep(END_WAIT).await;
+    std::process::exit(0);
 }
 
 /// Whether `event` is the mouse moving, with a button held or none.

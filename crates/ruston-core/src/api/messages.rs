@@ -243,6 +243,11 @@ pub async fn unsubscribe<D: Doer>(d: &D, id: &str) -> Result<()> {
     act_on(d, Method::POST, id, "unsubscribe").await
 }
 
+/// Marks the messages `ids` as ones whose mailing list the account left.
+pub async fn mark_unsubscribed<D: Doer>(d: &D, ids: &[String]) -> Result<()> {
+    act_on_each(d, "mark/unsubscribed", ids, json!({})).await
+}
+
 /// Deletes everything in the folder or label `label_id` for good, as
 /// emptying Trash or Spam does.
 pub async fn empty<D: Doer>(d: &D, label_id: &str) -> Result<()> {

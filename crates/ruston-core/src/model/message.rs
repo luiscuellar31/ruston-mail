@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::enums::message_flag;
+
 /// Someone a message is from or to.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -138,8 +140,8 @@ pub struct MessageMetadata {
     /// How many attachments it has.
     #[serde(default)]
     pub num_attachments: i64,
-    /// Its [`message_flag`](crate::model::enums::message_flag) bits. Some
-    /// lie above the 32nd, which is why this is a `u64`.
+    /// Its [`message_flag`] bits. Some lie above the 32nd, which is why this
+    /// is a `u64`.
     #[serde(default)]
     pub flags: u64,
     /// When it expires, in Unix seconds, if it does.
@@ -187,6 +189,76 @@ pub struct Message {
     /// The hint given for that password.
     #[serde(default)]
     pub password_hint: Option<String>,
+    /// What the mailing list it came from offers for leaving it, which
+    /// [`Self::unsubscribe`] reads. Kept as Proton sends it, so that a shape
+    /// not known here never keeps the message from opening.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsubscribe_methods: Option<serde_json::Value>,
+}
+
+/// How the account can leave the mailing list a message came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsubscribe {
+    /// Proton asks the list, as [`Client::unsubscribe`](crate::Client::unsubscribe)
+    /// has it do.
+    OneClick,
+    /// On this web page of the list's, `http` or `https`.
+    Page(String),
+    /// By writing this message to the list.
+    Mail {
+        /// The addresses to write to.
+        to: Vec<String>,
+        /// The subject the list expects.
+        subject: String,
+        /// The text the list expects.
+        body: String,
+    },
+    /// The account left it already.
+    Done,
+}
+
+impl Message {
+    /// How to leave the mailing list it came from, the simplest way the list
+    /// offers; `None` when it offers none, as mail from no list does.
+    pub fn unsubscribe(&self) -> Option<Unsubscribe> {
+        /// What a list is written that says nothing of what it expects.
+        const REQUEST: &str = "Unsubscribe";
+
+        if message_flag::has(self.meta.flags, message_flag::UNSUBSCRIBED) {
+            return Some(Unsubscribe::Done);
+        }
+        let methods = self.unsubscribe_methods.as_ref()?;
+        let text = |value: &serde_json::Value| {
+            let text = value.as_str()?.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        if methods.get("OneClick").and_then(text).is_some() {
+            return Some(Unsubscribe::OneClick);
+        }
+        let page = methods.get("HttpClient").and_then(text).filter(|page| {
+            url::Url::parse(page).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+        });
+        if let Some(page) = page {
+            return Some(Unsubscribe::Page(page));
+        }
+        let mail = methods.get("Mailto")?;
+        let to: Vec<String> = mail
+            .get("ToList")?
+            .as_array()?
+            .iter()
+            .filter_map(text)
+            .collect();
+        let said = |name| {
+            mail.get(name)
+                .and_then(text)
+                .unwrap_or_else(|| REQUEST.to_owned())
+        };
+        (!to.is_empty()).then(|| Unsubscribe::Mail {
+            subject: said("Subject"),
+            body: said("Body"),
+            to,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -218,7 +290,62 @@ mod tests {
                 .contains("Headers")
         );
     }
-    use crate::model::enums::message_flag;
+    #[test]
+    fn a_message_tells_the_simplest_way_to_leave_its_list() {
+        let read = |methods: serde_json::Value| {
+            let message: Message = serde_json::from_value(serde_json::json!({
+                "ID": "msg-1",
+                "UnsubscribeMethods": methods,
+            }))
+            .expect("no shape keeps the message from opening");
+            message.unsubscribe()
+        };
+        let page = "https://lists.example.org/leave?u=1";
+        let mail = serde_json::json!({"ToList": ["leave@example.org"]});
+
+        assert_eq!(
+            read(serde_json::json!({
+                "OneClick": "OneClick", "HttpClient": page, "Mailto": mail
+            })),
+            Some(Unsubscribe::OneClick)
+        );
+        assert_eq!(
+            read(serde_json::json!({"HttpClient": page, "Mailto": mail})),
+            Some(Unsubscribe::Page(page.into()))
+        );
+        let written = |subject: &str, body: &str| Unsubscribe::Mail {
+            to: vec!["leave@example.org".into()],
+            subject: subject.into(),
+            body: body.into(),
+        };
+        // A page no browser should open is passed over.
+        assert_eq!(
+            read(serde_json::json!({"HttpClient": "javascript:alert(1)", "Mailto": mail})),
+            Some(written("Unsubscribe", "Unsubscribe"))
+        );
+        assert_eq!(
+            read(serde_json::json!({"Mailto": {
+                "ToList": ["leave@example.org"], "Subject": "leave 42", "Body": "bye"
+            }})),
+            Some(written("leave 42", "bye"))
+        );
+        // Mail from no list, however Proton writes that, and shapes not known.
+        for nothing in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!({}),
+            serde_json::json!("OneClick"),
+            serde_json::json!({"OneClick": null, "Mailto": {"ToList": []}}),
+            serde_json::json!({"Mailto": "leave@example.org"}),
+        ] {
+            assert_eq!(read(nothing.clone()), None, "{nothing}");
+        }
+        assert_eq!(Message::default().unsubscribe(), None);
+
+        let mut left = Message::default();
+        left.meta.flags = message_flag::RECEIVED | message_flag::UNSUBSCRIBED;
+        assert_eq!(left.unsubscribe(), Some(Unsubscribe::Done));
+    }
 
     #[test]
     fn a_message_reads_proton_spellings_and_flags_past_32_bits() {

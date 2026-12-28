@@ -582,6 +582,80 @@ fn deleting_for_good_says_how_much_goes_and_takes_an_answer() {
 }
 
 #[test]
+fn a_message_from_a_list_offers_a_way_out_until_it_is_taken() {
+    let drawn = |unsubscribe: Option<Unsubscribe>, unsubscribing: Option<&str>| {
+        let reader = ConversationReader::new(ConversationDetail {
+            id: "c".into(),
+            subject: None,
+            labels: Vec::new(),
+            messages: vec![MailMessage {
+                unsubscribe,
+                body: MessageBody::PlainText("News".into()),
+                ..message("news-1")
+            }],
+        });
+        let context = egui::Context::default();
+        theme::install(&context);
+        let frame = |events: Vec<egui::Event>| {
+            let mut messages = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 500.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = context.run_ui(input, |ui| {
+                let view = CardView {
+                    unsubscribing,
+                    ..CardView::default()
+                };
+                let shown = &reader.detail().messages[0];
+                message_card(ui, shown, "", &reader, view, &mut messages);
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            (shapes, messages)
+        };
+        let _ = frame(Vec::new());
+        let (shapes, _) = frame(Vec::new());
+        let pressed = |label: &str| {
+            let button = visible_text_rect(&shapes, label)?;
+            let click = click_events(button.center(), egui::PointerButton::Primary);
+            frame(click).1.pop()
+        };
+        let asks = ["Unsubscribe", "Unsubscribing…"]
+            .into_iter()
+            .find_map(pressed);
+        let says = |words: &str| visible_text_rect(&shapes, words).is_some();
+        (
+            says("This message is from a mailing list."),
+            says("You unsubscribed from this mailing list."),
+            matches!(asks, Some(Message::Unsubscribe(id)) if id == "news-1"),
+        )
+    };
+
+    assert_eq!(drawn(None, None), (false, false, false));
+    for way in [
+        Unsubscribe::OneClick,
+        Unsubscribe::Page("https://lists.example.org/leave".into()),
+        Unsubscribe::Mail {
+            to: vec!["leave@example.org".into()],
+            subject: "leave".into(),
+            body: "leave".into(),
+        },
+    ] {
+        assert_eq!(drawn(Some(way), None), (true, false, true));
+    }
+    // One list at a time: the button waits for the one on its way.
+    let one_click = || Some(Unsubscribe::OneClick);
+    assert_eq!(drawn(one_click(), Some("news-1")), (true, false, false));
+    assert_eq!(drawn(one_click(), Some("other")), (true, false, false));
+    assert_eq!(drawn(Some(Unsubscribe::Done), None), (false, true, false));
+}
+
+#[test]
 fn text_the_sender_hid_shows_only_when_asked_for_and_in_grey() {
     let word = |text: &str, hidden: bool| RichSpan {
         text: text.into(),
@@ -1178,8 +1252,7 @@ fn a_headers_menu_copies_the_senders_or_the_recipients_addresses() {
                     &reader.detail().messages[0],
                     reader.preview_at(0),
                     &reader,
-                    AttachmentSaves::default(),
-                    Reading::default(),
+                    CardView::default(),
                     &mut messages,
                 );
             },
@@ -1388,11 +1461,98 @@ fn opening_a_long_thread_brings_its_first_unread_message_into_view() {
             .0;
         }
         assert!(!state.land_reader, "landing happens once");
-        text_rect(&shapes, "Person 3").top()
+        ["Person 0", "Person 3"].map(|person| text_rect(&shapes, person).top())
     };
 
-    assert!(land(false) > 500.0 / 3.0, "the case needs a long thread");
-    assert!(land(true) < 60.0, "the unread message starts at the top");
+    let [first, unread] = land(false);
+    assert!(unread > first + 100.0, "the case needs a long thread");
+    // It takes the place of the first, under what stays over the mail.
+    let [_, landed] = land(true);
+    assert!((landed - first).abs() < 10.0, "{landed} is not at {first}");
+}
+
+#[test]
+fn the_subject_and_its_actions_stay_while_the_mail_scrolls() {
+    let (mut mailbox, request, mut detail) = loading_reader("A long thread", Folder::INBOX, 8);
+    for (index, message) in detail.messages.iter_mut().enumerate() {
+        message.sender = address(Some(&format!("Person {index}")), "p@example.com");
+    }
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let mut state = UiState::default();
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(540.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        reader_frame(
+            &context,
+            &mailbox,
+            &[],
+            Reading::default(),
+            &mut state,
+            input,
+        )
+        .0
+    };
+    frame(Vec::new());
+    let before = frame(Vec::new());
+    frame(vec![
+        egui::Event::PointerMoved(egui::pos2(270.0, 400.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -150.0),
+            source: egui::MouseWheelSource::Wheel,
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    let mut after = Vec::new();
+    for _ in 0..30 {
+        after = frame(Vec::new());
+    }
+
+    assert!(
+        text_rect(&after, "Person 3").top() < text_rect(&before, "Person 3").top() - 50.0,
+        "the mail scrolled"
+    );
+    for still in ["A long thread", "8 messages"] {
+        assert_eq!(
+            text_rect(&after, still),
+            visible_text_rect(&before, still).expect(still)
+        );
+    }
+}
+
+#[test]
+fn a_very_long_subject_leaves_the_mail_most_of_a_short_window() {
+    let subject = "Reading room ".repeat(80);
+    let (mut mailbox, request, detail) = loading_reader(&subject, Folder::INBOX, 1);
+    mailbox.finish_conversation(&request, Ok(detail));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(410.0, 420.0),
+        )),
+        ..Default::default()
+    };
+    let shapes = reader_frame(
+        &context,
+        &mailbox,
+        &[],
+        Reading::default(),
+        &mut UiState::default(),
+        input,
+    )
+    .0;
+    assert!(text_rect(&shapes, "1 message").bottom() < 420.0 / 3.0);
 }
 
 fn address(name: Option<&str>, email: &str) -> MailAddress {
@@ -1531,6 +1691,7 @@ fn loading_reader(
         labels: Vec::new(),
         messages: (0..count)
             .map(|index| MailMessage {
+                unsubscribe: None,
                 is_draft: false,
                 address_id: String::new(),
                 id: format!("message-{index}"),
@@ -1581,6 +1742,7 @@ fn named_reader_frame(
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading: Reading::default(),
+            unsubscribing: None,
         };
         show(ui, &view, state, &mut messages);
     });
@@ -1653,6 +1815,7 @@ fn reader_frame(
             actions_available: true,
             saves: AttachmentSaves::default(),
             reading,
+            unsubscribing: None,
         };
         show(ui, &view, state, &mut messages);
     });
@@ -2546,8 +2709,7 @@ fn an_expanded_message_card_only_uses_its_content_height() {
                     &reader.detail().messages[0],
                     reader.preview_at(0),
                     &reader,
-                    AttachmentSaves::default(),
-                    Reading::default(),
+                    CardView::default(),
                     &mut Vec::new(),
                 );
                 height = ui.cursor().top() - top;
@@ -2695,8 +2857,7 @@ fn rendered_card(
                 &reader.detail().messages[0],
                 reader.preview_at(0),
                 reader,
-                AttachmentSaves::default(),
-                Reading::default(),
+                CardView::default(),
                 &mut Vec::new(),
             );
         })
@@ -2848,12 +3009,14 @@ fn a_message_of_images_says_how_many_are_not_shown_rather_than_that_it_has_no_te
                 &reader.detail().messages[0],
                 reader.preview_at(0),
                 &reader,
-                AttachmentSaves {
-                    saving: None,
-                    failed: None,
-                    images: None,
+                CardView {
+                    saves: AttachmentSaves {
+                        saving: None,
+                        failed: None,
+                        images: None,
+                    },
+                    ..CardView::default()
                 },
-                Reading::default(),
                 &mut Vec::new(),
             );
         });
@@ -2924,8 +3087,10 @@ fn card_frame(
                 &reader.detail().messages[0],
                 reader.preview_at(0),
                 reader,
-                saves,
-                Reading::default(),
+                CardView {
+                    saves,
+                    ..CardView::default()
+                },
                 &mut messages,
             );
         },
@@ -3192,12 +3357,14 @@ fn long_message_frame(
                         &reader.detail().messages[0],
                         reader.preview_at(0),
                         reader,
-                        AttachmentSaves {
-                            saving: None,
-                            failed: None,
-                            images: None,
+                        CardView {
+                            saves: AttachmentSaves {
+                                saving: None,
+                                failed: None,
+                                images: None,
+                            },
+                            ..CardView::default()
                         },
-                        Reading::default(),
                         &mut Vec::new(),
                     );
                 })
@@ -3319,11 +3486,14 @@ fn a_picture_the_message_carries_is_asked_for_shown_and_let_go() {
                 &reader.detail().messages[0],
                 reader.preview_at(0),
                 &reader,
-                AttachmentSaves {
-                    images: Some(&images),
-                    ..AttachmentSaves::default()
+                CardView {
+                    saves: AttachmentSaves {
+                        images: Some(&images),
+                        ..AttachmentSaves::default()
+                    },
+                    reading,
+                    ..CardView::default()
                 },
-                reading,
                 &mut messages,
             );
         });
@@ -3430,12 +3600,14 @@ fn a_part_of_the_same_id_in_another_message_is_that_message_s_own() {
             &reader.detail().messages[1],
             reader.preview_at(1),
             &reader,
-            AttachmentSaves {
-                saving: Some(("first", "mime-1")),
-                failed: None,
-                images: Some(&images),
+            CardView {
+                saves: AttachmentSaves {
+                    saving: Some(("first", "mime-1")),
+                    failed: None,
+                    images: Some(&images),
+                },
+                ..CardView::default()
             },
-            Reading::default(),
             &mut messages,
         );
     });
@@ -3563,8 +3735,10 @@ fn a_long_table_lays_out_only_the_rows_near_sight_and_keeps_its_shape() {
                             &reader.detail().messages[0],
                             reader.preview_at(0),
                             &reader,
-                            AttachmentSaves::default(),
-                            reading,
+                            CardView {
+                                reading,
+                                ..CardView::default()
+                            },
                             &mut Vec::new(),
                         );
                     })
@@ -3900,6 +4074,7 @@ fn selecting_frame(
                 actions_available: true,
                 saves: AttachmentSaves::default(),
                 reading: Reading::default(),
+                unsubscribing: None,
             };
             show(ui, &view, state, &mut Vec::new());
         },

@@ -8,4 +8,4 @@ pub mod message;
 pub use conversation::{Conversation, ConversationLabel, conversations_of};
 pub use enums::MimeType;
 pub use label::Label;
-pub use message::{Attachment, Message, MessageMetadata, Recipient};
+pub use message::{Attachment, Message, MessageMetadata, Recipient, Unsubscribe};

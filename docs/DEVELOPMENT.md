@@ -196,11 +196,13 @@ try {
 - Minimize, restore, maximize, and resize the main window. Verify that Windows
   decorations work and the panels remain usable at the default interface scale.
 - Repeat with `$env:RUSTON_RENDERER = "opengl"`: Windows draws with DirectX 12
-  by default and with OpenGL when DirectX 12 fails or this variable asks for
-  it. Check the separate composer with both. Where available, check a virtual
+  by default and with OpenGL when DirectX 12 fails or this variable or Settings
+  asks for it. Check the separate composer with both. Where available, check a virtual
   machine or Remote Desktop session without a GPU, where DirectX 12 runs on
   WARP, Windows' software renderer. On macOS the default is Metal: repeat the
   window checks there with `RUSTON_RENDERER=opengl` too.
+- On a computer with an integrated and an NVIDIA GPU, verify that `nvidia-smi`
+  does not list `ruston.exe` once the window is open.
 - Switch between light and dark appearance, resize the panes, close the app,
   and reopen it. Verify that applied appearance and settled sizes are restored.
 - With Windows in the other app mode, verify that the title bars of the main
@@ -726,7 +728,9 @@ To publish a release:
 
 1. On `dev`, set the version in `[workspace.package]` of `Cargo.toml`, run
    `cargo update --workspace` for `Cargo.lock`, and commit.
-2. Open a pull request from `dev` to `main` and, once CI passes, merge it with
+2. Open a pull request from `dev` to `main` that names each issue the release
+   resolves with a closing keyword (`Fixes #N`): GitHub closes it then, and the
+   release notes thank who opened it. Once CI passes, merge it with
    **Create a merge commit**, keeping GitHub's default message
    (`Merge pull request #N from …`). The release notes skip merge commits, and
    the commits it brings in keep their own messages and hashes. Keep `dev`.
@@ -747,9 +751,12 @@ To publish a release:
    commits since the previous tag: new features, fixes and performance work
    under the areas of
    [`release-note-areas.tsv`](../packaging/release-note-areas.tsv), and the rest
-   in a short Maintenance list. Re-running the workflow for the tag keeps the
-   draft's notes, which may have been edited, and stops if the draft already has
-   files: delete them, or the draft, and run it again.
+   in a short Maintenance list. A Thank you section names, once each, who opened
+   the issues those commits' pull requests close and who sent the pull requests,
+   apart from you; publishing the release notifies them. If GitHub does not
+   answer, the section holds a line to fill in. Re-running the workflow for the
+   tag keeps the draft's notes, which may have been edited, and stops if the
+   draft already has files: delete them, or the draft, and run it again.
 5. At the top of the draft, replace `Release name` with the update's name, as in
    `# The <Name> Update (v<version>)` (0.8.0, the first release, is
    `# Introducing Ruston Mail (v0.8.0)`), and write a short introduction below
@@ -757,7 +764,8 @@ To publish a release:
    workflow refuses to replace its files.
 
 `./packaging/release-notes.sh --tag <tag> --version <version>` prints the same
-notes locally.
+notes locally; with `--repo <owner/repo>` as well, it asks GitHub who to thank
+through the GitHub CLI.
 
 ## HTTP diagnostics
 

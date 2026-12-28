@@ -126,7 +126,9 @@ pub use mail::send::{
 };
 pub use mail::sync::{LocalCache, SyncReport};
 pub use mail::{Client, LoginOptions, LoginPrompts, MailboxPasswordPrompt};
-pub use model::{Attachment, Conversation, Label, Message, MessageMetadata, Recipient};
+pub use model::{
+    Attachment, Conversation, Label, Message, MessageMetadata, Recipient, Unsubscribe,
+};
 pub use transport::{AuthState, Body, Doer, HttpClient, HvResolver, Request, Response};
 
 /// The version this crate was built as, from its package.

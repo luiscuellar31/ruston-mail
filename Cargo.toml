@@ -7,6 +7,7 @@ members = [
     "crates/ruston-cli",
 ]
 default-members = ["."]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.12.0"
@@ -15,6 +16,13 @@ rust-version = "1.96"
 license = "MIT"
 repository = "https://github.com/luiscuellar31/ruston-mail"
 authors = ["Luis Cuellar <luiscuellar31@proton.me>"]
+
+# egui-wgpu 0.38.0 with https://github.com/emilk/egui/pull/8784, which keeps
+# DirectX 12 from holding a device open on every GPU while the app runs. Take
+# this and vendor/ out once an egui release has it; until then, an egui update
+# needs the same change over its own egui-wgpu.
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }
 
 [workspace.dependencies]
 ruston-core = { path = "crates/ruston-core" }
@@ -46,7 +54,9 @@ jiff = { version = "1.0.2", default-features = false, features = ["std"] }
 futures = "0.3"
 urlencoding = "2"
 rusqlite = { version = "0.41", features = ["bundled"] }
-ammonia = "4.1.9"
+# On 4.1, whose fixes match 4.2's: 4.2 moves to html5ever 0.40 and cssparser
+# 0.38, so the three move together.
+ammonia = "~4.1.11"
 # The CSS parser ammonia reads styles with, at its version and features, so
 # core reads a style as the sanitizer will.
 cssparser = { version = "0.37.0", default-features = false }
